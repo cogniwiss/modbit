@@ -1,7 +1,7 @@
 # Modbit Project Graph
 
 > Generated from `graph/project-graph.json` by `tools/graph.py render --write`. Do not edit by hand; edit the graph through `tools/graph.py set` or regenerate structure with `tools/build_graph.py`.  
-> Graph generated on 2026-12-03; view rendered on 2026-12-03.
+> Graph generated on 2026-12-09; view rendered on 2026-12-09.
 
 ## What the graph is
 

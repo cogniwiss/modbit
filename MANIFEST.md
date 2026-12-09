@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-03 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-09 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -171,6 +171,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `docs/decisions/DR-PX-2026-11-04-020-agent-workspace-screens.md` | source patch provenance | 18990 | `5c464105969bf7e764cd677fcb2545cf9132978c60e28fef4c1c80ad5ffcacdc` |
 | `docs/decisions/DR-PX-2026-11-11-021-measured-workspace.md` | source patch provenance | 22901 | `b7c8b8dd586bae037c0876e5d82fb017080afbfc52e415d52c04f839e1d9f17b` |
 | `docs/decisions/DR-PX-2026-12-02-022-provider-failure-request-ids.md` | source patch provenance | 8436 | `dcea94b98e10037d521bb29f0c1bde33d2e09a1e327515bbf01b3a5edefacf4d` |
+| `docs/decisions/DR-PX-2026-12-09-023-main-agent-learning-program.md` | source patch provenance | 39399 | `c01de8af8d7a6af0d3f9bd4ecff2139df044f65de9895241d6d24a2a02648895` |
 | `docs/decisions/README.md` | source patch provenance | 12092 | `5c9f34b6434820c2f543e9b65288f498869e88e3bc9ef961a19b67a4680a6164` |
 | `evidence/dossier-epr-v1.1/baseline.json` | retained evidence | 11128 | `ae11c9be07272788d2957bff45bc1333f879e121d2b5205ebc01ce780ec62543` |
 | `evidence/dossier-epr-v1.1/tests.log` | retained evidence | 2071 | `2f4bbebb6db1f0f0c6802f8dee65e5d6aa7933db6d1bda28a8acd70aa9bd88b3` |
@@ -269,6 +270,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/dossier-px-020/coverage-2026-11-11.pdf` | retained evidence | 1136381 | `03669866958c62f655e2a986d54eb814e407140920cc6257f48917da2f71af66` |
 | `evidence/dossier-px-020/tests.log` | retained evidence | 7775 | `4aa8cb10282e75afa4028832ac6012bd6b2177073bf7c567cd901bf7e40932e9` |
 | `evidence/dossier-px-020/validation.json` | retained evidence | 1400 | `dc1c7e70660cb76f0c395f80c2dfd7dabe62f93b50ed8b8d2a828fe44ab35fa1` |
+| `evidence/dossier-px-021/RECONCILIATION_REPORT.md` | retained evidence | 22194 | `35e4245cfda9d23bf90dc81da5ea66a9c37bb5d06a2664b91fe86e0b9940303b` |
 | `evidence/m0/IMP-EV-0208/TASK_CARD.md` | retained evidence | 2676 | `2510e12a996033f4951c8a84a1adf68c6daca31607aa2695ebe53f8bcafb432a` |
 | `evidence/m0/IMP-EV-0208/evidence.json` | retained evidence | 747 | `757c00fb86bc657d3d64089f599343a5a43c6f85249ed3463574780ce376726e` |
 | `evidence/m0/M0.1/TASK_CARD.md` | retained evidence | 4582 | `9fbef0d723b9482b33064013d20ed743868d04ae71a795e7387aff0672eb0c7c` |
@@ -2719,8 +2721,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 47982 | `2cdb0cc7930a69db89d3098993b6a89a56810b5893158585f530b0a1827f6f06` |
-| `graph/project-graph.json` | project driver graph with live status | 2660085 | `a748ea6b41b225790ccd0bfcd38e8d55784b261d9f34bff82ead565bed0358ca` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 47982 | `ba39f469ebf265b2666688fe174ab3a294a33274af069b86e16ff23ed828aec7` |
+| `graph/project-graph.json` | project driver graph with live status | 2660085 | `ecd81962ecc7815815fa5327ca86bf375ec9351dee39b2e49d9a5e9cff9b7a2b` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 69551 | `75bcc309c03df0b898705f3bf58a8c289431dc60cbaf52e1c38f4c5d41d06dd7` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 18887 | `1bd2634078a0c20b34a565ccf0f6d9061e83bd0945b7bf719ac137611e3fcf35` |

@@ -2,12 +2,12 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-03",
+  "generated_on": "2026-12-09",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2603,
+    "root_and_tooling": 2605,
     "docs_bytes": 2419619
   },
   "sections": [
@@ -1139,6 +1139,11 @@
       "sha256": "dcea94b98e10037d521bb29f0c1bde33d2e09a1e327515bbf01b3a5edefacf4d"
     },
     {
+      "path": "docs/decisions/DR-PX-2026-12-09-023-main-agent-learning-program.md",
+      "bytes": 39399,
+      "sha256": "c01de8af8d7a6af0d3f9bd4ecff2139df044f65de9895241d6d24a2a02648895"
+    },
+    {
       "path": "docs/decisions/README.md",
       "bytes": 12092,
       "sha256": "5c9f34b6434820c2f543e9b65288f498869e88e3bc9ef961a19b67a4680a6164"
@@ -1627,6 +1632,11 @@
       "path": "evidence/dossier-px-020/validation.json",
       "bytes": 1400,
       "sha256": "dc1c7e70660cb76f0c395f80c2dfd7dabe62f93b50ed8b8d2a828fe44ab35fa1"
+    },
+    {
+      "path": "evidence/dossier-px-021/RECONCILIATION_REPORT.md",
+      "bytes": 22194,
+      "sha256": "35e4245cfda9d23bf90dc81da5ea66a9c37bb5d06a2664b91fe86e0b9940303b"
     },
     {
       "path": "evidence/m0/IMP-EV-0208/TASK_CARD.md",
@@ -13881,12 +13891,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 47982,
-      "sha256": "2cdb0cc7930a69db89d3098993b6a89a56810b5893158585f530b0a1827f6f06"
+      "sha256": "ba39f469ebf265b2666688fe174ab3a294a33274af069b86e16ff23ed828aec7"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2660085,
-      "sha256": "a748ea6b41b225790ccd0bfcd38e8d55784b261d9f34bff82ead565bed0358ca"
+      "sha256": "ecd81962ecc7815815fa5327ca86bf375ec9351dee39b2e49d9a5e9cff9b7a2b"
     },
     {
       "path": "tools/build_graph.py",
