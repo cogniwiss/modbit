@@ -86,11 +86,19 @@ Twenty-two exec_only runs did not end cleanly (19 waiting for an approval, 3 for
 
 ## 5. Defects found while reconciling
 
-### 5.1 A trace is sealed VERIFIED without a verification run (PX-189, owner `skills`)
+### 5.1 A trace is sealed VERIFIED before the request's outcome is known (PX-189, owner `skills`)
 
-`services/modbit-core/src/skills.rs`, `trace_of_run`: `verified` starts `true` and changes only on a `VerificationRunRecorded` event, so a run that completes with no verification run seals `outcome: VERIFIED` with `verification_result: NONE`. When verification did run, the last run of any stage decides, not the COMPLETION run at the candidate revision, and a gate REJECT or a reviewer RETURN is ignored. The accounting record already holds the one definition (`accounting.rs`: the candidate stands, the COMPLETION run PASSED, no gate reject, no reviewer return). The same function writes the constant task class `agent-run` and empty `repository_revision` and `environment_revision`, which doc 26 requires. Read, not exercised: the retained test covers only a cancelled run.
+`services/modbit-core/src/skills.rs`, `trace_of_run` held its own definition of a verified run: the status of the last `VerificationRunRecorded` of any stage, read the moment the run ended. The accounting record already holds the one definition (`accounting.rs`: the candidate stands, the COMPLETION run PASSED with checks, no gate reject, no reviewer return, no review pending).
 
-Consequence: "verified trajectories" are the input to skill acquisition and to harness analysis, and today that label is not trustworthy. This is a correction in place under PX-189 and needs no new row.
+Exercised on the real Core on 2026-12-10 (`services/modbit-core/tests/px_189_trace_outcome.rs`, branch `fix/px-189-trace-outcome`):
+
+- Reproduced. A candidate whose completion verification passed and whose acceptance gate required an independent review was sealed `VERIFIED` when its run ended, while the review was still pending, and stayed `VERIFIED` after the reviewer returned it (BLOCK). The lab counts such a trace as support for "accompanies verified completion".
+- Reproduced, minor. For a run that completes in a repository with no checks, the trace said `verification_result: UNKNOWN` where the record says `NO_CHECKS`.
+- Not reproduced. The first reading of this section, that a run with no verification run at all is sealed `VERIFIED` through the `verified = true` default, did not hold on any path exercised: `task.complete` always records a COMPLETION run (status `UNKNOWN` when there is nothing to check), and in the reviewed scenario the reviewer's own run left no run-end event, so it was never a trace.
+
+Correction: the trace's outcome and verification status are read from `accounting::derive`; a completed run whose request is still open for review is held (in memory, at most 64) and sealed when the record settles, `FAILED` when the reviewer returns the candidate and `VERIFIED` when it passes. Still open after the correction: the constant task class `agent-run` and the empty `repository_revision` and `environment_revision` that doc 26 requires; a trace held for a pending review is lost if the Core restarts before the review ends (the producer starts at the log's tip, as before); a decision by a person after the trace is sealed does not change it.
+
+Consequence: "verified trajectories" are the input to skill acquisition and to harness analysis. This is a correction in place under PX-189 and needs no new row.
 
 ### 5.2 Memory mutations by id are not scope-checked (PX-188, owner `memory`)
 
