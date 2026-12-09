@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-03 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-10 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -802,9 +802,10 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-188/ci-run-40742315645.json` | retained evidence | 49429 | `ae0c64183fbbb7f4e945362aae483216f6b55ec54e50a252bd97fa840413dd20` |
 | `evidence/m10/PX-188/evidence.json` | retained evidence | 1178 | `a6d876a55060a979fb4394e436af513cc29268c7a279841b1db608e54d6ce810` |
 | `evidence/m10/PX-188/mutation-check.txt` | retained evidence | 439 | `7aed120e40a44fe0551f97da892650bf91ae96843d7673e2c6448db5686e683a` |
-| `evidence/m10/PX-189/TASK_CARD.md` | retained evidence | 2831 | `f85a1f428b189933cef03487c4397d6f83f491131b440308963fda80888bf6e2` |
+| `evidence/m10/PX-189/TASK_CARD.md` | retained evidence | 6320 | `dccf562121aeb181796b3d82b33769f70a8ecc323e8af79d25eeab08a4e7b6d1` |
 | `evidence/m10/PX-189/ci-run-40636280892.json` | retained evidence | 59119 | `5201482c3c45b3561c33ca6dd4443873eb58bf1a4042f5f39ca1b9675cae4b12` |
 | `evidence/m10/PX-189/evidence.json` | retained evidence | 781 | `8426974a8e1ff2df4b610a1a52e7ddc3e891444fa1ebc388f1f18a15a6c63071` |
+| `evidence/m10/PX-189/mutation-check-2026-12-10.txt` | retained evidence | 2529 | `35f6b18748ca40a1acce72b1bdf2c6b35f2b58779847be287c5c769f7037174d` |
 | `evidence/m10/PX-189/mutation-check.txt` | retained evidence | 1431 | `0b911c6ce345ba2d609dadba20b2cda62f3a590fe2420dee182940e2663c114d` |
 | `evidence/m10/PX-192/TASK_CARD.md` | retained evidence | 2237 | `920af3d4fd68f3a5f21532c7867ba68547df40c00df065002ee8f1274053debc` |
 | `evidence/m10/PX-192/ci-run-41706960923.json` | retained evidence | 49464 | `e4891796978f29ad97c52389fbab9d504bb6bb07dbe8a41d03b29818b96ee036` |
@@ -2719,8 +2720,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 47982 | `2cdb0cc7930a69db89d3098993b6a89a56810b5893158585f530b0a1827f6f06` |
-| `graph/project-graph.json` | project driver graph with live status | 2660085 | `a748ea6b41b225790ccd0bfcd38e8d55784b261d9f34bff82ead565bed0358ca` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 47982 | `be6f7bed652ec3118707a5890c6fda34ae3ae32ffb395316bf489d79ea793e5c` |
+| `graph/project-graph.json` | project driver graph with live status | 2661262 | `5e1d3b1233d89c62ec845ca5aa002c22340a9942c1df0daec70df1537b60fb28` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 69551 | `75bcc309c03df0b898705f3bf58a8c289431dc60cbaf52e1c38f4c5d41d06dd7` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 18887 | `1bd2634078a0c20b34a565ccf0f6d9061e83bd0945b7bf719ac137611e3fcf35` |
