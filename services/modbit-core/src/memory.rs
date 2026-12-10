@@ -229,6 +229,10 @@ pub struct MemoryCtx {
     /// The one redactor over what this Core holds and every credential
     /// shape (PX-157): a proposal passes it before it is stored.
     pub redactor: modbit_secrets::Redactor,
+    /// The scope keys of the acting task's chain. An item is promoted,
+    /// edited, shared or forgotten only where it lives in one of them: an id
+    /// from outside the chain is an unknown id, whoever holds it.
+    pub scopes: Vec<String>,
 }
 
 /// The refusal code of a proposal that is wholly a secret (PX-157).
@@ -472,6 +476,12 @@ fn load(store: &EventStore, id: &str) -> Result<Option<MemoryItem>, String> {
         .memory_get(id)
         .map_err(|e| e.to_string())?
         .and_then(|r| item_of(&r)))
+}
+
+/// The item `id` names where the acting task may change it: in one of the
+/// scopes of its chain. Anything else is no item at all to the caller.
+fn load_in(store: &EventStore, ctx: &MemoryCtx, id: &str) -> Result<Option<MemoryItem>, String> {
+    Ok(load(store, id)?.filter(|item| ctx.scopes.contains(&item.scope.key())))
 }
 
 /// The ids an unambiguous prefix of at least eight characters names, among
@@ -744,7 +754,7 @@ pub async fn promote(
             replayed: true,
         });
     }
-    let Some(item) = load(&st, id)? else {
+    let Some(item) = load_in(&st, ctx, id)? else {
         return Ok(Promoted::Unknown);
     };
     let pctx = PromotionContext {
@@ -856,7 +866,7 @@ pub async fn forget(
             replayed: true,
         });
     }
-    let Some(mut item) = load(&st, id)? else {
+    let Some(mut item) = load_in(&st, ctx, id)? else {
         return Ok(Forgotten {
             changed: false,
             status: String::new(),
@@ -954,7 +964,7 @@ pub async fn share(
             replayed: true,
         });
     }
-    let Some(item) = load(&st, id)? else {
+    let Some(item) = load_in(&st, ctx, id)? else {
         return Ok(Shared::Unknown);
     };
     if item.author != author {
@@ -1072,7 +1082,7 @@ pub async fn edit(
             replayed: true,
         });
     }
-    let Some(old) = load(&st, id)? else {
+    let Some(old) = load_in(&st, ctx, id)? else {
         return Ok(Edited::Unknown);
     };
     let author = match &ctx.actor {
@@ -1702,13 +1712,14 @@ mod tests {
         );
     }
 
-    fn ctx_for(actor: Actor, session: SessionId, tenant: TenantId) -> MemoryCtx {
+    fn ctx_for(actor: Actor, session: SessionId, tenant: TenantId, scopes: &[Scope]) -> MemoryCtx {
         MemoryCtx {
             tenant,
             session,
             task: None,
             actor,
             redactor: modbit_secrets::Redactor::new(Vec::<String>::new()),
+            scopes: scopes.iter().map(Scope::key).collect(),
         }
     }
 
@@ -1719,7 +1730,10 @@ mod tests {
         let jane = modbit_domain::UserId::new();
         let sam = modbit_domain::UserId::new();
         let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
-        let jane_ctx = ctx_for(Actor::User(jane), session, tenant);
+        let janes = [Scope::User {
+            id: jane.to_string(),
+        }];
+        let jane_ctx = ctx_for(Actor::User(jane), session, tenant, &janes);
         let private = MemoryItem::propose(
             Scope::User {
                 id: jane.to_string(),
@@ -1738,7 +1752,7 @@ mod tests {
         // Only the author shares; an agent and another person are refused.
         let space = Scope::Space { id: "team".into() };
         for who in [Actor::User(sam), Actor::Agent("a1".into())] {
-            let c = ctx_for(who, session, tenant);
+            let c = ctx_for(who, session, tenant, &janes);
             let r = share(&store, &c, &pid, space.clone(), None).await.unwrap();
             assert!(matches!(r, Shared::Refused { .. }), "{r:?}");
         }
@@ -1806,9 +1820,9 @@ mod tests {
         let (tenant, session) = (TenantId::new(), SessionId::new());
         let user = modbit_domain::UserId::new();
         let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
-        let ctx = ctx_for(Actor::User(user), session, tenant);
         let chain =
             ScopeChain::for_task(tenant, session, None, &user.to_string(), None, None, None);
+        let ctx = ctx_for(Actor::User(user), session, tenant, &chain.scopes);
         let mut ids = Vec::new();
         for (i, (topic, content, sensitive)) in [
             ("deploy steps", "deploy: tag the build, push the tag", false),
