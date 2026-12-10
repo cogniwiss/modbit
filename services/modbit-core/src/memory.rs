@@ -2305,6 +2305,88 @@ mod tests {
         }
     }
 
+    /// REQ-PX-223: a decision on a task is an outcome for the curated items
+    /// that task's prompts carried, and for no other task's or tenant's.
+    #[tokio::test]
+    async fn an_outcome_goes_to_the_items_the_decided_task_carried_and_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
+        let (tenant, session) = (TenantId::new(), SessionId::new());
+        let user = modbit_domain::UserId::new();
+        let scope = Scope::User {
+            id: user.to_string(),
+        };
+        let ctx = ctx_for(
+            Actor::User(user),
+            session,
+            tenant,
+            std::slice::from_ref(&scope),
+        );
+        let mut ids = Vec::new();
+        for (topic, promote_it) in [("one", true), ("two", true), ("three", false)] {
+            let item = MemoryItem::propose(
+                scope.clone(),
+                RecordType::Convention,
+                topic,
+                format!("convention {topic}"),
+                Source::UserStated,
+                format!("user:{user}"),
+                0.5,
+                1,
+            );
+            let id = propose(&store, &ctx, item, None).await.unwrap().id;
+            if promote_it {
+                promote(&store, &ctx, &id, None, None, None).await.unwrap();
+            }
+            ids.push(id);
+        }
+        let (mine, other) = (TaskId::new(), TaskId::new());
+        let actor = Actor::Core("test".into());
+        {
+            let mut st = store.lock().await;
+            // `mine` carried the first item (twice) and the proposal;
+            // `other` carried the second.
+            for (task, carried) in [
+                (mine, vec![ids[0].clone(), ids[2].clone()]),
+                (mine, vec![ids[0].clone()]),
+                (other, vec![ids[1].clone()]),
+            ] {
+                for (aggregate_type, aggregate_id, events) in
+                    used_events(&carried, "turn", "pack", &actor)
+                {
+                    st.append(AppendRequest {
+                        tenant_id: tenant,
+                        session_id: session,
+                        task_id: Some(task),
+                        run_id: None,
+                        turn_id: None,
+                        step_id: None,
+                        aggregate_type,
+                        aggregate_id,
+                        expected_sequence: None,
+                        events,
+                    })
+                    .unwrap();
+                }
+            }
+            let reqs = outcome_requests(&st, tenant, session, mine, true);
+            assert_eq!(reqs.len(), 1, "one curated item was carried by this task");
+            assert_eq!(reqs[0].aggregate_id, memory_aggregate_id(&ids[0]));
+            st.append_all(reqs, None).unwrap();
+            let conf = |id: &str| load(&st, tenant, id).unwrap().unwrap().confidence;
+            assert!((conf(&ids[0]) - 0.6).abs() < 1e-6);
+            assert!((conf(&ids[1]) - 0.5).abs() < 1e-6, "another task's item");
+            assert!(
+                (conf(&ids[2]) - 0.5).abs() < 1e-6,
+                "a proposal has no outcome"
+            );
+            // Another tenant deciding the same task id moves nothing.
+            assert!(outcome_requests(&st, TenantId::new(), session, mine, false).is_empty());
+            // A task that carried nothing has no outcome to record.
+            assert!(outcome_requests(&st, tenant, session, TaskId::new(), true).is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn sharing_stores_the_redacted_form_privacy_holds_and_a_delete_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
