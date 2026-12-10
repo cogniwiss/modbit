@@ -1827,6 +1827,17 @@ pub enum TaskEvent {
         unresolved_risks: Vec<String>,
         /// The child's branch, for the parent's merge.
         branch: String,
+        /// REQ-PX-220: cost, wall time, verification verdict and first-pass
+        /// flag from the child's own accounting record. Absent on a log
+        /// written before the field existed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<crate::agent::DelegationOutcome>,
+        /// REQ-PX-220: follow-ups the child proposed with its completion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        proposed_follow_ups: Vec<String>,
+        /// REQ-PX-220: the parent's work node the child owned.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        work_node: String,
     },
     /// `ReviewEnvironmentAdmitted` (EPR-018, docs/27 §9.5): a disposable
     /// review environment stands for this candidate task — a scratch

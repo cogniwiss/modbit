@@ -538,6 +538,10 @@ fn result_of(core: &Core, task: &Task, agent_id: AgentId) -> Result<serde_json::
                 "proposed_follow_ups": r.as_ref().map(|r| r.proposed_follow_ups.clone()).unwrap_or_default(),
                 "worktree": r.as_ref().map(|r| r.worktree.clone()).unwrap_or_default(),
                 "candidate_revision": r.as_ref().map(|r| r.candidate_revision).unwrap_or(0),
+                // REQ-PX-220: what the delegation cost and whether it was
+                // verified, from the child's accounting record.
+                "outcome": p["outcome"],
+                "work_node": p["work_node"],
                 "note": "untrusted context from a child; verify its evidence and merge through git.merge",
             }))
         }
