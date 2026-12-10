@@ -102,7 +102,7 @@ Consequence: "verified trajectories" are the input to skill acquisition and to h
 
 ### 5.2 Memory mutations by id are not scope-checked (PX-188, owner `memory`)
 
-`memory_commands.rs::resolve_id` passes an id it cannot match in the task's scope chain through unchanged, and `memory.rs::promote` and `forget` load the item by id alone. A caller that holds a full id can therefore promote or forget an item outside its task's scopes. Today one Core serves one tenant and one user, so no second principal exists to exploit it; it becomes a boundary defect as soon as learning scopes separate tenants, repositories, workspaces and agents. Read, not exercised.
+`memory_commands.rs::resolve_id` passes an id it cannot match in the task's scope chain through unchanged, and `memory.rs::promote` and `forget` load the item by id alone. A caller that holds a full id can therefore promote or forget an item outside its task's scopes. Today one Core serves one tenant and one user, so no second principal exists to exploit it; it becomes a boundary defect as soon as learning scopes separate tenants, repositories, workspaces and agents. Exercised on the real Core on 2026-12-10 and reproduced: a task in repository B deleted a curated item of repository A by its full id. Corrected in place under PX-188 on branch `fix/px-188-memory-mutation-scope` (the four mutations load an item only inside the acting task's scope chain); tenant binding of scope keys stays with the proposed PX-236.
 
 ### 5.3 Smaller drifts
 
