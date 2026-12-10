@@ -1,0 +1,26 @@
+M1 a task whose hidden tests pass on its base tree is accepted: KILLED by qual_px_232_a_task_solvable_without_a_change_is_refused
+M2 the hidden tests are not required to pass after the reference change: KILLED by qual_px_232_a_task_solvable_without_a_change_is_refused
+M3 invariants are not checked: KILLED by qual_px_232_a_task_solvable_without_a_change_is_refused
+M4 a lineage in two splits is not refused: KILLED by qual_px_232_no_repository_lineage_is_in_two_splits
+M5 the split is by family, and nothing checks it: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load, qual_px_232_no_repository_lineage_is_in_two_splits, qual_px_232_the_same_inputs_give_the_same_corpus_and_the_committed_lock_pins_it
+M6 a task file is loaded whatever its digest: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load
+M8 a file added to a task is loaded: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load
+M10 the lock pins nothing: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load, qual_px_232_the_same_inputs_give_the_same_corpus_and_the_committed_lock_pins_it
+M11 the seed is ignored: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load, qual_px_232_the_same_inputs_give_the_same_corpus_and_the_committed_lock_pins_it
+M12 a task statement changes and the lock is left as it was: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load, qual_px_232_the_same_inputs_give_the_same_corpus_and_the_committed_lock_pins_it
+M13 any licence is admitted: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M14 a branch name counts as a pin: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M15 an edit the tests do not notice becomes a task: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M16 a checkout at another commit is used: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M18 the withheld tests are left in the workspace: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M19 the lineage of a public input is its checkout, not its history: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+M20 a corpus without a family is accepted: KILLED by qual_px_232_every_family_is_generated_and_every_task_is_complete
+M21 a task without hidden tests or invariants is complete: KILLED by qual_px_232_every_family_is_generated_and_every_task_is_complete
+M22 the recipe of a public task carries the file it edits: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+?? evidence/m11/
+
+First run: M7, M9 and M17 SURVIVED. Each check was shadowed by a neighbour in the tests as first written (the manifest's own holdout digest, a parse error from the flipped byte, the edited file's digest). Three cases were added to the tests and the three rerun:
+M7 the seal is not compared at load: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load
+M9 task.json is loaded whatever its digest: KILLED by qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load
+M17 a checkout with an edited tracked file is used: KILLED by qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe
+restored; tests exit 0

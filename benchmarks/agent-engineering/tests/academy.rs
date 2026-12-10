@@ -506,6 +506,11 @@ fn qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load() {
     .unwrap();
     let detail = refused("task and manifest rewritten together");
     assert!(detail.contains(&corpus.manifest.holdout_digest), "{detail}");
+    // The file and its record changed together and the manifest was left:
+    // the record's own digest refuses it.
+    fs::write(&manifest_path, &manifest_before).unwrap();
+    let detail = refused("task and record rewritten together");
+    assert!(detail.contains("task.json has another digest"), "{detail}");
 
     // Someone who also rewrites the seal and the manifest's digests gets a
     // corpus that loads, and that the committed lock refuses.
@@ -525,6 +530,23 @@ fn qual_px_232_a_holdout_that_changed_by_one_byte_is_refused_at_load() {
         Corpus::load_pinned(elsewhere.path(), &lock()),
         Err(Refused::HoldoutChanged { .. })
     ));
+    // Everything rewritten consistently except the seal: the seal alone refuses.
+    fs::copy(
+        dir.path().join("holdout.seal.json"),
+        elsewhere.path().join("holdout.seal.json"),
+    )
+    .unwrap();
+    match Corpus::load(elsewhere.path()) {
+        Err(Refused::HoldoutChanged { detail }) => {
+            assert!(
+                detail.contains(&format!("sealed {}", corpus.manifest.holdout_digest)),
+                "{detail}"
+            );
+        }
+        other => {
+            panic!("a manifest that agrees with itself and not with the seal loaded: {other:?}")
+        }
+    }
 
     // Back to the sealed bytes: it loads. No seal: it does not.
     fs::write(&hidden, kept).unwrap();
@@ -773,8 +795,28 @@ fn qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe() {
             .exists()
     );
 
-    // A checkout that is not the pinned input is refused: a tracked file
-    // edited in place, then a commit on top.
+    // A checkout that is not the pinned input is refused: any tracked file
+    // edited in place (here one the task does not touch), then the edited
+    // source, then a commit on top.
+    fs::write(clone.path().join("LICENSE"), "another licence\n").unwrap();
+    let relicensed = public::materialize(
+        &spec,
+        &tasks[0],
+        clone.path(),
+        &work.path().join("relicensed"),
+    );
+    assert!(
+        matches!(relicensed, Err(Refused::CheckoutMismatch { .. })),
+        "{relicensed:?}"
+    );
+    git(clone.path(), &["checkout", "-q", "--", "LICENSE"]);
+    public::materialize(
+        &spec,
+        &tasks[0],
+        clone.path(),
+        &work.path().join("clean-clone"),
+    )
+    .unwrap();
     fs::write(
         clone.path().join("shapes/area.py"),
         source.replace("w * h", "w + h"),

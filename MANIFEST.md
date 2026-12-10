@@ -1254,6 +1254,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/graph-audit-2026-11-07/reports/group-E-complete-rows.md` | retained evidence | 9500 | `cfe04d38459920d3ec2991bef1af9bec8e6187cc3d21c67a31f74089154c485e` |
 | `evidence/m10/graph-audit-2026-11-07/repro.log` | retained evidence | 1905 | `97281c7ad7ece99aa21048cc7d1926e91da6d882824175e9786aa3247e6bce7c` |
 | `evidence/m10/graph-audit-2026-11-07/repro.spec.ts.txt` | retained evidence | 4454 | `a92eae72897678c0c6ae174990aadfbb393c153781e51171d9a3594a9fa5808d` |
+| `evidence/m11/PX-232/TASK_CARD.md` | retained evidence | 12903 | `3b4ebc0132128ad2590c809ba222b9592bd71a34a7b0b6f7116ed0a74e915636` |
+| `evidence/m11/PX-232/mutation-check-2026-12-10.txt` | retained evidence | 3379 | `6e18a7add768f44a7165a99ab17b0331241d7126a314a26539210c325886fba5` |
 | `evidence/m2/IMP-EV-0011/TASK_CARD.md` | retained evidence | 1620 | `22a7ddc2c80526c5aba876366bfeb862fac72742059962c5ad19deb8239fb5d2` |
 | `evidence/m2/IMP-EV-0011/ci-run-34409173853-tests.log` | retained evidence | 80671 | `523c4dc423fa906a9c846d64d864d36c759cb9f98bd8f4e582600a39d7c14b05` |
 | `evidence/m2/IMP-EV-0011/ci-run-34409173853.json` | retained evidence | 36682 | `49f5cd98348f61290daeee2920913a705bc385ed441cf7a15a9d9a357ad2ebdf` |

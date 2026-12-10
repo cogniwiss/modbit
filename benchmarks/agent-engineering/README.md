@@ -206,6 +206,51 @@ PX-071 attached to the Core with Accessibility and Screen Recording granted on
 an owner-prepared machine, and a live model; see
 `evidence/m10/PX-179/TASK_CARD.md`.
 
+## Academy corpus (PX-232)
+
+The task corpus of the training academy (DR-PX-2026-12-09-023 section 4.5) is
+generated, never written by hand. `src/academy` holds the corpus types, the
+lineage split, the seal and the loader; `academy-corpus` is the offline tool.
+
+```text
+academy-corpus generate --inputs suites/academy/inputs.json --out DIR
+academy-corpus verify   --inputs suites/academy/inputs.json --dir DIR --lock suites/academy/corpus.lock.json
+academy-corpus lock     --inputs suites/academy/inputs.json --out suites/academy/corpus.lock.json
+```
+
+- **Inputs** (`suites/academy/inputs.json`): the seed, the synthetic archetype
+  and how many lineages of it, and the approved public repositories. A public
+  repository needs an MIT, Apache-2.0 or BSD licence and a full commit id; it
+  is used from a local checkout (`--checkout ID=PATH`) that must be at that
+  commit with no tracked file changed, and none of it is copied into a corpus.
+  The list is empty: no repository has been approved yet.
+- **Synthetic lineages**: one small Python repository per lineage (seeded
+  names, constants and data), and one task per family over it: bug fixing,
+  feature, multi-file refactoring, security remediation, test creation, CI
+  diagnosis, dependency upgrade, migration, multi-agent integration,
+  interrupted-execution recovery, contradictory requirements.
+- **A task** is a statement, a base tree, a reference change, hidden tests,
+  invariants (files that must not change, commands that must pass) and the
+  pinned outcome: the hidden tests fail on the base tree and pass after the
+  reference change. `verify` runs exactly that with real Python processes and
+  refuses a task that is solvable without a change.
+- **The split** is by repository lineage: a fifth of the lineages (at least
+  one) is the holdout, a fifth is validation, the rest is development. A
+  public repository's lineage is its root commits, so a fork goes where its
+  origin goes.
+- **The seal**: `holdout.seal.json` names the holdout by digest. `load`
+  refuses a holdout task that differs by a byte, gained or lost a file, or
+  joined or left the holdout. `suites/academy/corpus.lock.json` is the
+  committed pin: regenerating from the inputs must give its digests, and
+  `load_pinned` refuses a corpus whose seal was rewritten.
+- **A corpus is not committed.** It is regenerated from the inputs; the lock
+  proves it is the same one. Change a template or a rule and the lock test
+  fails until the lock is regenerated on purpose (and `GENERATOR_VERSION`
+  moved).
+
+The tests need `python3` (or `python`, or `MODBIT_ACADEMY_PYTHON`) and `git`.
+Nothing here runs an agent or scores one; that is the runner's (PX-233).
+
 ## What this does not do
 
 The public benchmark half of PX-020 (SWE-bench Verified under the frozen

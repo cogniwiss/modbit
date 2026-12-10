@@ -7,7 +7,7 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2607,
+    "root_and_tooling": 2609,
     "docs_bytes": 2489843
   },
   "sections": [
@@ -6552,6 +6552,16 @@
       "path": "evidence/m10/graph-audit-2026-11-07/repro.spec.ts.txt",
       "bytes": 4454,
       "sha256": "a92eae72897678c0c6ae174990aadfbb393c153781e51171d9a3594a9fa5808d"
+    },
+    {
+      "path": "evidence/m11/PX-232/TASK_CARD.md",
+      "bytes": 12903,
+      "sha256": "3b4ebc0132128ad2590c809ba222b9592bd71a34a7b0b6f7116ed0a74e915636"
+    },
+    {
+      "path": "evidence/m11/PX-232/mutation-check-2026-12-10.txt",
+      "bytes": 3379,
+      "sha256": "6e18a7add768f44a7165a99ab17b0331241d7126a314a26539210c325886fba5"
     },
     {
       "path": "evidence/m2/IMP-EV-0011/TASK_CARD.md",
