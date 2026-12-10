@@ -1255,6 +1255,9 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/graph-audit-2026-11-07/reports/group-E-complete-rows.md` | retained evidence | 9500 | `cfe04d38459920d3ec2991bef1af9bec8e6187cc3d21c67a31f74089154c485e` |
 | `evidence/m10/graph-audit-2026-11-07/repro.log` | retained evidence | 1905 | `97281c7ad7ece99aa21048cc7d1926e91da6d882824175e9786aa3247e6bce7c` |
 | `evidence/m10/graph-audit-2026-11-07/repro.spec.ts.txt` | retained evidence | 4454 | `a92eae72897678c0c6ae174990aadfbb393c153781e51171d9a3594a9fa5808d` |
+| `evidence/m11/PX-223/TASK_CARD.md` | retained evidence | 13271 | `f483c50f794222bc1ac8709ce50cb4733a87c64997a959c37f7328d99a4e4a09` |
+| `evidence/m11/PX-223/mutation-check-2026-12-10.txt` | retained evidence | 3280 | `bb6c6bb333630844fdd48cffdb398c8ca6625e0b4b8908af13880513d97863ff` |
+| `evidence/m11/PX-223/reproduction-2026-12-10.txt` | retained evidence | 2046 | `ab2041e9b6ae4bab1f7e05d75e7bf2496c4f5cfe1c5574d489309cceba74efc3` |
 | `evidence/m11/PX-236/TASK_CARD.md` | retained evidence | 12256 | `8b9cd9e4d703dcf8188056ccadc6ef5cc83fe7c9e376b615e9b99a402933398f` |
 | `evidence/m11/PX-236/mutation-check-2026-12-10.txt` | retained evidence | 2551 | `3cac8bad8d6ec84f811b81435dfd65ac25e31580b65a300697109861cad527d2` |
 | `evidence/m11/PX-236/reproduction-2026-12-10.txt` | retained evidence | 2347 | `5c408d0b10f3f6305cb69ae48922405f1a6369c981d9639fdcf1c1aa155f58a4` |

@@ -185,20 +185,44 @@ mod tests {
             EpistemicStatus::of_source("web_content"),
             EpistemicStatus::Derived
         );
-        assert_eq!(EpistemicStatus::parse("predicted"), Some(EpistemicStatus::Predicted));
+        assert_eq!(
+            EpistemicStatus::parse("predicted"),
+            Some(EpistemicStatus::Predicted)
+        );
         assert_eq!(EpistemicStatus::parse("guess"), None);
     }
 
     #[test]
     fn a_prediction_is_never_trusted_above_unverified() {
         use EpistemicStatus::{Derived, Observed, Predicted};
-        assert_eq!(TrustTier::of("user_stated", true, Observed), TrustTier::UserStated);
-        assert_eq!(TrustTier::of("agent_observed", true, Derived), TrustTier::Verified);
-        assert_eq!(TrustTier::of("agent_observed", false, Derived), TrustTier::Unverified);
-        assert_eq!(TrustTier::of("web_content", false, Derived), TrustTier::External);
-        assert_eq!(TrustTier::of("user_stated", true, Predicted), TrustTier::Unverified);
-        assert_eq!(TrustTier::of("agent_observed", true, Predicted), TrustTier::Unverified);
-        assert_eq!(TrustTier::of("peer_agent", true, Predicted), TrustTier::External);
+        assert_eq!(
+            TrustTier::of("user_stated", true, Observed),
+            TrustTier::UserStated
+        );
+        assert_eq!(
+            TrustTier::of("agent_observed", true, Derived),
+            TrustTier::Verified
+        );
+        assert_eq!(
+            TrustTier::of("agent_observed", false, Derived),
+            TrustTier::Unverified
+        );
+        assert_eq!(
+            TrustTier::of("web_content", false, Derived),
+            TrustTier::External
+        );
+        assert_eq!(
+            TrustTier::of("user_stated", true, Predicted),
+            TrustTier::Unverified
+        );
+        assert_eq!(
+            TrustTier::of("agent_observed", true, Predicted),
+            TrustTier::Unverified
+        );
+        assert_eq!(
+            TrustTier::of("peer_agent", true, Predicted),
+            TrustTier::External
+        );
     }
 
     #[test]
@@ -219,7 +243,9 @@ mod tests {
     fn an_evidence_reference_has_a_known_kind_and_a_value() {
         assert!(is_evidence_reference("test:crate::a_test"));
         assert!(is_evidence_reference("commit:0a1b2c3"));
-        assert!(is_evidence_reference("task:00000000-0000-0000-0000-000000000001"));
+        assert!(is_evidence_reference(
+            "task:00000000-0000-0000-0000-000000000001"
+        ));
         assert!(!is_evidence_reference("done"));
         assert!(!is_evidence_reference("note:something"));
         assert!(!is_evidence_reference("test:"));

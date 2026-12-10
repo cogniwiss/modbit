@@ -2050,7 +2050,10 @@ mod tests {
                 subject_check: check,
             });
             (
-                sel.selected.iter().map(|s| s.item.id.clone()).collect::<Vec<_>>(),
+                sel.selected
+                    .iter()
+                    .map(|s| s.item.id.clone())
+                    .collect::<Vec<_>>(),
                 sel.excluded
                     .iter()
                     .map(|e| e.reason.clone())
@@ -2168,7 +2171,10 @@ mod tests {
         let it = bound("parser", &[]);
         let doc = serde_json::to_string(&it).unwrap();
         for key in ["epistemic", "evidence", "subjects", "outcomes"] {
-            assert!(!doc.contains(key), "{key} written for an item that has none");
+            assert!(
+                !doc.contains(key),
+                "{key} written for an item that has none"
+            );
         }
         let back: MemoryItem = serde_json::from_str(&doc).unwrap();
         assert_eq!(back, it);
