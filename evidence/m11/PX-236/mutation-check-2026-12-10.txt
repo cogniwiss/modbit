@@ -1,0 +1,20 @@
+PX-236 mutation check, 2026-12-10 (branch feat/px-236-learning-scopes at 349c6d10, macOS arm64)
+Each mutation was applied to the source, modbit-core rebuilt, and these run:
+  cargo test -p modbit-event-store --test memory_projection
+  cargo test -p modbit-skills --test evolution px_236
+  cargo test -p modbit-core --bins memory::
+  cargo test -p modbit-core --test memory_graph_index -- px_188 qual_px_236
+The file was then restored and the workspace rebuilt.
+
+M1 forget loads by id without the scope chain: KILLED by px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id, qual_px_236_a_row_on_no_log_survives_the_migration_and_follows_its_repository
+M2 a read by id ignores the tenant: KILLED by a_memory_row_is_bound_to_its_events_tenant_and_another_tenants_event_does_not_touch_it, qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant
+M3 a read by scope ignores the tenant: KILLED by a_memory_row_is_bound_to_its_events_tenant_and_another_tenants_event_does_not_touch_it, qual_px_236_a_store_from_before_the_migration_keeps_every_item_bound_to_its_tenant, qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant
+M4 the projection lets another tenant's event replace or remove a row: KILLED by a_memory_row_is_bound_to_its_events_tenant_and_another_tenants_event_does_not_touch_it
+M5 the migration rebuild drops rows that are on no log: KILLED by qual_px_236_a_row_on_no_log_survives_the_migration_and_follows_its_repository
+M6 a new id is not bound to the tenant: KILLED by qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant
+M7 the global public scope is not refused by name: KILLED by memory::tests::the_scope_chain_is_narrowest_first_includes_agent_and_space_and_refuses_what_it_lacks, qual_px_236_no_command_or_tool_puts_memory_in_the_global_public_scope
+M8 the repository scope is the path again: KILLED by memory::tests::the_scope_chain_is_narrowest_first_includes_agent_and_space_and_refuses_what_it_lacks, qual_px_236_a_row_on_no_log_survives_the_migration_and_follows_its_repository, qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant
+M9 the lab seals a tenant's trace into the global public scope: KILLED by px_236_a_tenants_trace_is_never_sealed_into_the_global_public_scope
+restored; rebuild exit 0
+
+M4 is killed by the store's own test only: no real-Core test puts another tenant's event on an existing item's aggregate, because with tenant-bound ids (M6) no product path produces one.

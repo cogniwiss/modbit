@@ -198,27 +198,22 @@ pub fn repository_identity(root: &str) -> String {
     if let Some(id) = known.lock().ok().and_then(|k| k.get(root).cloned()) {
         return id;
     }
-    let roots = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-list", "--max-parents=0", "HEAD"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| {
-            let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .map(|l| l.trim().to_owned())
-                .filter(|l| !l.is_empty())
-                .collect();
-            v.sort();
-            v
-        })
-        .filter(|v| !v.is_empty());
+    let roots = modbit_git::output(
+        std::path::Path::new(root),
+        &["rev-list", "--max-parents=0", "HEAD"],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect();
+        v.sort();
+        v
+    })
+    .filter(|v| !v.is_empty());
     match roots {
         Some(v) => {
             let id = format!("git:{}", &hex::encode(Sha256::digest(v.join("\n")))[..32]);
