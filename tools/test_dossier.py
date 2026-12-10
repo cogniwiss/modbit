@@ -404,7 +404,7 @@ class DossierTests(unittest.TestCase):
                 self.assertIn((pid, dr), auth, pid)
                 self.assertNotIn((pid, "DR-PX-2026-09-05-006"), auth, pid)
                 self.assertTrue(self.reaches(after, pid, {task}), "%s is not gated by %s" % (pid, task))
-                self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+                self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         self.assertIn("DOC-PX-008", after["PX-069"])
         out = self.run_tool("graph", "show", "PX-094")
         for needle in ("DR-PX-2026-10-03-012", "DOC-PX-012", "QUAL-PX-094"):
@@ -451,16 +451,16 @@ class DossierTests(unittest.TestCase):
 
     def test_parity_surface_counts_are_pinned_and_dr_013_is_traced(self):
         # The additive PX ledger pins nothing in tools/dossier_px.py (totals are computed); the parity-push surface is pinned here
-        # in the same reseal that adds a record: PX-000..219 (220 rows, 192 ADOPT tasks, 28 DEFERRED, of which PX-077..081 are withdrawn by DR-GOV-2026-11-11-009), eleven records of which
+        # in the same reseal that adds a record: PX-000..239 (240 rows, 211 ADOPT tasks, 29 DEFERRED, of which PX-077..081 are withdrawn by DR-GOV-2026-11-11-009), eleven records of which
         # 007, 008, 010 and 013 are accepted and 009 is rejected, and the 41 rows of DR-PX-2026-10-05-013 (39 release-critical, 2 iteration).
         self.rebuild()
         g = self.graph()
         nodes = {n["id"]: n for n in g["nodes"]}
         reqs = [n for n in g["nodes"] if re.match(r"^REQ-PX-\d{3}$", n["id"])]
         tasks = [n for n in g["nodes"] if re.match(r"^PX-\d{3}$", n["id"]) and n["type"] == "imp_task"]
-        self.assertEqual(len(reqs), 220)
-        self.assertEqual(len(tasks), 192)
-        self.assertEqual(sorted(n["id"] for n in reqs if n.get("disposition") == "DEFERRED"), sorted(["REQ-PX-003", "REQ-PX-012", "REQ-PX-013", "REQ-PX-140", "REQ-PX-219"] + ["REQ-PX-%03d" % i for i in self.WITHDRAWN_EDITOR_ROWS + self.DR_018_DEFERRED]))
+        self.assertEqual(len(reqs), 240)
+        self.assertEqual(len(tasks), 211)
+        self.assertEqual(sorted(n["id"] for n in reqs if n.get("disposition") == "DEFERRED"), sorted(["REQ-PX-003", "REQ-PX-012", "REQ-PX-013", "REQ-PX-140", "REQ-PX-219", "REQ-PX-239"] + ["REQ-PX-%03d" % i for i in self.WITHDRAWN_EDITOR_ROWS + self.DR_018_DEFERRED]))
         self.assertEqual(len([r for r in self.PARITY_RECORDS if r[4] == "accepted"]), 4)
         self.assertEqual(len(self.PARITY_RECORDS), 7)
         text = (self.root / "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md").read_text()
@@ -538,7 +538,7 @@ class DossierTests(unittest.TestCase):
             self.assertIn(owners[pid], subsystems, pid)
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-017", after[pid], pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         for i in self.DR_018_DEFERRED:
             rid = "REQ-PX-%03d" % i
             self.assertEqual(nodes[rid]["disposition"], "DEFERRED", rid)
@@ -583,7 +583,7 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(owners[pid], owner, pid)
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-016", after[pid], pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         text = (self.root / "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md").read_text()
         tiers = re.findall(r"\*\*Decision Record, phase and evidence tier:\*\* DR-PX-2026-10-25-017; [^;]+; (release-critical|iteration) \(", text)
         self.assertEqual(tiers, ["release-critical"] * 3)
@@ -620,7 +620,7 @@ class DossierTests(unittest.TestCase):
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-015", after[pid], pid)
             self.assertTrue(self.reaches(after, pid, {"DOC-PX-015"}), pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         self.assertIn("PX-141", after["PX-142"])
         self.assertIn("PX-142", after["PX-143"])
         self.assertIn("PX-044", after["PX-141"])
@@ -663,7 +663,7 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(owners[pid], "desktop", pid)
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-018", after[pid], pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         self.assertIn("PX-143", after["PX-192"])
         self.assertIn("PX-192", after["PX-193"])
         self.assertIn("PX-193", after["PX-194"])
@@ -702,7 +702,7 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(owners[pid], "desktop", pid)
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-019", after[pid], pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         self.assertIn("PX-194", after["PX-195"])
         self.assertIn("PX-195", after["PX-196"])
         self.assertIn("PX-196", after["PX-197"])
@@ -788,7 +788,7 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(owners[pid], expected.get(n, "desktop"), pid)
             self.assertIn((pid, dr), auth, pid)
             self.assertIn("DOC-PX-020", after[pid], pid)
-            self.assertEqual(includes.get(pid), {"RELEASE_ZERO"}, pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ZERO", "RELEASE_ONE"}, pid)  # neither ALPHA nor BETA; RELEASE_ONE nests RELEASE_ZERO (DR-PX-2026-12-09-023)
         self.assertIn("PX-197", after["PX-198"])
         self.assertIn("PX-198", after["PX-199"])
         self.assertIn("PX-199", after["PX-200"])
@@ -813,6 +813,87 @@ class DossierTests(unittest.TestCase):
         self.assertIn("Screenshots of the running app beside the boards", record)
         spec = (self.root / "docs/65_AGENT_FIRST_WORKSPACE_SPECIFICATION.md").read_text()
         self.assertIn("Scoped supersession (DR-PX-2026-11-11-021", spec)
+
+    def test_dr_023_registers_the_learning_program_in_m11_and_release_one_without_touching_release_zero(self):
+        # DR-PX-2026-12-09-023 (accepted 2026-12-10 on the owner's chat instruction, option A of its decision 1): rows PX-220..238
+        # are scheduled in the new milestone M11 for the new release RELEASE_ONE only, under existing owners, each gated by
+        # DOC-PX-021 directly or through an earlier row of the record; REQ-PX-239 is deferred. RELEASE_ZERO keeps every work item
+        # it had and none of the new ones, RELEASE_ONE is everything, and the tools refuse a rule that would change that. The record
+        # authorises no live spending and relaxes nothing on the never-editable list.
+        self.rebuild()
+        g = self.graph()
+        nodes = {n["id"]: n for n in g["nodes"]}
+        after, auth, includes = self.edges(g)
+        dr = "DR-PX-2026-12-09-023"
+        self.assertEqual(nodes[dr]["status"], "APPROVED")
+        self.assertEqual(nodes["DOC-PX-021"]["type"], "dossier_task")
+        self.assertIn(("DOC-PX-021", dr), auth)
+        self.assertEqual(nodes["M11"]["type"], "milestone")
+        self.assertEqual({e["to"] for e in g["edges"] if e["from"] == "M11" and e["type"] == "depends_on"}, {"M5", "M6", "M9"})
+        self.assertFalse([n["id"] for n in g["nodes"] if n["type"] == "milestone_task" and n.get("milestone") == "M11"])
+        owners = {e["from"]: e["to"] for e in g["edges"] if e["type"] == "owned_by"}
+        expected = {220: "core-runtime", 226: "core-runtime", 234: "core-runtime", 223: "memory", 236: "memory", 224: "context-engine",
+                    227: "skills", 228: "skills", 229: "skills", 230: "skills", 235: "automation"}
+        subsystems = {n["id"] for n in g["nodes"] if n["type"] == "subsystem"}
+        new = ["PX-%d" % n for n in range(220, 239)]
+
+        def gated(pid, seen=()):
+            return "DOC-PX-021" in after[pid] or any(gated(p, seen + (pid,)) for p in after[pid] if p in new and p not in seen)
+        for n in range(220, 239):
+            pid = "PX-%d" % n
+            self.assertEqual(nodes[pid]["milestone"], "M11", pid)
+            self.assertEqual(nodes[pid]["release"], "RELEASE_ONE", pid)
+            self.assertEqual(nodes[pid]["status"], "NOT_STARTED", pid)
+            self.assertEqual(owners[pid], expected.get(n, "eval-bench"), pid)
+            self.assertIn(owners[pid], subsystems, pid)
+            self.assertIn((pid, dr), auth, pid)
+            self.assertTrue(gated(pid), pid)
+            self.assertEqual(includes.get(pid), {"RELEASE_ONE"}, pid)
+        self.assertNotIn("PX-239", nodes)
+        self.assertEqual(nodes["REQ-PX-239"].get("disposition"), "DEFERRED")
+        work = {n["id"] for n in g["nodes"] if n["type"] in ("milestone_task", "imp_task")}
+        zero = {e["to"] for e in g["edges"] if e["type"] == "includes" and e["from"] == "RELEASE_ZERO"}
+        one = {e["to"] for e in g["edges"] if e["type"] == "includes" and e["from"] == "RELEASE_ONE"}
+        self.assertEqual(one, work)
+        self.assertEqual(one - zero, set(new))
+        self.assertEqual(len(zero), 555)
+        gates = lambda r: {e["to"] for e in g["edges"] if e["type"] == "requires_gate" and e["from"] == r}  # noqa: E731
+        self.assertEqual(gates("RELEASE_ONE"), gates("RELEASE_ZERO"))
+        self.assertEqual(len(gates("RELEASE_ZERO")), 7)
+        # no new row is a prerequisite of a Release Zero work item
+        for wid in zero:
+            self.assertFalse(set(after.get(wid, ())) & set(new), wid)
+        text = (self.root / "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md").read_text()
+        tiers = re.findall(r"\*\*Decision Record, phase and evidence tier:\*\* DR-PX-2026-12-09-023; [^;]+; (release-critical|iteration) \(", text)
+        self.assertEqual(tiers, ["release-critical"] * 2 + ["iteration"] + ["release-critical"] * 2 + ["iteration"] + ["release-critical"] * 13)
+        record = (self.root / "docs/decisions/DR-PX-2026-12-09-023-main-agent-learning-program.md").read_text()
+        head = record.split("---")[1]
+        self.assertIn("status: accepted", head)
+        self.assertIn('approved_by: owner, chat instruction of 2026-12-10 ("Accept as recommended")', head)
+        self.assertIn("supersedes: none", head)
+        self.assertIn("2: **open**", record)
+        self.assertIn("the acceptance authorises no live spending", record)
+        self.assertIn("**Never editable by a candidate:** the Policy Envelope, capability ceilings, approval and protected-effect rules", record)
+        self.assertIn("There is no code path that moves an artifact from a private scope into `GLOBAL_PUBLIC`", record)
+        self.assertIn("promotion is never automatic", record)
+        # the default goal is still Release Zero, and RELEASE_ONE can be asked for by name
+        self.assertIn("GOAL RELEASE_ZERO", self.run_tool("graph", "goal", ok=False))
+        self.assertIn("GOAL RELEASE_ONE", self.run_tool("graph", "goal", "RELEASE_ONE", ok=False))
+        # a rule that puts the new milestone in Release Zero, drops one of its milestones, or ungates Release One is refused
+        plan = self.root / "docs/75_PHASED_RELEASE_PLAN_AND_READINESS.md"
+        original = plan.read_text()
+        zero_row = "| RELEASE_ZERO | Full end-to-end proof | M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10 |"
+        self.assertIn(zero_row, original)
+        for bad in (zero_row.replace("M9, M10 |", "M9, M10, M11 |"), zero_row.replace("M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10", "ALL"),
+                    zero_row.replace(" M9,", "")):
+            plan.write_text(original.replace(zero_row, bad))
+            self.run_tool("build_graph", ok=False, contains="RELEASE_ZERO must list milestones")
+        plan.write_text(original.replace("| RELEASE_ONE | Main-agent learning program | ALL | — | — | — | EPR-GATE-A, ", "| RELEASE_ONE | Main-agent learning program | ALL | — | — | — | "))
+        self.run_tool("build_graph", ok=False, contains="RELEASE_ONE must require the gates RELEASE_ZERO requires")
+        plan.write_text(original)
+        # a ledger row cannot be moved into Release Zero's set by the check either: G8 follows the row's own release
+        self.rebuild()
+        self.run_tool("check_dossier")
 
     def test_decision_record_status_and_approval_match_the_graph(self):
         # An accepted record names who approved it; a proposed one says it is pending; the graph change record follows the file.

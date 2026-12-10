@@ -1,0 +1,66 @@
+{
+ "task": "DOC-PX-021",
+ "change_record": "DR-PX-2026-12-09-023",
+ "change_record_status": "APPROVED",
+ "edition": "V3.3 EPR v1.1",
+ "scope": "Decision Record DR-PX-2026-12-09-023 (accepted by the owner's chat instruction of 2026-12-10, \"Accept as recommended\": option A of decision 1, decisions 3, 4 and 5 as recommended, decision 2 open so no live spending is authorised): rows PX-220..239 in doc 62 (M11, RELEASE_ONE, owners core-runtime, eval-bench, memory, context-engine, skills and automation, PX-222 and PX-225 iteration tier and the others release-critical, REQ-PX-239 deferred), milestone M11 in docs 43 and 98, release RELEASE_ONE in doc 75, the tool changes that hold RELEASE_ZERO to its previous membership, graph change record and dossier task, pinned surface 240 rows, 211 ADOPT tasks and 29 DEFERRED; the reconciliation report is retained beside this file",
+ "recorded_at_utc": "2026-12-10T07:15:23.035966+00:00",
+ "git": {
+  "baseline_commit": "4425c73d",
+  "branch": "dossier/main-agent-learning"
+ },
+ "release_zero_membership": {
+  "before_at_baseline": {
+   "count": 555,
+   "sha256_of_sorted_ids": "543c331a101ca21b0c2b7c9440b7028437d3c5d2ee945058e10d07bdb8a7d0b9"
+  },
+  "after": {
+   "count": 555,
+   "sha256_of_sorted_ids": "543c331a101ca21b0c2b7c9440b7028437d3c5d2ee945058e10d07bdb8a7d0b9"
+  },
+  "identical": true,
+  "release_one": {
+   "count": 574,
+   "only_in_release_one": [
+    "PX-220",
+    "PX-221",
+    "PX-222",
+    "PX-223",
+    "PX-224",
+    "PX-225",
+    "PX-226",
+    "PX-227",
+    "PX-228",
+    "PX-229",
+    "PX-230",
+    "PX-231",
+    "PX-232",
+    "PX-233",
+    "PX-234",
+    "PX-235",
+    "PX-236",
+    "PX-237",
+    "PX-238"
+   ]
+  }
+ },
+ "tests": {
+  "command": [
+   "python3",
+   "tools/test_dossier.py"
+  ],
+  "exit_code": 0,
+  "output_ref": "evidence/dossier-px-021/tests.log",
+  "sha256": "6a7f58e004a861c80932563270079564e186909f266bd1977b24443875f9cb94",
+  "result_line": "Ran 92 tests in 157.495s OK"
+ },
+ "integrity": {
+  "command": [
+   "python3",
+   "tools/check_dossier.py"
+  ],
+  "exit_code": 0,
+  "output": "OK: 97 docs; base 291 REQ-EV/265 IMP-EV/291 QUAL-EV + EPR 20 + PX 240 (211 ADOPT tasks) = 551 requirements effective; 18 ADR-R, 7 gates, 4 releases; graph and references consistent"
+ },
+ "not_verified": "GitHub Actions could not start jobs when this was recorded, so no hosted CI run covers this change yet"
+}

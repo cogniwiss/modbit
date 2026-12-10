@@ -1,15 +1,15 @@
 ---
 id: DR-PX-2026-12-09-023
 title: The main-agent learning program: delegation outcomes, a symbolic engineering world model as projections, governed skill acquisition, harness candidates in the Policy Lab and an offline training academy, registered as REQ-PX-220..239 over existing owners
-status: proposed
+status: accepted
 date: 2026-12-09
 supersedes: none
-approved_by: not approved. Drafted on the owner's instruction of 2026-12-09 ("Autonomous Principal Engineering Agent, Symbolic World Models and Meta-Harness Evolution"); the owner has not yet chosen among the options of section 10
+approved_by: owner, chat instruction of 2026-12-10 ("Accept as recommended"), given to the question whether to accept this record with the recommended choices of section 10; decision 2 of that section had no recommendation and stays open
 ---
 
 # DR-PX-2026-12-09-023 — The main-agent learning program
 
-> **Status: proposed.** Nothing in this record is in force. No row is in doc 62, no tool constant has changed and no product code has been written under it. The ledger text in the appendix is drafted, not wired. The record becomes effective only when the owner answers section 10; until then every LOCKED, EXPERIMENT, DEFERRED and REJECTED row it names keeps its status.
+> **Accepted 2026-12-10** on the owner's chat instruction ("Accept as recommended"). In force: option A of decision 1 (milestone M11 and the derived release RELEASE_ONE), the repository rule of decision 3, the rollback rule of decision 4 and decision 5 as written. **Not in force:** any live spending. Decision 2 had no recommended provider, model or cap, so none is authorised by this record; section 10 records each answer. The rows are registered NOT_STARTED and no product behaviour is built by the acceptance itself.
 
 ## 1. Problem and goal
 
@@ -153,6 +153,8 @@ Waves 1 and 2 change records and tooling and switch on no behaviour, so arm A in
 
 ## 10. Decisions for the owner
 
+> **Answers, 2026-12-10 ("Accept as recommended").** 1: **A**, registered by DOC-PX-021. 2: **open**. The text below names no recommended provider, model or cap, so the acceptance authorises no live spending; waves 1 and 2 and every scripted proof proceed, and the live legs of PX-233 and PX-238 and the candidate search of PX-231 wait for a cap the owner names. 3: **the recommended rule**, as written. 4: **the recommended rule**, as written. 5: **as written**; no target is ratified here.
+
 1. **Where the rows live.** The ledger tool lets an ADOPT row name only ALPHA, BETA or RELEASE_ZERO, and Release Zero includes every work item.
    - **A (recommended).** Add a milestone M11 "Main-agent learning" (depends on M5, M6 and M9, all COMPLETE) and a fourth derived release `RELEASE_ONE` after RELEASE_ZERO. The nineteen rows are ADOPT in M11 for RELEASE_ONE. Release Zero stays at 555 items and its goal is untouched. Cost: a governance change to `tools/graph.py`, `tools/dossier_px.py`, docs 43 and 75 and the pinned counts, made in the same reseal.
    - **B.** ADOPT in M10 for RELEASE_ZERO. No tool change; Release Zero grows from 555 to 574 items and waits for the whole program, including its live legs.
@@ -164,7 +166,7 @@ Waves 1 and 2 change records and tooling and switch on no behaviour, so arm A in
 
 ---
 
-# Appendix — drafted ledger text (not wired into doc 62)
+# Appendix — ledger text as registered in doc 62 by DOC-PX-021
 
 Columns as in doc 62. Milestone and release are shown for option A; under B they read `M10 | RELEASE_ZERO`; under C every row reads `— | QUAL | owner | — | POST_ZERO | DEFERRED | —`.
 

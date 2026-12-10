@@ -18,6 +18,7 @@ DECISION_DOC = "07_PRODUCT_EXTENSION_DECISION_RECORD.md"
 RELEASE_DOC = "75_PHASED_RELEASE_PLAN_AND_READINESS.md"
 CHANGE = "DR-PX-2026-09-05"
 TASK_RELEASES = graphtool.RELEASE_ORDER + ["POST_ZERO"]
+RELEASE_ZERO_MILESTONES = ["M%d" % i for i in range(11)]
 DISPOSITIONS = ("ADOPT", "DEFERRED")
 NONE = "—"
 
@@ -105,7 +106,7 @@ def release_rules(docs):
     text = (Path(docs) / RELEASE_DOC).read_text(encoding="utf-8")
     rules = []
     for line in text.splitlines():
-        if not re.match(r"^\| (ALPHA|BETA|RELEASE_ZERO) \|", line):
+        if not re.match(r"^\| (%s) \|" % "|".join(graphtool.RELEASE_ORDER), line):
             continue
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) != 7 or any(not c for c in cells):
@@ -115,7 +116,14 @@ def release_rules(docs):
                           exclude_tasks=_split(ex_tasks), exclude_prefixes=_split(ex_prefixes), exclude_owners=_split(ex_owners),
                           gates=_split(gates), rule=line.strip()))
     if [r["id"] for r in rules] != graphtool.RELEASE_ORDER:
-        raise ValueError("expected release rule rows ALPHA, BETA, RELEASE_ZERO in that order")
+        raise ValueError("expected release rule rows %s in that order" % ", ".join(graphtool.RELEASE_ORDER))
+    # DR-PX-2026-12-09-023: the last release is every work item. RELEASE_ZERO is every milestone it had when that record was
+    # accepted, with no exclusion, so the only items outside it are ledger rows that name a later release.
     if not rules[-1]["all"]:
-        raise ValueError("RELEASE_ZERO must include ALL work items")
+        raise ValueError("%s must include ALL work items" % rules[-1]["id"])
+    zero = rules[graphtool.RELEASE_ORDER.index("RELEASE_ZERO")]
+    if zero["all"] or zero["milestones"] != RELEASE_ZERO_MILESTONES or zero["exclude_tasks"] or zero["exclude_prefixes"] or zero["exclude_owners"]:
+        raise ValueError("RELEASE_ZERO must list milestones %s and exclude nothing" % ", ".join(RELEASE_ZERO_MILESTONES))
+    if rules[-1]["gates"] != zero["gates"]:
+        raise ValueError("%s must require the gates RELEASE_ZERO requires" % rules[-1]["id"])
     return rules

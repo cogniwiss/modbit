@@ -72,7 +72,7 @@ python3 tools/graph.py set IMP-EV-0013 WIRED
 python3 tools/graph.py set IMP-EV-0013 COMPLETE --evidence run:2026-09-20/qual-ev-0013 --evidence commit:abc123
 python3 tools/graph.py status             # milestone roll-up (M10 reads GATED until gates A–G are attested)
 python3 tools/graph.py gates              # release-gate readiness: OPEN / TASKS_COMPLETE / SATISFIED
-python3 tools/graph.py releases           # ALPHA / BETA / RELEASE_ZERO readiness, derived from task state and gates
+python3 tools/graph.py releases           # ALPHA / BETA / RELEASE_ZERO / RELEASE_ONE readiness, derived from task state and gates
 python3 tools/graph.py ready --release ALPHA   # what can be started now inside Alpha
 python3 tools/graph.py goal                    # the executable goal: every remaining step to RELEASE_ZERO in dependency waves; exit 0 only when READY
 python3 tools/graph.py attest EPR-GATE-A --evidence artifact:evidence/release/gate-a.json

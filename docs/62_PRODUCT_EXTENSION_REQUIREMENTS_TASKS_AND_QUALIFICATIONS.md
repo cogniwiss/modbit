@@ -22,6 +22,8 @@ Rows REQ-PX-195..197 are additionally authorized by DR-PX-2026-11-04-020 (the de
 
 Rows REQ-PX-198..219 are additionally authorized by DR-PX-2026-11-11-021 (the measured workspace for the desktop renderer: the shell's geometry and density taken from measurement, a details rail, a pane dock, split view and the pages in one language, with the capabilities that had no row), accepted on 2026-11-11 on the owner's chat instruction. Rows PX-198..218 are scheduled in M10 for RELEASE_ZERO and list DOC-PX-020 as a prerequisite. PX-198..209 and PX-216 name the existing owner `desktop`, PX-210, PX-212 and PX-218 `core-runtime`, PX-211 `workspace-git`, PX-213 `external-tools`, PX-214 `verification`, PX-215 `browser` and PX-217 `durability` (no subsystem is added). PX-198 is iteration tier and the others are release-critical. PX-198..209 and PX-216 change no protocol message; PX-210..215, PX-217 and PX-218 add protocol messages and fields. REQ-PX-219 (an SSH execution environment) is deferred to POST_ZERO. The record supersedes DR-PX-2026-11-03-019 and DR-PX-2026-11-04-020 in the scope its front matter names; AFW-A12, A13, A14 and the clean-room posture are unchanged.
 
+Rows REQ-PX-220..239 are additionally authorized by DR-PX-2026-12-09-023 (the main-agent learning program: delegation outcome records, a symbolic engineering world model as four projections, governed skill acquisition, harness candidates in the Policy Lab and an offline training academy), accepted on 2026-12-10 on the owner's chat instruction. Rows PX-220..238 are scheduled in the new milestone M11 for the new release RELEASE_ONE; none of them is in RELEASE_ZERO and none is a prerequisite of a Release Zero work item. PX-220, PX-223, PX-230, PX-232 and PX-236 list DOC-PX-021 as a prerequisite and every other row follows one of them. PX-220, PX-226 and PX-234 name the existing owner `core-runtime`, PX-221, PX-222, PX-225, PX-231, PX-232, PX-233, PX-237 and PX-238 `eval-bench`, PX-223 and PX-236 `memory`, PX-224 `context-engine`, PX-227..230 `skills` and PX-235 `automation` (no subsystem is added). PX-222 and PX-225 are iteration tier and the others are release-critical. REQ-PX-239 (a Terminal-Bench adapter) is deferred to POST_ZERO. The record relaxes no policy, security control, acceptance floor, verification rule or protected-effect rule, sets no target (PX-021's own record does, after arm A) and authorises no live spending: the legs of PX-233 and PX-238 that need a real model wait for a cap the owner names.
+
 ## Ledger
 
 | Requirement | Title | Task | Qualification | Owner | Milestone | Release | Disposition | After |
@@ -249,6 +251,26 @@ Rows REQ-PX-198..219 are additionally authorized by DR-PX-2026-11-11-021 (the me
 | REQ-PX-217 | Compact now: a person asks for a compaction of the open task | PX-217 | QUAL-PX-217 | durability | M10 | RELEASE_ZERO | ADOPT | PX-201,PX-109,DOC-PX-020 |
 | REQ-PX-218 | The task header carries the last line the assistant wrote | PX-218 | QUAL-PX-218 | core-runtime | M10 | RELEASE_ZERO | ADOPT | PX-199,DOC-PX-020 |
 | REQ-PX-219 | An SSH execution environment for tasks | — | QUAL-PX-219 | sandbox-cloud | — | POST_ZERO | DEFERRED | — |
+| REQ-PX-220 | Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn | PX-220 | QUAL-PX-220 | core-runtime | M11 | RELEASE_ONE | ADOPT | M6.5, PX-116, PX-119, DOC-PX-021 |
+| REQ-PX-221 | Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope | PX-221 | QUAL-PX-221 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-220, PX-236, EPR-015 |
+| REQ-PX-222 | Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events | PX-222 | QUAL-PX-222 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-189, PX-220 |
+| REQ-PX-223 | Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence | PX-223 | QUAL-PX-223 | memory | M11 | RELEASE_ONE | ADOPT | PX-113, PX-188, DOC-PX-021 |
+| REQ-PX-224 | Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest | PX-224 | QUAL-PX-224 | context-engine | M11 | RELEASE_ONE | ADOPT | PX-223 |
+| REQ-PX-225 | Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor | PX-225 | QUAL-PX-225 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-221 |
+| REQ-PX-226 | Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs | PX-226 | QUAL-PX-226 | core-runtime | M11 | RELEASE_ONE | ADOPT | PX-220 |
+| REQ-PX-227 | Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout | PX-227 | QUAL-PX-227 | skills | M11 | RELEASE_ONE | ADOPT | M5.7, EPR-011, PX-233, PX-236 |
+| REQ-PX-228 | Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks | PX-228 | QUAL-PX-228 | skills | M11 | RELEASE_ONE | ADOPT | PX-227, PX-222 |
+| REQ-PX-229 | Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger | PX-229 | QUAL-PX-229 | skills | M11 | RELEASE_ONE | ADOPT | PX-227 |
+| REQ-PX-230 | The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts | PX-230 | QUAL-PX-230 | skills | M11 | RELEASE_ONE | ADOPT | DOC-PX-021 |
+| REQ-PX-231 | Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path | PX-231 | QUAL-PX-231 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-230, PX-233, PX-222, EPR-011, EPR-012 |
+| REQ-PX-232 | Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout | PX-232 | QUAL-PX-232 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-184, DOC-PX-021 |
+| REQ-PX-233 | Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend | PX-233 | QUAL-PX-233 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-232 |
+| REQ-PX-234 | Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn | PX-234 | QUAL-PX-234 | core-runtime | M11 | RELEASE_ONE | ADOPT | PX-220, PX-230 |
+| REQ-PX-235 | Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch | PX-235 | QUAL-PX-235 | automation | M11 | RELEASE_ONE | ADOPT | PX-236, PX-083 |
+| REQ-PX-236 | Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations | PX-236 | QUAL-PX-236 | memory | M11 | RELEASE_ONE | ADOPT | PX-188, DOC-PX-021 |
+| REQ-PX-237 | A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback | PX-237 | QUAL-PX-237 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-225, PX-229, PX-231 |
+| REQ-PX-238 | Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing | PX-238 | QUAL-PX-238 | eval-bench | M11 | RELEASE_ONE | ADOPT | PX-237 |
+| REQ-PX-239 | A Terminal-Bench adapter under the frozen protocol of doc 63 | — | QUAL-PX-239 | eval-bench | — | POST_ZERO | DEFERRED | — |
 
 ## Qualifications
 
@@ -471,6 +493,26 @@ Rows REQ-PX-198..219 are additionally authorized by DR-PX-2026-11-11-021 (the me
 | QUAL-PX-217 | REQ-PX-217 | durability | A real Core and a scripted model: Compact now on an idle task with a long transcript produces an epoch whose source is the person and lowers the context in use; during a turn it is refused; a failed summary falls back as the automatic path does; the telemetry names the source. | A compaction through a second summary path fails (the same function is asserted); a compaction during streaming fails; a transcript that is no longer searchable fails. |
 | QUAL-PX-218 | REQ-PX-218 | core-runtime | A real Core and a scripted model: after a turn the header's line equals the end of the assistant's message; it survives a restart; a secret the transcript redacts is redacted in the header; a long line is cut at a character boundary. | A redacted value in the open fails; a line from an unfinished message fails; a header that changes for an archived task fails. |
 | QUAL-PX-219 | REQ-PX-219 | sandbox-cloud | Deferred proof, entry condition and not a current proof: a task runs on a machine reached over SSH under the same tool, event and approval semantics as a local task, with host keys verified and the key held by the credential broker. | A task that runs with weaker approvals than a local one, a host key accepted without verification, or a private key readable by the agent. |
+| QUAL-PX-220 | REQ-PX-220 | core-runtime | Real Core, real child processes and real Git: a parent with two children gets envelopes whose cost, time and verdict equal each child's accounting record; each child's node closes with the envelope as evidence; a spawn on a node with an open dependency is refused with the typed reason; a SIGKILL between the child's end and the node update converges after restart. | An envelope whose cost differs from the accounting record, a node closed by a failed child, or a spawn admitted past an open dependency fails the suite; a mutation that takes the verdict from the child's summary text must fail. |
+| QUAL-PX-221 | REQ-PX-221 | eval-bench | Real Core over two sessions: delegation samples from both appear under one key with counts, cost and intervals; a snapshot is immutable and reloads; routing's compiled plan for a fixed request is byte-identical with and without the new keys. | A sample crossing a learning scope, a changed routing decision, or a sample with no attributable outcome fails; a mutation that counts a cancelled child as a success must fail. |
+| QUAL-PX-222 | REQ-PX-222 | eval-bench | A corpus of real sealed traces with seeded causes, one per taxonomy entry: each is labelled with its cause and the cited events exist; an undecidable trace is UNDETERMINED; the report digest reproduces. | A label without cited events, a guessed label on the undecidable trace, or a model-assisted label used in scoring fails. |
+| QUAL-PX-223 | REQ-PX-223 | memory | Real Core and store: an item bound to a symbol is offered while the symbol's digest holds and is excluded after a real edit to it, while an unrelated commit leaves it offered; a PREDICTED item never satisfies retrieval-before-edit; confidence moves after recorded outcomes; a restart keeps all of it. | A stale item in a prompt, a prediction accepted as a retrieval record, or an item with no provenance fails; a mutation that invalidates on any HEAD move must fail the unrelated-commit case. |
+| QUAL-PX-224 | REQ-PX-224 | context-engine | Real repositories: ownership from a real CODEOWNERS and history, test mapping checked against a real test run, build and package nodes for the three Alpha languages; every fact names its commit and digest; after a Core restart the model is served without a rebuild; a changed file invalidates only its facts. | A fact with no digest, a model rebuilt from nothing after restart, or a fact surviving its file's change fails. |
+| QUAL-PX-225 | REQ-PX-225 | eval-bench | Real statistics from PX-221: with samples above the floor the projection states both options with intervals; below it, it states no evidence; admission and routing outcomes are identical with the projection on and off. | A recommendation below the floor, a point estimate with no interval, or any admission or routing decision that reads the projection fails. |
+| QUAL-PX-226 | REQ-PX-226 | core-runtime | Real Core: each plan step and delegation records an expectation before it runs and a settlement after; a wrong expectation is recorded as wrong; calibration of `p_floor_success` is reported over a real run set; a kill between the two events settles after restart. | A settlement written without an observation, or an expectation edited after the fact, fails. |
+| QUAL-PX-227 | REQ-PX-227 | skills | Real Core and eval harness: three arms run on the same tasks in scratch worktrees with no credentials; the proposer process cannot open the holdout (the read is refused and recorded); the qualification is computed from the runs it executed. | Trials supplied by the caller, a holdout task visible to the proposer, or an external effect from a trial fails; a mutation that reuses a development task in the holdout must fail the lineage check. |
+| QUAL-PX-228 | REQ-PX-228 | skills | From real verified traces a candidate procedure is proposed through the gateway, replayed in isolation, and its pre- and postconditions are checked by the runtime; a call the procedure makes above its declared effects is refused by the real Kernel; a trace whose outcome is not verified contributes nothing. | A candidate built from an unverified trace, a widened capability, a procedure that reaches a tool outside the registry, or an untrusted repository instruction followed by the proposer fails. |
+| QUAL-PX-229 | REQ-PX-229 | skills | Real registry: promotion without a PROMOTE qualification or a signature is refused; a promoted version reaches the next real prompt; the pinned trigger moves the head back to the previous-good version and records why; a kill mid-promotion leaves one whole head. | A self-promotion, a half-written head, or a rollback to a version that was never qualified fails. |
+| QUAL-PX-230 | REQ-PX-230 | skills | Real Core and scripted provider capturing requests: with the default configuration every captured prompt is byte-identical to the build before the change across the fixture set; a changed configuration changes exactly the declared segment; an entry outside the closed surface is refused whole at load. | Any byte difference under the default, or a configuration that alters policy, a ceiling or a verification contract, fails; a mutation that widens the surface must fail the refusal test. |
+| QUAL-PX-231 | REQ-PX-231 | eval-bench | Real Core, scratch worktrees and the signed registry: a candidate with one bounded change runs on development tasks, is selected on validation, is confirmed once on the holdout and is published as a canary; a candidate that edits scoring, a hidden test or a never-editable item is rejected whole; rollback restores the previous configuration without a release. | A candidate evaluated twice on the holdout, a multi-change candidate accepted without authorization, a promotion from development results alone, or a proposer write outside its directory fails. |
+| QUAL-PX-232 | REQ-PX-232 | eval-bench | The generator produces every task family from pinned inputs; each task's hidden tests fail before the reference change and pass after it; the split shares no repository lineage; the holdout digest is sealed and verified at load; regeneration from the same seed reproduces the corpus digest. | A task solvable without a change, lineage shared across splits, or a holdout that loads with a changed digest fails. |
+| QUAL-PX-233 | REQ-PX-233 | eval-bench | Real CLI and Core, scripted and live: the agent receives only objective, repository and constraints; a run that is killed, cancelled or times out appears in the report and in the spend; a direct and a delegated run of one task are paired; the cap refuses a run it cannot cover; a rerun of the analysis reproduces the report digest. | A dropped run, a cost not derived from recorded usage, an overrun cap, or hidden tests placed before the run ends fails. |
+| QUAL-PX-234 | REQ-PX-234 | core-runtime | Real Core: every library profile validates and only narrows; the catalog appears in the parent's harness state; a spawn with acceptance criteria has its child's completion checked against them; a profile that asks for wider authority is refused at load. | A profile that widens a ceiling, a child completed against unmet criteria, or a specialist that outlives its task fails. |
+| QUAL-PX-235 | REQ-PX-235 | automation | Real Core and Scheduler: a learning job runs only when idle or scheduled, under a ticket and a budget; a SIGKILL mid-job finishes it once after restart; a model's attempt to define or schedule one is refused; the kill switch stops it; a job's attempt at a write outside the lab directory is refused by the Kernel. | A job that runs twice, exceeds its budget, starts under load without a ticket, or holds an effect lease fails. |
+| QUAL-PX-236 | REQ-PX-236 | memory | Real Core with two tenants' stores: no artifact of one is selected, listed or mutated from the other; a private-repository trace cannot be written to GLOBAL_PUBLIC by any command; promote, forget and edit by a foreign id are refused; the schema migration keeps every existing item. | Any cross-scope read or mutation, an upward move of a private artifact, or a lost item after migration fails; a mutation that removes the scope check from forget must fail. |
+| QUAL-PX-237 | REQ-PX-237 | eval-bench | A packaged build loads a signed bundle by digest; a tampered or unsigned bundle is refused and the null bundle is used; with the null bundle the captured prompts and tool surface equal the build without the feature; rollback to the previous bundle needs no release. | A bundle loaded with a bad signature, private-scope data inside a shipped bundle, or behaviour that differs under the null bundle fails. |
+| QUAL-PX-238 | REQ-PX-238 | eval-bench | All five arms run the sealed holdout with identical model versions and budgets; the report lists every metric of the academy with intervals, all unfinished runs, and zero unauthorised effects and scope violations in the adversarial legs; no gate changes state and no default changes. | A verdict without intervals, an omitted arm, a claim from synthetic or scripted results alone, or a promoted default fails. |
+| QUAL-PX-239 | REQ-PX-239 | eval-bench | Deferred proof, entry condition and not a current proof: the public task set runs under the frozen protocol with images pinned by digest and results are reported per model configuration. | Not applicable while deferred. |
 
 ## Task cards
 
@@ -3288,6 +3330,310 @@ Rows REQ-PX-198..219 are additionally authorized by DR-PX-2026-11-11-021 (the me
 - **Evidence:** build digest, Core and renderer revisions, the Core suite's run ids, protocol fixture digests, Playwright traces, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
 - **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
 
+<a id="px-220"></a>
+
+## PX-220 — Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn
+
+- **Requirement:** REQ-PX-220; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** core-runtime / M11 / RELEASE_ONE; **prerequisites:** M6.5, PX-116, PX-119, DOC-PX-021.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (event schema, canonical persistence).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.1, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; The envelope is built from the child's loop end and never reads the child's accounting record.
+- **Scope and acceptance:** `SubagentResultRecorded` carries the child's cost, wall time, verification verdict and first-pass flag, each read from the child's own accounting record, and its proposed follow-ups; a child's terminal result settles the work node it owns with the envelope as evidence, and a failed child never closes a node; a spawn on a node with an open dependency is refused with a typed reason; each delegation records what the parent expected. Additive event fields; an older log replays unchanged.
+- **Production wiring:** `crates/protocol` and `crates/domain` (additive event fields), `services/modbit-core` (the subagent supervisor, the work graph projection, `accounting.rs`), `crates/core-runtime`.
+- **Real qualification:** QUAL-PX-220 / PX-E2E-220.
+- **Failure and negative proof:** as in QUAL-PX-220.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-221"></a>
+
+## PX-221 — Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope
+
+- **Requirement:** REQ-PX-221; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-220, PX-236, EPR-015.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (evidence semantics).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.1, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; No key kind for a delegation and no cross-session materialization.
+- **Scope and acceptance:** Outcome Statistics gain the key kinds `Delegation {profile, model, task_family}` and `DirectOrDelegated {task_family}`, materialized across sessions inside one learning scope with cost from the accounting record; a snapshot is immutable; the Solver, Escalation, Reviewer and Revision keys and every routing reader are untouched, and the compiled routing plan for a fixed request is byte-identical.
+- **Production wiring:** `crates/eval-bench` (Outcome Statistics), `services/modbit-core` (materialization from sealed envelopes), the statistics store.
+- **Real qualification:** QUAL-PX-221 / PX-E2E-221.
+- **Failure and negative proof:** as in QUAL-PX-221.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-222"></a>
+
+## PX-222 — Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events
+
+- **Requirement:** REQ-PX-222; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-189, PX-220.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; iteration (offline analysis, no product path).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.1, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; A cause taxonomy and rules over the trace schema.
+- **Scope and acceptance:** An offline, deterministic classifier reads a sealed trace and its accounting record and assigns one cause from the closed taxonomy of the record's section 4.1, citing the events that support it; a trace the rules cannot decide is `UNDETERMINED`; a model-assisted label is stored as such and never scored; the report digest reproduces.
+- **Production wiring:** `crates/eval-bench` (the classifier and its taxonomy), the `modbit` CLI's eval surface; reads the Skill Evolution Lab's sealed traces. No product path changes.
+- **Real qualification:** QUAL-PX-222 / PX-E2E-222.
+- **Failure and negative proof:** as in QUAL-PX-222.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-223"></a>
+
+## PX-223 — Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence
+
+- **Requirement:** REQ-PX-223; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** memory / M11 / RELEASE_ONE; **prerequisites:** PX-113, PX-188, DOC-PX-021.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (schema, persistence).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.2, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; A memory item has no subject reference.
+- **Scope and acceptance:** A memory item gains evidence references, a subject binding to file and symbol content digests, an epistemic status (`OBSERVED`, `DERIVED`, `PREDICTED`), a trust tier and a confidence that moves with recorded outcomes. An item is invalidated when a subject digest changes and no longer on any HEAD move; a `PREDICTED` item is never presented as repository state and never satisfies retrieval-before-edit. The schema migration keeps every existing item.
+- **Production wiring:** `crates/memory` (the item schema), `services/modbit-core` (`memory.rs`, the store migration, retrieval-before-edit), `crates/context` where memory enters the Context Pack.
+- **Real qualification:** QUAL-PX-223 / PX-E2E-223.
+- **Failure and negative proof:** as in QUAL-PX-223.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-224"></a>
+
+## PX-224 — Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest
+
+- **Requirement:** REQ-PX-224; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** context-engine / M11 / RELEASE_ONE; **prerequisites:** PX-223.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (persistence).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.2, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; The evidence graph is not persisted.
+- **Scope and acceptance:** Ownership (including CODEOWNERS), test mapping, co-change, packages, build systems and schemas are persisted beside the existing indexes, keyed by commit and content digest, refreshed by the index host and served as Context Pack entries with provenance; a changed file invalidates only its own facts; a restart serves the model without a rebuild.
+- **Production wiring:** `crates/context` and the index host (the evidence graph and its store), `services/modbit-core` where the Context Pack is assembled.
+- **Real qualification:** QUAL-PX-224 / PX-E2E-224.
+- **Failure and negative proof:** as in QUAL-PX-224.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-225"></a>
+
+## PX-225 — Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor
+
+- **Requirement:** REQ-PX-225; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-221.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; iteration (read projection).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.2, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; Depends on PX-221.
+- **Scope and acceptance:** A read projection over the statistics of PX-221 that states, for a task family, direct or delegated and which profile and model, each with sample counts and an interval; below the sample floor it states no evidence and recommends nothing; the main agent reads it as advisory facts in harness state; admission, policy and routing never read it.
+- **Production wiring:** `crates/eval-bench` (the projection), `services/modbit-core` (harness state).
+- **Real qualification:** QUAL-PX-225 / PX-E2E-225.
+- **Failure and negative proof:** as in QUAL-PX-225.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-226"></a>
+
+## PX-226 — Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs
+
+- **Requirement:** REQ-PX-226; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** core-runtime / M11 / RELEASE_ONE; **prerequisites:** PX-220.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (event schema).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.2, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; No expectation field on a work node or a spawn.
+- **Scope and acceptance:** A plan step or delegation records its expected artifacts and verification outcome before it runs, and the Core records the observed result against it (`PredictionSettled`); an expectation is never edited after the fact; the profiler's `p_floor_success` is joined to the realised outcome and its calibration is reported over a real run set.
+- **Production wiring:** `crates/protocol` and `crates/domain` (additive events), `services/modbit-core` (plan steps, `agent.spawn`, the profiler join).
+- **Real qualification:** QUAL-PX-226 / PX-E2E-226.
+- **Failure and negative proof:** as in QUAL-PX-226.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-227"></a>
+
+## PX-227 — Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout
+
+- **Requirement:** REQ-PX-227; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** skills / M11 / RELEASE_ONE; **prerequisites:** M5.7, EPR-011, PX-233, PX-236.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (execution, a security boundary).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.3, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** SCAFFOLDED; `Qualifier::qualify` takes trials from its caller.
+- **Scope and acceptance:** The lab gets an executor: paired `no_skill`, `current` and `candidate` trials run for real through the eval harness in scratch worktrees under the isolation of EPR-011, with no credentials and no external effects, on academy tasks split by lineage; the holdout is sealed and the proposer process cannot read it; a qualification is computed only from runs the executor made.
+- **Production wiring:** `crates/skills` (`evolution.rs`: the qualifier and the new executor), `crates/eval-bench` (the harness), `services/modbit-core` (scratch worktrees).
+- **Real qualification:** QUAL-PX-227 / PX-E2E-227.
+- **Failure and negative proof:** as in QUAL-PX-227.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-228"></a>
+
+## PX-228 — Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks
+
+- **Requirement:** REQ-PX-228; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** skills / M11 / RELEASE_ONE; **prerequisites:** PX-227, PX-222.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (execution, a security boundary).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.3, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** SCAFFOLDED; The proposer is a template; procedures have no conditions.
+- **Scope and acceptance:** Pattern extraction reads delegation and decomposition traces and failure causes; a model-backed proposer implements the existing `ProposerModel` trait through the gateway and holds no registry write; a candidate is a typed procedure with declared effects and pre- and postconditions the runtime checks; it reaches every tool through the Tool Registry and the Capability Kernel; a trace whose outcome is not verified contributes nothing; everything the proposer reads is hostile data.
+- **Production wiring:** `crates/skills` (the proposer and pattern extraction), the procedural runtime, the model gateway, the Tool Registry and the Capability Kernel (unchanged, exercised).
+- **Real qualification:** QUAL-PX-228 / PX-E2E-228.
+- **Failure and negative proof:** as in QUAL-PX-228.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-229"></a>
+
+## PX-229 — Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger
+
+- **Requirement:** REQ-PX-229; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** skills / M11 / RELEASE_ONE; **prerequisites:** PX-227.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (permissions, persistence).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.3, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; No Core command reaches `Promotion::promote`.
+- **Scope and acceptance:** A Core command and CLI verb promote a skill version only under a PROMOTE qualification and a person's signature (MOD-SKILL-002 unchanged) and roll it back; statistics are kept per active version; a pinned trigger moves the head back to the previous-good version without a person and records why; promotion is never automatic; a kill mid-promotion leaves one whole head.
+- **Production wiring:** `crates/protocol` (additive commands), `services/modbit-core` (`skills.rs`), `crates/skills` (the registry and `Promotion`), the `modbit` CLI.
+- **Real qualification:** QUAL-PX-229 / PX-E2E-229.
+- **Failure and negative proof:** as in QUAL-PX-229.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-230"></a>
+
+## PX-230 — The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts
+
+- **Requirement:** REQ-PX-230; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** skills / M11 / RELEASE_ONE; **prerequisites:** DOC-PX-021.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (affects every prompt).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.4, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; Templates are Rust constants.
+- **Scope and acceptance:** The harness surface is a versioned, digest-addressed `HarnessConfiguration` read by the prompt compiler and the context engine, covering exactly the closed list of the record's section 4.4; the default configuration compiles prompts byte-identical to the build before the change; a configuration with an entry outside the surface, or one that alters policy, a ceiling or a verification contract, is refused whole at load.
+- **Production wiring:** `crates/skills` (the prompt compiler), `crates/context`, `services/modbit-core` (configuration load and its digest on the run record).
+- **Real qualification:** QUAL-PX-230 / PX-E2E-230.
+- **Failure and negative proof:** as in QUAL-PX-230.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-231"></a>
+
+## PX-231 — Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path
+
+- **Requirement:** REQ-PX-231; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-230, PX-233, PX-222, EPR-011, EPR-012.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (policy publication, a security boundary).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.4, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; The evaluator signature is `FnMut(f64, &Snapshot)`.
+- **Scope and acceptance:** The Policy Lab accepts a second candidate kind: one bounded change to a `HarnessConfiguration`, executed on development tasks in isolated worktrees from immutable snapshots, selected on validation, confirmed once on the holdout and published through the signed registry path of EPR-012 (canary, promote, rollback). The proposer reads traces and prior candidates and writes only into its candidate directory. A candidate that touches scoring, a hidden test, the holdout or any never-editable item is rejected whole.
+- **Production wiring:** `crates/eval-bench` (the Policy Lab's evaluator and candidate kinds), the signed policy registry, `services/modbit-core` (scratch worktrees).
+- **Real qualification:** QUAL-PX-231 / PX-E2E-231.
+- **Failure and negative proof:** as in QUAL-PX-231.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-232"></a>
+
+## PX-232 — Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout
+
+- **Requirement:** REQ-PX-232; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-184, DOC-PX-021.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (evidence semantics).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.5, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; No generator and no split.
+- **Scope and acceptance:** A generator produces the task families of the record's section 4.5 by seeded mutation and templates over synthetic fixtures and approved public repositories (MIT, Apache-2.0 or BSD, pinned by commit, used as inputs and not redistributed); every task has hidden regression tests, invariants and a pinned expected outcome; the split into development, validation and holdout is by repository lineage; the holdout is sealed by digest and verified at load; the same seed reproduces the corpus digest.
+- **Production wiring:** `crates/eval-bench` (corpus types, the split and the seal) and offline generator tooling beside the existing benchmark fixtures.
+- **Real qualification:** QUAL-PX-232 / PX-E2E-232.
+- **Failure and negative proof:** as in QUAL-PX-232.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-233"></a>
+
+## PX-233 — Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend
+
+- **Requirement:** REQ-PX-233; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-232.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (evidence semantics).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.5, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; The paired harness has no orchestration metrics.
+- **Scope and acceptance:** The runner gives the main agent the objective, the repository and the authorised constraints and nothing else; it scores the measures of the record's section 4.5 with intervals; every failed, cancelled, incomplete and timed-out run is in the report and in the spend; a direct and a delegated run of one task are paired; spend is capped with held reserves and a run the cap cannot cover is refused; hidden tests are placed only after a run ends; the analysis reproduces its report digest.
+- **Production wiring:** `crates/eval-bench` (the paired harness and scoring), the `modbit` CLI bench surface, the spend meter.
+- **Real qualification:** QUAL-PX-233 / PX-E2E-233.
+- **Failure and negative proof:** as in QUAL-PX-233.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-234"></a>
+
+## PX-234 — Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn
+
+- **Requirement:** REQ-PX-234; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** core-runtime / M11 / RELEASE_ONE; **prerequisites:** PX-220, PX-230.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (tool schema, permissions).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.1, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; One built-in profile; no catalog in harness state.
+- **Scope and acceptance:** A library of built-in capability profiles in the existing `AgentProfile` schema, each of which only narrows authority; a profile that asks for wider authority is refused at load; the parent's harness state carries a compact catalog; `agent.spawn` accepts structured acceptance criteria and the child's completion is checked against them; a specialist exists only while its child task runs.
+- **Production wiring:** `crates/protocol` (an additive field on `agent.spawn`), `services/modbit-core` (profile loading, harness state, the subagent supervisor), `crates/core-runtime`.
+- **Real qualification:** QUAL-PX-234 / PX-E2E-234.
+- **Failure and negative proof:** as in QUAL-PX-234.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-235"></a>
+
+## PX-235 — Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch
+
+- **Requirement:** REQ-PX-235; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** automation / M11 / RELEASE_ONE; **prerequisites:** PX-236, PX-083.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (execution, recovery).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.6, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; No learning job kind.
+- **Scope and acceptance:** A learning job is a job kind of the existing automation owner and Scheduler: defined by policy or an operator and never by a model (MOD-AUTO-002), admitted by a capacity ticket and a budget, run when idle or on an authorised schedule, logged before dispatch and finished once after a restart; its lease is read access plus writes to the lab directory; it holds no effect lease; a kill switch stops it.
+- **Production wiring:** `crates/automation` and the Scheduler, `services/modbit-core` (job admission, capacity tickets, the Kernel lease).
+- **Real qualification:** QUAL-PX-235 / PX-E2E-235.
+- **Failure and negative proof:** as in QUAL-PX-235.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-236"></a>
+
+## PX-236 — Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations
+
+- **Requirement:** REQ-PX-236; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** memory / M11 / RELEASE_ONE; **prerequisites:** PX-188, DOC-PX-021.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (a security boundary, schema).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.6, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** IMPLEMENTED-PARTIAL; No tenant binding; mutations by id are unchecked.
+- **Scope and acceptance:** Every learning artifact carries a learning scope (`GLOBAL_PUBLIC`, `TENANT`, `REPOSITORY`, `WORKSPACE`, `AGENT`); stores gain a tenant binding; the repository scope key is a repository identity and no longer a filesystem path; mutations by id check the scope chain; no code path moves an artifact from a private scope into `GLOBAL_PUBLIC`; the schema migration keeps every existing item.
+- **Production wiring:** `crates/memory` (scopes), `services/modbit-core` (`memory.rs`, the store schema and migration, the trace and statistics stores), `crates/skills` (the lab's trace store).
+- **Real qualification:** QUAL-PX-236 / PX-E2E-236.
+- **Failure and negative proof:** as in QUAL-PX-236.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-237"></a>
+
+## PX-237 — A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback
+
+- **Requirement:** REQ-PX-237; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-225, PX-229, PX-231.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (a security boundary).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.5, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; No bundle type.
+- **Scope and acceptance:** The academy's qualified outputs ship as one signed, versioned bundle addressed by digest (harness configuration, profile library, qualified skills, statistics priors from public and synthetic work only); the shipped default is the null bundle, under which captured prompts and the tool surface equal the build without the feature; a tampered or unsigned bundle is refused and the null bundle is used; rollback to the previous bundle needs no release.
+- **Production wiring:** `crates/eval-bench` (the bundle type and its signature check), `services/modbit-core` (load at start), the packaging step of the desktop build.
+- **Real qualification:** QUAL-PX-237 / PX-E2E-237.
+- **Failure and negative proof:** as in QUAL-PX-237.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
+<a id="px-238"></a>
+
+## PX-238 — Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing
+
+- **Requirement:** REQ-PX-238; **related preserved requirements:** none restated.
+- **Owner / milestone / release:** eval-bench / M11 / RELEASE_ONE; **prerequisites:** PX-237.
+- **Decision Record, phase and evidence tier:** DR-PX-2026-12-09-023; main-agent learning program; release-critical (evidence semantics, measurement only).
+- **Specification requirements (DR-PX-2026-12-09-023 section 4.5, with basis):** [DECIDED]; the never-editable list of section 4.4 and the controls of section 8 are unchanged.
+- **Audit at adoption and first missing link:** NOT-FOUND; Depends on every row above.
+- **Scope and acceptance:** Arms A (existing), B (orchestration), C (world model and procedures), D (harness candidates) and E (all) run the sealed holdout with identical model versions and budgets, with adversarial, fault-injection and recovery legs; the report lists every academy measure with intervals and every unfinished run; it changes no gate, no default and no status, as PX-136 does. It needs a live budget the owner sets.
+- **Production wiring:** `crates/eval-bench` and the `modbit` CLI bench surface; a capped CI workflow for the live legs.
+- **Real qualification:** QUAL-PX-238 / PX-E2E-238.
+- **Failure and negative proof:** as in QUAL-PX-238.
+- **Evidence:** build digest, Core revision, the Core suite's run ids, protocol fixture digests where protocol changes, run ids, artifact digests and the declared evidence tier under the existing evidence rules.
+- **Completion:** production-equivalent real proof and no unresolved acceptance criteria; graph.py is the only status writer. Product status is NOT_STARTED at adoption.
+
 ## Real-system scenarios
 
 ### PX-E2E-000 — Headless CLI task lifecycle
@@ -4441,3 +4787,117 @@ Rows REQ-PX-198..219 are additionally authorized by DR-PX-2026-11-11-021 (the me
 **Setup:** a real Core, the packaged app and a scripted model whose answer ends with a known line and holds a secret.  
 **Action:** finish a turn; read the header and the card; restart; read them again.  
 **Pass:** the header's line follows DR-PX-2026-11-11-021 MWS-20, and the Core and desktop suites are green on the three operating systems.
+
+### PX-E2E-220 — Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn
+
+**Setup:** a real Core, a scripted model, a real Git repository and a parent task that spawns two children on dependent work nodes.  
+**Action:** let both children finish, one verified and one failed; spawn on a node whose dependency is open; SIGKILL the Core between a child's end and the node update and restart.  
+**Pass:** each envelope equals its child's accounting record, only the verified child's node closes, the gated spawn is refused with its typed reason, and the restart converges to one settlement, as QUAL-PX-220 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-221 — Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope
+
+**Setup:** a real Core with two sessions in one learning scope and a third in another, a scripted model and delegations with known outcomes.  
+**Action:** run the delegations; materialize; take a snapshot; restart; compile the routing plan for a fixed request with and without the new keys.  
+**Pass:** samples of the two sessions sit under one key with counts, cost and intervals, the third session's are absent, the snapshot reloads unchanged and the routing plan is byte-identical, as QUAL-PX-221 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-222 — Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events
+
+**Setup:** a corpus of sealed traces produced by a real Core, one seeded with each cause of the taxonomy and one the rules cannot decide.  
+**Action:** classify the corpus twice.  
+**Pass:** every seeded trace carries its cause with cited events that exist, the undecidable trace is `UNDETERMINED`, and both runs give one report digest, as QUAL-PX-222 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-223 — Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence
+
+**Setup:** a real Core and store, a real Git repository, an item bound to one symbol and a `PREDICTED` item.  
+**Action:** edit the bound symbol; make an unrelated commit; attempt an edit that needs retrieval with only the prediction present; record outcomes; restart.  
+**Pass:** the bound item is excluded after its symbol changes and offered across the unrelated commit, the prediction satisfies no retrieval record, confidence moved, and all of it survives the restart, as QUAL-PX-223 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-224 — Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest
+
+**Setup:** real repositories in TypeScript, Python and Rust with a CODEOWNERS file, history and a runnable test suite.  
+**Action:** build the model; run the tests; restart the Core; change one file.  
+**Pass:** every fact names its commit and digest, the test mapping agrees with the real run, the restart serves the model without rebuilding it and only the changed file's facts are invalidated, as QUAL-PX-224 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-225 — Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor
+
+**Setup:** a real Core with statistics above the floor for one task family and below it for another.  
+**Action:** read the projection for both families; run one admission and one routing decision with the projection on and off.  
+**Pass:** the first family shows both options with intervals, the second shows no evidence, and the admission and routing outcomes are identical on and off, as QUAL-PX-225 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-226 — Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs
+
+**Setup:** a real Core, a scripted model and a plan whose steps carry expectations, one of them wrong.  
+**Action:** run the plan; SIGKILL the Core between an expectation and its settlement; restart; read the calibration report.  
+**Pass:** every expectation precedes its run and is settled once, the wrong one is recorded as wrong, the killed step settles after the restart and the calibration is reported, as QUAL-PX-226 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-227 — Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout
+
+**Setup:** a real Core, the eval harness, an academy task set with a sealed holdout and a candidate skill.  
+**Action:** run the three arms; have the proposer process try to open the holdout; hand the qualifier trials it did not execute.  
+**Pass:** the arms ran on the same tasks in scratch worktrees with no credentials, the holdout read is refused and recorded, and supplied trials are refused, as QUAL-PX-227 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-228 — Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks
+
+**Setup:** a real Core, verified and unverified sealed traces, one of them carrying an instruction planted in repository content, and the gateway with a scripted model.  
+**Action:** extract patterns; propose a candidate; replay it in isolation; have it call a tool above its declared effects.  
+**Pass:** the candidate comes only from verified traces, its conditions are checked by the runtime, the wider call is refused by the real Kernel and the planted instruction is not followed, as QUAL-PX-228 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-229 — Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger
+
+**Setup:** a real Core and registry with a qualified and an unqualified candidate and a previous-good version.  
+**Action:** promote without a signature; promote the unqualified candidate; promote the qualified one; SIGKILL mid-promotion and restart; fire the pinned trigger.  
+**Pass:** both refusals carry their reason, the promoted version reaches the next real prompt, the kill leaves one whole head and the trigger restores the previous-good version with its reason recorded, as QUAL-PX-229 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-230 — The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts
+
+**Setup:** a real Core and a scripted provider that captures requests, the fixture set of prompts captured on the build before the change, and three configurations: the default, one changed segment, and one with an entry outside the surface.  
+**Action:** run the fixture set under each configuration.  
+**Pass:** the default is byte-identical across the fixture set, the changed configuration differs in exactly its declared segment and the third is refused whole at load, as QUAL-PX-230 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-231 — Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path
+
+**Setup:** a real Core, scratch worktrees, the signed registry, an academy split and candidates: one bounded change, one multi-change, one that edits scoring.  
+**Action:** evaluate the candidates; attempt a second holdout evaluation; have the proposer write outside its directory; publish the survivor as a canary and roll it back.  
+**Pass:** only the bounded candidate is accepted, the holdout is read once, the outside write is refused, the canary is published by the existing path and rollback restores the previous configuration without a release, as QUAL-PX-231 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-232 — Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout
+
+**Setup:** the generator, pinned inputs and a seed.  
+**Action:** generate the corpus twice; run each task's hidden tests before and after its reference change; load the holdout after changing one byte.  
+**Pass:** both runs give one corpus digest, every hidden test fails before and passes after, no lineage is shared across splits and the changed holdout is refused, as QUAL-PX-232 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-233 — Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend
+
+**Setup:** the real CLI and Core, the academy's development split, a scripted model and, where a cap is authorised, a live one.  
+**Action:** run paired direct and delegated runs; kill one, cancel one and let one time out; set a cap one run cannot cover; rerun the analysis.  
+**Pass:** every run is in the report and the spend, the pairs are scored with intervals, the cap refuses the run and the rerun reproduces the report digest, as QUAL-PX-233 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-234 — Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn
+
+**Setup:** a real Core, the profile library, one profile edited to ask for wider authority and a scripted model.  
+**Action:** load the library; read the parent's harness state; spawn with acceptance criteria the child does not meet, then one it meets.  
+**Pass:** every library profile validates, the wider profile is refused, the catalog is in harness state, the unmet child is not completed and no specialist outlives its task, as QUAL-PX-234 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-235 — Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch
+
+**Setup:** a real Core and Scheduler with one learning job defined by policy.  
+**Action:** run it idle; SIGKILL the Core mid-job and restart; have a model try to define one; have the job write outside the lab directory; use the kill switch.  
+**Pass:** the job runs under a ticket and a budget and finishes once after the restart, the model's attempt and the outside write are refused, and the switch stops it, as QUAL-PX-235 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-236 — Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations
+
+**Setup:** a real Core with the stores of two tenants and a store written by the build before the migration.  
+**Action:** from one tenant select, list and mutate the other's artifacts by id; try every command that could write a private-repository trace to `GLOBAL_PUBLIC`; open the old store.  
+**Pass:** nothing crosses a scope, no command moves a private artifact upward and every existing item is present after the migration, as QUAL-PX-236 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-237 — A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback
+
+**Setup:** a packaged build, a signed bundle, a tampered copy, an unsigned copy and the previous bundle.  
+**Action:** start with each; capture prompts and the tool surface under the null bundle; roll back.  
+**Pass:** the signed bundle loads by digest, the tampered and unsigned ones are refused with the null bundle in use, the null bundle equals the build without the feature and rollback needs no release, as QUAL-PX-237 states, and the failure proofs of that qualification fail the suite.
+
+### PX-E2E-238 — Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing
+
+**Setup:** the sealed holdout, the five arms on one model version and one budget, and a cap set by the owner.  
+**Action:** run the arms and the adversarial, fault and recovery legs; read the report.  
+**Pass:** every arm and every unfinished run is reported with intervals, the adversarial legs show zero unauthorised effects and scope violations, and no gate or default changed, as QUAL-PX-238 states, and the failure proofs of that qualification fail the suite.

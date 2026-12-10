@@ -11,7 +11,7 @@ Commands
   attest  <gate-id> --evidence REF... [--note TEXT] [--agent NAME]
           record release-gate evidence; refused until every required task is COMPLETE
   gates                      release-gate readiness: OPEN / TASKS_COMPLETE / SATISFIED, and gated milestones
-  releases                   derived release readiness (ALPHA / BETA / RELEASE_ZERO): NOT_READY / BLOCKED / READY
+  releases                   derived release readiness (ALPHA / BETA / RELEASE_ZERO / RELEASE_ONE): NOT_READY / BLOCKED / READY
   ready --release ALPHA      restrict the ready list to work items included in one release
   goal    [RELEASE] [--json] the executable goal for a release (default RELEASE_ZERO): exit criteria, every
           remaining work item and gate attestation layered into dependency waves, blockers and what they hold,
@@ -45,7 +45,7 @@ EVIDENCE_REF = re.compile(r"^(%s):([!-~]+)$" % "|".join(EVIDENCE_KINDS))
 PACKAGE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 GATE_STATES = ["OPEN", "TASKS_COMPLETE", "SATISFIED"]
 MILESTONE_GATED = "GATED"
-RELEASE_ORDER = ["ALPHA", "BETA", "RELEASE_ZERO"]
+RELEASE_ORDER = ["ALPHA", "BETA", "RELEASE_ZERO", "RELEASE_ONE"]
 RELEASE_STATES = ["NOT_READY", "BLOCKED", "READY"]
 GOAL_EXIT = {"READY": 0, "NOT_READY": 1, "BLOCKED": 2}
 DEFAULT_GOAL = "RELEASE_ZERO"

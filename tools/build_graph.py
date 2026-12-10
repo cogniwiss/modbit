@@ -41,6 +41,8 @@ MILESTONE_DEPS = {
     "M0": [], "M1": ["M0"], "M2": ["M1"], "M3": ["M2"], "M4": ["M2"], "M5": ["M2"],
     "M6": ["M2", "M4"], "M7": ["M2"], "M8": ["M4", "M7"], "M9": ["M4", "M5"],
     "M10": ["M3", "M5", "M6", "M7", "M8", "M9"],
+    # DR-PX-2026-12-09-023: the main-agent learning program, in RELEASE_ONE only.
+    "M11": ["M5", "M6", "M9"],
 }
 CRITICAL_PATH = ["M0", "M1", "M2", "M4"]
 GOV_HANDOFF_DOC = "96_DOSSIER_GOVERNANCE_MAINTENANCE_TASK_AND_HANDOFF.md"
@@ -109,6 +111,9 @@ PX_PARITY = [
     # The measured workspace: geometry and structure from measurement, with rows for the capabilities that had none.
     ("DR-PX-2026-11-11-021", "DOC-PX-020", 198, 219, "65_AGENT_FIRST_WORKSPACE_SPECIFICATION.md", "The measured workspace, PX-198..219",
      "Proposed: PX-198..219, the desktop's geometry, density and structure taken from measurement in Modbit's own tokens, a details rail, a pane dock and split view, with rows for the capabilities that had none, AFW-A12, A13, A14 and the clean-room posture unchanged"),
+    # The main-agent learning program: nineteen tasks in M11 for RELEASE_ONE over existing owners, one deferred row.
+    ("DR-PX-2026-12-09-023", "DOC-PX-021", 220, 239, "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md", "Main-agent learning program, PX-220..239",
+     "Proposed: PX-220..239, delegation outcome records, a symbolic engineering world model as four projections, governed skill acquisition, harness candidates in the Policy Lab and an offline training academy, scheduled in M11 for RELEASE_ONE over existing owners; no policy, security control, acceptance floor or verification rule is relaxed"),
 ]
 
 
@@ -335,7 +340,7 @@ DECISION_SUBSYSTEM = {
 NODE_TYPES = {
     "section": "numbering range of the dossier",
     "doc": "one specification file in docs/",
-    "milestone": "M0–M10 from docs/43; carries proof statement and dependency edges",
+    "milestone": "M0–M11 from docs/43; carries proof statement and dependency edges",
     "milestone_task": "Mx.y row from docs/43 (plus five tasks the V2 sequencing delta named but did not enumerate); ordered inside its milestone; carries status",
     "subsystem": "canonical single-owner boundary (docs/81); owns REQ rows and IMP tasks; delivered in a primary milestone",
     "requirement": "REQ-EV from docs/40, additive REQ-EPR from docs/49 or additive REQ-PX from docs/62",
@@ -345,7 +350,7 @@ NODE_TYPES = {
     "source_patch": "immutable user-supplied patch provenance",
     "change_record": "explicit approved dossier amendment",
     "qual_test": "QUAL-EV from docs/42, QUAL-EPR from docs/61 or QUAL-PX from docs/62",
-    "release": "ALPHA / BETA / RELEASE_ZERO projection from docs/75; readiness derived from included work items and required gates, never stored",
+    "release": "ALPHA / BETA / RELEASE_ZERO / RELEASE_ONE projection from docs/75; readiness derived from included work items and required gates, never stored",
     "scenario": "E2E-nnn, WSK-E2E-nnn, MEDIA-E2E-nnn, EPR-E2E/FI-nnn or PX-E2E-nnn scenario, or FI-nn fault case",
     "decision": "MOD-* or ADR-R-* decision from docs/02 with authority status",
 }
@@ -460,8 +465,8 @@ def build(previous=None):
         ah = re.match(r"^Acceptance:\s*(.+)$", line.strip())
         if ah and mtasks and mtasks[-1]["milestone"] == cur and not mtasks[-1]["acceptance"]:
             mtasks[-1]["acceptance"] = ah.group(1).strip()
-    if len(milestones) != 11:
-        sys.exit("expected 11 milestones in docs/43, found %d" % len(milestones))
+    if len(milestones) != 12:
+        sys.exit("expected 12 milestones in docs/43, found %d" % len(milestones))
     # docs/98 carries a "Required proof" column; use it where docs/43 has no proof line
     for line in read(doc_by_number("98")).splitlines():
         h = re.match(r"^\| (M\d+) \| (.+?) \| [A-Z_]+ \| (.+?) \|$", line.strip())
