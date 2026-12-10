@@ -50614,6 +50614,32 @@ async fn qual_px_189_a_finished_run_becomes_a_sealed_redacted_trace_the_lab_prop
         t.outcome, "FAILED",
         "a cancelled run is not a verified one: {t:?}"
     );
+    // REQ-PX-236: the trace is its tenant's, in its repository's learning
+    // scope, and names the repository by identity, never by its path.
+    assert_eq!(t.tenant, "a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1", "{t:?}");
+    assert_eq!(t.learning_scope, "REPOSITORY");
+    assert!(
+        t.repository.starts_with("git:") && !t.repository.contains('/'),
+        "{}",
+        t.repository
+    );
+    assert_eq!(lab.traces_of(&t.tenant).unwrap().len(), 1);
+    assert!(
+        lab.traces_of("b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2")
+            .unwrap()
+            .is_empty(),
+        "another tenant reads no trace of this one"
+    );
+    // The same trace offered to the global public scope is refused and
+    // nothing is written.
+    let mut upward = t.clone();
+    upward.learning_scope = "GLOBAL_PUBLIC".into();
+    let refused = lab.seal(&upward, 1).unwrap_err();
+    assert!(
+        refused.to_string().contains("PRIVATE_TO_GLOBAL_REFUSED"),
+        "{refused}"
+    );
+    assert_eq!(lab.traces().unwrap().len(), 1);
     let tools: Vec<&str> = t.steps.iter().map(|s| s.tool.as_str()).collect();
     // Harness steps (plan, completion) are not tool calls; the two reads are.
     assert_eq!(tools, ["fs.read", "fs.read"], "{tools:?}");

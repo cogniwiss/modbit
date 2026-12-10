@@ -62,7 +62,7 @@ pub(crate) async fn list(
     if p.include_history
         && let Some(id) = items.first().and_then(|v| v["id"].as_str())
     {
-        history = memory::history_of(&core.store, id)
+        history = memory::history_of(&core.store, core.tenant_id, id)
             .await
             .map_err(|e| ("MEMORY_STORE".to_owned(), e))?
             .into_iter()
@@ -123,7 +123,7 @@ pub(crate) async fn propose(
     let chain = memory::chain_of(&core.store, core.tenant_id, task, None).await;
     let scope = chain
         .resolve((!p.scope.is_empty()).then_some(p.scope.as_str()))
-        .map_err(|e| ("BAD_PAYLOAD".to_owned(), e))?;
+        .map_err(|e| memory::scope_refusal("BAD_PAYLOAD", e))?;
     let now = modbit_domain::Timestamp::now().0;
     let author = match &actor {
         Actor::User(u) => format!("user:{u}"),
@@ -182,7 +182,7 @@ async fn resolve_id(core: &Core, task: &Task, given: &str) -> Result<String, Fai
     let chain = memory::chain_of(&core.store, core.tenant_id, task, None).await;
     let rows = {
         let st = core.store.lock().await;
-        st.memory_in_scopes(&chain.keys())
+        st.memory_in_scopes_for(chain.tenant, &chain.keys())
             .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))?
     };
     match memory::resolve_prefix(&rows, given) {
@@ -353,7 +353,7 @@ pub(crate) async fn share(
     let chain = memory::chain_of(&core.store, core.tenant_id, task, None).await;
     let scope = chain
         .resolve((!p.scope.is_empty()).then_some(p.scope.as_str()))
-        .map_err(|e| ("BAD_PAYLOAD".to_owned(), e))?;
+        .map_err(|e| memory::scope_refusal("BAD_PAYLOAD", e))?;
     let outcome = memory::share(
         &core.store,
         &ctx_of(core, task, actor).await,

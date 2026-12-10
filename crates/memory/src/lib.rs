@@ -98,6 +98,13 @@ impl Scope {
         }
     }
 
+    /// The learning scope of memory in this scope (REQ-PX-236). Every memory
+    /// scope is private to its tenant: none is `GLOBAL_PUBLIC`.
+    #[must_use]
+    pub fn learning_scope(&self) -> modbit_domain::learning::LearningScope {
+        modbit_domain::learning::LearningScope::of_memory_scope_kind(self.kind())
+    }
+
     /// The canonical kind label for a name a person or tool may write
     /// (`agent` and `agent-profile` are `agent_profile`; case and `-` are
     /// forgiven). `None` for a name that is no scope — a caller refuses it
@@ -355,9 +362,56 @@ pub struct MemoryItem {
     pub validated: bool,
     /// The lifecycle state.
     pub status: Status,
+    /// The tenant the item's id is bound to (REQ-PX-236). An item written
+    /// before ids were bound has none, and its id stays what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant: Option<String>,
 }
 
 impl MemoryItem {
+    /// The content-addressed id of an item: over the scope, record type,
+    /// topic and content, and — when the item is bound to one — the tenant,
+    /// so two tenants that write the same words in a scope key they share
+    /// (a person id, an agent profile, a repository) hold two items.
+    #[must_use]
+    pub fn content_id(
+        tenant: Option<&str>,
+        scope: &Scope,
+        record_type: RecordType,
+        topic: &str,
+        content: &str,
+    ) -> String {
+        let mut h = Sha256::new();
+        if let Some(t) = tenant {
+            h.update(b"tenant:");
+            h.update(t.as_bytes());
+            h.update([0]);
+        }
+        h.update(scope.key().as_bytes());
+        h.update([0]);
+        h.update(serde_json::to_vec(&record_type).unwrap_or_default());
+        h.update([0]);
+        h.update(topic.as_bytes());
+        h.update([0]);
+        h.update(content.as_bytes());
+        hex::encode(h.finalize())
+    }
+
+    /// The item bound to `tenant`: its id is re-derived with the tenant in
+    /// it ([`MemoryItem::content_id`]); nothing else changes.
+    #[must_use]
+    pub fn bound_to(mut self, tenant: &str) -> Self {
+        self.id = Self::content_id(
+            Some(tenant),
+            &self.scope,
+            self.record_type,
+            &self.topic,
+            &self.content,
+        );
+        self.tenant = Some(tenant.to_owned());
+        self
+    }
+
     /// A fresh proposal. Its id is content-addressed over the scope, record
     /// type, topic and content, so the same proposal made twice is one item
     /// (the store can dedup on id). A proposal is never validated and is
@@ -376,15 +430,7 @@ impl MemoryItem {
     ) -> Self {
         let topic = topic.into();
         let content = content.into();
-        let mut h = Sha256::new();
-        h.update(scope.key().as_bytes());
-        h.update([0]);
-        h.update(serde_json::to_vec(&record_type).unwrap_or_default());
-        h.update([0]);
-        h.update(topic.as_bytes());
-        h.update([0]);
-        h.update(content.as_bytes());
-        let id = hex::encode(h.finalize());
+        let id = Self::content_id(None, &scope, record_type, &topic, &content);
         MemoryItem {
             id,
             scope,
@@ -402,6 +448,7 @@ impl MemoryItem {
             last_validation_revision: None,
             validated: false,
             status: Status::Proposed,
+            tenant: None,
         }
     }
 
@@ -443,6 +490,9 @@ impl MemoryItem {
             edit.confidence.unwrap_or(self.confidence),
             self.created_at_ms,
         );
+        if let Some(t) = &self.tenant {
+            next = next.bound_to(t);
+        }
         next.expires_at_ms = match edit.ttl_ms {
             Some(Some(ttl)) => Some(now_ms.saturating_add(ttl)),
             Some(None) => None,
@@ -490,6 +540,9 @@ impl MemoryItem {
             self.confidence,
             now_ms,
         );
+        if let Some(t) = &self.tenant {
+            out = out.bound_to(t);
+        }
         out.sensitivity = self.sensitivity;
         out.expires_at_ms = self.expires_at_ms;
         out.last_validation_revision = self.last_validation_revision.clone();

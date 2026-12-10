@@ -487,7 +487,7 @@ impl EventStore {
         };
         if report.applied.iter().any(|v| *v >= 2) {
             // Projections were introduced after events may already exist: derive them.
-            store.rebuild_projections()?;
+            store.rebuild_after_migration()?;
         }
         Ok((store, report))
     }
@@ -977,6 +977,65 @@ impl EventStore {
         Ok(n)
     }
 
+    /// The rebuild that follows a schema migration. A store from before
+    /// memory mutations were events (PX-113) may still hold rows that are on
+    /// no log: the Core puts them on the log once, at its next start
+    /// ([`EventStore::backfill_legacy_memory`]). A migration rebuilds before
+    /// the Core has had that turn, so this rebuild carries those rows over
+    /// (REQ-PX-236: a migration keeps every existing item). Once the import
+    /// has happened a row that is not on the log is not memory, here as in
+    /// every other rebuild.
+    fn rebuild_after_migration(&mut self) -> Result<u64> {
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let adopted: Option<String> = tx
+            .query_row(
+                "SELECT value FROM schema_meta WHERE key = 'memory_log_adopted'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let unadopted: Vec<MemoryRow> = if adopted.is_some() {
+            Vec::new()
+        } else {
+            let mut stmt = tx.prepare(
+                "SELECT id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc FROM memory_items",
+            )?;
+            stmt.query_map([], memory_row_from)?
+                .collect::<std::result::Result<Vec<_>, _>>()?
+        };
+        let n = crate::projections::rebuild(&tx, &self.objects)?;
+        for row in &unadopted {
+            let on_log: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM events WHERE aggregate_type = 'memory' AND aggregate_id = ?1)",
+                params![memory_aggregate_id(&row.id).as_slice()],
+                |r| r.get(0),
+            )?;
+            if on_log {
+                continue;
+            }
+            tx.execute(
+                "INSERT OR IGNORE INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![
+                    row.id,
+                    row.scope_key,
+                    row.record_type,
+                    row.topic,
+                    row.status,
+                    row.sensitivity,
+                    row.created_at_ms,
+                    row.expires_at_ms,
+                    row.updated_at_ms,
+                    row.doc,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     /// Startup recovery (docs/19 resume steps 2 and 3 for M1, docs/33 step 11):
     /// SQLite integrity check, hash-chain verification of every aggregate,
     /// projection catch-up from the log when the cursor lags, and a persisted,
@@ -1365,7 +1424,9 @@ impl EventStore {
         Ok(())
     }
 
-    /// One memory row by id.
+    /// One memory row by id, whatever tenant it belongs to. Store plumbing:
+    /// a product read names its tenant ([`EventStore::memory_get_for`]).
+    #[doc(hidden)]
     pub fn memory_get(&self, id: &str) -> Result<Option<MemoryRow>> {
         self.conn
             .query_row(
@@ -1377,9 +1438,10 @@ impl EventStore {
             .map_err(Into::into)
     }
 
-    /// Memory rows in any of the given scope keys (any status), for the Core
-    /// to load into a `modbit_memory::MemoryStore` and apply query/conflict
-    /// logic. An empty `scope_keys` returns nothing.
+    /// Memory rows of every tenant in any of the given scope keys. Store
+    /// plumbing: a product read names its tenant
+    /// ([`EventStore::memory_in_scopes_for`]).
+    #[doc(hidden)]
     pub fn memory_in_scopes(&self, scope_keys: &[String]) -> Result<Vec<MemoryRow>> {
         if scope_keys.is_empty() {
             return Ok(Vec::new());
@@ -1400,7 +1462,87 @@ impl EventStore {
         Ok(rows)
     }
 
-    /// Every memory row, newest first (inspection).
+    /// One memory row by id, where it belongs to `tenant` (REQ-PX-236). An
+    /// item of another tenant, or one that is not on the log under a tenant
+    /// yet, is no item to this caller.
+    pub fn memory_get_for(&self, tenant: TenantId, id: &str) -> Result<Option<MemoryRow>> {
+        self.conn
+            .query_row(
+                "SELECT id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc FROM memory_items WHERE id = ?1 AND tenant_id = ?2",
+                params![id, tenant.as_bytes().as_slice()],
+                memory_row_from,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// `tenant`'s memory rows in any of the given scope keys (any status),
+    /// newest first (REQ-PX-236). A scope key two tenants share — the same
+    /// person id, the same agent profile, the same repository — still reads
+    /// only the caller's rows. An empty `scope_keys` returns nothing.
+    pub fn memory_in_scopes_for(
+        &self,
+        tenant: TenantId,
+        scope_keys: &[String],
+    ) -> Result<Vec<MemoryRow>> {
+        if scope_keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = (2..=scope_keys.len() + 1)
+            .map(|i| format!("?{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc \
+             FROM memory_items WHERE tenant_id = ?1 AND scope_key IN ({placeholders}) ORDER BY created_at_ms DESC, id ASC"
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let tenant = tenant.as_bytes().to_vec();
+        let mut values: Vec<&dyn rusqlite::ToSql> = vec![&tenant];
+        values.extend(scope_keys.iter().map(|k| k as &dyn rusqlite::ToSql));
+        let rows = stmt
+            .query_map(values.as_slice(), memory_row_from)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Every memory row of `tenant`, newest first (REQ-PX-236).
+    pub fn memory_all_for(&self, tenant: TenantId) -> Result<Vec<MemoryRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc \
+             FROM memory_items WHERE tenant_id = ?1 ORDER BY created_at_ms DESC, id ASC",
+        )?;
+        let rows = stmt
+            .query_map(params![tenant.as_bytes().as_slice()], memory_row_from)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
+    /// The tenant and the learning scope a memory row is bound to
+    /// (REQ-PX-236); `None` when there is no such row. A row with no tenant
+    /// is one that is not on the log yet.
+    pub fn memory_binding(&self, id: &str) -> Result<Option<(Option<TenantId>, String)>> {
+        self.conn
+            .query_row(
+                "SELECT tenant_id, learning_scope FROM memory_items WHERE id = ?1",
+                [id],
+                |r| {
+                    let t: Option<Vec<u8>> = r.get(0)?;
+                    Ok((
+                        t.and_then(|b| <[u8; 16]>::try_from(b.as_slice()).ok())
+                            .map(TenantId::from_bytes),
+                        r.get(1)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    /// Every memory row of every tenant, newest first. Store plumbing (the
+    /// legacy import, the store's own tests): a product read names its
+    /// tenant ([`EventStore::memory_all_for`]).
+    #[doc(hidden)]
     pub fn memory_all(&self) -> Result<Vec<MemoryRow>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc \

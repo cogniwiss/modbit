@@ -78,12 +78,17 @@ pub const MEMORY_LEDGER_SESSION: [u8; 16] = [0x4D; 16];
 pub struct ScopeChain {
     /// The scopes, narrowest first.
     pub scopes: Vec<Scope>,
+    /// The tenant every read and write through this chain is bound to
+    /// (REQ-PX-236): a scope key two tenants share reads only this one's
+    /// items.
+    pub tenant: TenantId,
 }
 
 impl ScopeChain {
     /// Build the chain from the task's identity. The repository scope is the
-    /// canonical workspace root (a stable per-repo key); a task with no root
-    /// has no repository scope, and one with no run, user, space or agent
+    /// repository's identity ([`repository_identity`] of the workspace root,
+    /// REQ-PX-236), not where a checkout of it is; a task with no root has
+    /// no repository scope, and one with no run, user, space or agent
     /// profile has none of those.
     #[must_use]
     pub fn for_task(
@@ -112,7 +117,7 @@ impl ScopeChain {
         }
         if let Some(root) = workspace_root {
             scopes.push(Scope::Repository {
-                id: root.to_owned(),
+                id: repository_identity(root),
             });
         }
         if let Some(s) = space.filter(|s| !s.is_empty()) {
@@ -122,7 +127,7 @@ impl ScopeChain {
             id: tenant.to_string(),
         });
         debug_assert!(scopes.windows(2).all(|w| w[0].rank() <= w[1].rank()));
-        ScopeChain { scopes }
+        ScopeChain { scopes, tenant }
     }
 
     /// The scope keys of the chain.
@@ -137,6 +142,12 @@ impl ScopeChain {
     /// have (`repository` with no workspace), is refused — never quietly
     /// replaced by another scope.
     pub fn resolve(&self, named: Option<&str>) -> Result<Scope, String> {
+        // REQ-PX-236: what a task learns is private to its tenant. The
+        // global public scope holds public and synthetic training material
+        // only, and no command or tool writes into it.
+        if named.is_some_and(modbit_domain::learning::LearningScope::names_global_public) {
+            return Err(GLOBAL_PUBLIC_REFUSAL.to_owned());
+        }
         let want = match named {
             None => "session",
             Some(n) => Scope::canonical_kind(n).ok_or_else(|| {
@@ -151,6 +162,140 @@ impl ScopeChain {
             .cloned()
             .ok_or_else(|| format!("the memory scope `{want}` is not available to this task"))
     }
+}
+
+/// What a caller is told when it names the global public learning scope for
+/// memory (REQ-PX-236). The text starts with the refusal's code.
+pub const GLOBAL_PUBLIC_REFUSAL: &str = "PRIVATE_TO_GLOBAL_REFUSED: memory is private to its tenant; the global public scope holds public and synthetic training material only and nothing is moved into it";
+
+/// The refusal a scope that did not resolve is answered with: the global
+/// public scope by its own code, anything else by the caller's.
+#[must_use]
+pub fn scope_refusal(code: &str, detail: String) -> (String, String) {
+    match detail.strip_prefix("PRIVATE_TO_GLOBAL_REFUSED: ") {
+        Some(rest) => ("PRIVATE_TO_GLOBAL_REFUSED".to_owned(), rest.to_owned()),
+        None => (code.to_owned(), detail),
+    }
+}
+
+/// The identity of the repository checked out at `root` (REQ-PX-236): the
+/// key of its repository memory scope. For a Git repository it is a digest
+/// of the root commits of `HEAD` (`git:<32 hex>`), so every checkout, clone
+/// and worktree of one repository is the same repository and a directory
+/// that merely sits at the same path is not. A directory with no commit to
+/// name it — not a repository, or one with no commit yet — is named by a
+/// digest of its canonical path (`path:<32 hex>`). Never a filesystem path.
+///
+/// A Git identity is remembered for the life of the process (a repository's
+/// root commits do not change); a path identity is derived each time, so a
+/// directory that becomes a repository gets its Git identity.
+#[must_use]
+pub fn repository_identity(root: &str) -> String {
+    use sha2::{Digest, Sha256};
+    static KNOWN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(id) = known.lock().ok().and_then(|k| k.get(root).cloned()) {
+        return id;
+    }
+    let roots = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["rev-list", "--max-parents=0", "HEAD"])
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(|l| l.trim().to_owned())
+                .filter(|l| !l.is_empty())
+                .collect();
+            v.sort();
+            v
+        })
+        .filter(|v| !v.is_empty());
+    match roots {
+        Some(v) => {
+            let id = format!("git:{}", &hex::encode(Sha256::digest(v.join("\n")))[..32]);
+            if let Ok(mut k) = known.lock() {
+                k.insert(root.to_owned(), id.clone());
+            }
+            id
+        }
+        None => {
+            let canonical = std::path::Path::new(root)
+                .canonicalize()
+                .map(|p| crate::worktrees::plain_path(&p))
+                .unwrap_or_else(|_| root.trim_start_matches(r"\\?\").to_owned());
+            format!("path:{}", &hex::encode(Sha256::digest(canonical))[..32])
+        }
+    }
+}
+
+/// Whether a repository scope id is an identity ([`repository_identity`])
+/// and not a path written before REQ-PX-236.
+fn is_repository_identity(id: &str) -> bool {
+    let hex32 = |h: &str| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    id.strip_prefix("git:").is_some_and(hex32) || id.strip_prefix("path:").is_some_and(hex32)
+}
+
+/// Re-key the repository memory written before REQ-PX-236, once: each item
+/// of `tenant` whose repository scope is still a filesystem path is moved,
+/// by a `MemoryRescoped` event on its own aggregate, to the identity of the
+/// repository at that path. The item keeps its id, its content, its status
+/// and its history; only its scope changes. A path that is gone is named by
+/// its path digest, so the item is kept and no other repository reads it.
+/// Returns how many items moved.
+pub fn adopt_repository_identities(
+    store: &mut EventStore,
+    tenant: TenantId,
+) -> Result<usize, String> {
+    let rows = store.memory_all_for(tenant).map_err(|e| e.to_string())?;
+    let mut moved = 0;
+    for row in rows {
+        let Some(mut item) = item_of(&row) else {
+            continue;
+        };
+        let Scope::Repository { id: old } = &item.scope else {
+            continue;
+        };
+        if is_repository_identity(old) {
+            continue;
+        }
+        let from = item.scope.key();
+        item.scope = Scope::Repository {
+            id: repository_identity(old),
+        };
+        let new_row = row_of(&item);
+        let ev = memory_event(
+            "MemoryRescoped",
+            &item.id,
+            Some(&new_row),
+            json!({"from": from, "scope": item.scope.key(), "cause": "repository-identity"}),
+            &Actor::Core("memory-repository-identity".into()),
+        );
+        store
+            .append(AppendRequest {
+                tenant_id: tenant,
+                session_id: SessionId::from_bytes(MEMORY_LEDGER_SESSION),
+                task_id: None,
+                run_id: None,
+                turn_id: None,
+                step_id: None,
+                aggregate_type: AggregateType::Memory,
+                aggregate_id: memory_aggregate_id(&item.id),
+                expected_sequence: None,
+                events: vec![ev],
+            })
+            .map_err(|e| e.to_string())?;
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 /// The agent profile of the agent that works a task: the profile named in a
@@ -278,10 +423,11 @@ pub fn screen(
 /// How often and when an item was put into a prompt (PX-157): one count per
 /// turn that injected it, read from its `MemoryUsed` events, so a restart
 /// and a replay give the same numbers.
-pub fn usage(store: &EventStore, memory_id: &str) -> (u64, i64) {
-    let events = store
+pub fn usage(store: &EventStore, tenant: TenantId, memory_id: &str) -> (u64, i64) {
+    let mut events = store
         .read_aggregate_of_types(&memory_aggregate_id(memory_id), &["MemoryUsed"], 0)
         .unwrap_or_default();
+    events.retain(|e| e.envelope.tenant_id == tenant);
     let mut turns = std::collections::HashSet::new();
     let mut last = 0;
     for e in &events {
@@ -471,17 +617,19 @@ fn replayed(
     }
 }
 
-fn load(store: &EventStore, id: &str) -> Result<Option<MemoryItem>, String> {
+/// The item `id` names, where it belongs to `tenant` (REQ-PX-236).
+fn load(store: &EventStore, tenant: TenantId, id: &str) -> Result<Option<MemoryItem>, String> {
     Ok(store
-        .memory_get(id)
+        .memory_get_for(tenant, id)
         .map_err(|e| e.to_string())?
         .and_then(|r| item_of(&r)))
 }
 
-/// The item `id` names where the acting task may change it: in one of the
-/// scopes of its chain. Anything else is no item at all to the caller.
+/// The item `id` names where the acting task may change it: its tenant's,
+/// and in one of the scopes of its chain. Anything else is no item at all
+/// to the caller.
 fn load_in(store: &EventStore, ctx: &MemoryCtx, id: &str) -> Result<Option<MemoryItem>, String> {
-    Ok(load(store, id)?.filter(|item| ctx.scopes.contains(&item.scope.key())))
+    Ok(load(store, ctx.tenant, id)?.filter(|item| ctx.scopes.contains(&item.scope.key())))
 }
 
 /// The ids an unambiguous prefix of at least eight characters names, among
@@ -527,7 +675,8 @@ pub async fn list_scoped(
     let keys = chain.keys();
     let rows = {
         let st = store.lock().await;
-        st.memory_in_scopes(&keys).map_err(|e| e.to_string())?
+        st.memory_in_scopes_for(chain.tenant, &keys)
+            .map_err(|e| e.to_string())?
     };
     let only = if filter.memory_id.is_empty() {
         None
@@ -572,7 +721,7 @@ pub async fn list_scoped(
     {
         let st = store.lock().await;
         for v in &mut views {
-            let (uses, last) = usage(&st, v["id"].as_str().unwrap_or_default());
+            let (uses, last) = usage(&st, chain.tenant, v["id"].as_str().unwrap_or_default());
             v["uses"] = json!(uses);
             v["last_used_at_ms"] = json!(last);
         }
@@ -585,12 +734,15 @@ pub async fn list_scoped(
 /// session, detail)`.
 pub async fn history_of(
     store: &Arc<Mutex<EventStore>>,
+    tenant: TenantId,
     memory_id: &str,
 ) -> Result<Vec<(u64, String, String, i64, String, String)>, String> {
     let st = store.lock().await;
-    let events = st
+    let mut events = st
         .read_aggregate(&memory_aggregate_id(memory_id), 0, 1000)
         .map_err(|e| e.to_string())?;
+    // REQ-PX-236: an item's history is its tenant's.
+    events.retain(|e| e.envelope.tenant_id == tenant);
     let mut out = Vec::new();
     for e in &events {
         let p = st.payload(&e.envelope).unwrap_or_default();
@@ -659,12 +811,19 @@ pub async fn propose(
             "a memory item's topic is at most {MAX_TOPIC_CHARS} characters and its content at most {MAX_CONTENT_BYTES} bytes"
         )));
     }
-    let mut item = screen(item, &ctx.redactor)?;
+    // REQ-PX-236: the item's id is bound to the tenant, so the same words
+    // in a scope key two tenants share are two items.
+    let mut item = screen(item.bound_to(&ctx.tenant.to_string()), &ctx.redactor)?;
     item.status = Status::Proposed;
     let mut st = store.lock().await;
     if let Some(events) = replayed(&st, command.as_ref()).map_err(store_err)? {
+        let id = events
+            .first()
+            .and_then(|e| st.payload(&e.envelope).ok())
+            .and_then(|p| p["memory_id"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| item.id.clone());
         return Ok(Proposed {
-            id: item.id.clone(),
+            id,
             status: Status::Proposed,
             scope: item.scope.key(),
             existed: false,
@@ -672,7 +831,24 @@ pub async fn propose(
             replayed: true,
         });
     }
-    if let Some(existing) = load(&st, &item.id).map_err(store_err)? {
+    // The same proposal made twice is one item: by id, and — for an item
+    // whose id was derived before ids were bound to a tenant or before its
+    // repository was named by identity — by what it says.
+    let existing = match load(&st, ctx.tenant, &item.id).map_err(store_err)? {
+        Some(e) => Some(e),
+        None => st
+            .memory_in_scopes_for(ctx.tenant, &[item.scope.key()])
+            .map_err(|e| store_err(e.to_string()))?
+            .iter()
+            .filter_map(item_of)
+            .find(|e| {
+                matches!(e.status, Status::Proposed | Status::Curated)
+                    && e.record_type == item.record_type
+                    && e.topic == item.topic
+                    && e.content == item.content
+            }),
+    };
+    if let Some(existing) = existing {
         return Ok(Proposed {
             id: existing.id,
             status: existing.status,
@@ -766,7 +942,7 @@ pub async fn promote(
         return Ok(Promoted::Refused(refusal));
     }
     let rows = st
-        .memory_in_scopes(&[item.scope.key()])
+        .memory_in_scopes_for(ctx.tenant, &[item.scope.key()])
         .map_err(|e| e.to_string())?;
     let mut mem = MemoryStore::new();
     for r in &rows {
@@ -976,11 +1152,11 @@ pub async fn share(
     let Some(shared) = item.shared_as(target, &author, Timestamp::now().0) else {
         return refused("SHARE_NOT_WIDER", "a share goes to a broader scope");
     };
-    let shared = match screen(shared, &ctx.redactor) {
+    let shared = match screen(shared.bound_to(&ctx.tenant.to_string()), &ctx.redactor) {
         Ok(s) => s,
         Err((code, detail)) => return refused(&code, &detail),
     };
-    if load(&st, &shared.id)?.is_some() {
+    if load(&st, ctx.tenant, &shared.id)?.is_some() {
         return Ok(Shared::Done {
             id: shared.id.clone(),
             scope: shared.scope.key(),
@@ -1093,6 +1269,9 @@ pub async fn edit(
     };
     let now = Timestamp::now().0;
     let mut next = match old.edited(change, &author, now) {
+        // REQ-PX-236: an edit that makes a new item of one written before
+        // ids were bound to a tenant binds the new one.
+        Ok(n) if n.id != old.id && n.tenant.is_none() => n.bound_to(&ctx.tenant.to_string()),
         Ok(n) => n,
         Err(EditRefusal::NotEditable { status }) => {
             return Ok(Edited::Refused {
@@ -1142,7 +1321,7 @@ pub async fn edit(
     // The edited item must not collide with a different live item already on
     // record under that content (a person made the same statement twice).
     if !in_place
-        && let Some(existing) = load(&st, &next.id)?
+        && let Some(existing) = load(&st, ctx.tenant, &next.id)?
         && matches!(existing.status, Status::Proposed | Status::Curated)
     {
         return Ok(Edited::Refused {
@@ -1288,7 +1467,8 @@ pub async fn select_for_prompt(
     let keys = chain.keys();
     let rows = {
         let st = store.lock().await;
-        st.memory_in_scopes(&keys).unwrap_or_default()
+        st.memory_in_scopes_for(chain.tenant, &keys)
+            .unwrap_or_default()
     };
     let mut mem = MemoryStore::new();
     let mut needs_revision = false;
@@ -1425,7 +1605,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             let keys = self.chain.keys();
             let rows = {
                 let st = self.store.lock().await;
-                st.memory_in_scopes(&keys)
+                st.memory_in_scopes_for(self.chain.tenant, &keys)
                     .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))?
             };
             let mut store = MemoryStore::new();
@@ -1530,7 +1710,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             let scope = self
                 .chain
                 .resolve(args.get("scope").and_then(Value::as_str))
-                .map_err(|e| ("BAD_ARGUMENT".to_owned(), e))?;
+                .map_err(|e| scope_refusal("BAD_ARGUMENT", e))?;
             let now = Timestamp::now().0;
             let mut item = MemoryItem::propose(
                 scope,
@@ -1606,15 +1786,31 @@ mod tests {
                 "organization"
             ]
         );
-        assert!(keys.iter().any(|k| k == "repository:/repo"));
+        assert!(
+            keys.iter()
+                .any(|k| *k == format!("repository:{}", repository_identity("/repo")))
+        );
         assert!(keys.iter().any(|k| k == "agent_profile:primary"));
         assert!(keys.iter().any(|k| k == "space:space1"));
         assert!(keys.last().unwrap().starts_with("organization:"));
         // A named scope resolves to this task's scope of that kind.
         assert_eq!(
             chain.resolve(Some("repository")).unwrap().key(),
-            "repository:/repo"
+            format!("repository:{}", repository_identity("/repo"))
         );
+        // The repository is named by an identity, never by its path, and
+        // the global public scope is refused by name.
+        assert!(repository_identity("/repo").starts_with("path:"));
+        assert!(is_repository_identity(&repository_identity("/repo")));
+        assert!(!is_repository_identity("/repo") && !is_repository_identity("C:\\repo"));
+        for name in ["global_public", "GLOBAL-PUBLIC", "public", "global"] {
+            assert_eq!(
+                scope_refusal("BAD_PAYLOAD", chain.resolve(Some(name)).unwrap_err()).0,
+                "PRIVATE_TO_GLOBAL_REFUSED",
+                "{name}"
+            );
+        }
+        assert!(chain.scopes.iter().all(|s| s.learning_scope().is_private()));
         assert_eq!(
             chain.resolve(Some("agent")).unwrap().key(),
             "agent_profile:primary"
@@ -1746,8 +1942,7 @@ mod tests {
             0.9,
             1,
         );
-        let pid = private.id.clone();
-        propose(&store, &jane_ctx, private, None).await.unwrap();
+        let pid = propose(&store, &jane_ctx, private, None).await.unwrap().id;
 
         // Only the author shares; an agent and another person are refused.
         let space = Scope::Space { id: "team".into() };
@@ -1860,8 +2055,7 @@ mod tests {
             if sensitive {
                 it.sensitivity = Sensitivity::Sensitive;
             }
-            let id = it.id.clone();
-            propose(&store, &ctx, it, None).await.unwrap();
+            let id = propose(&store, &ctx, it, None).await.unwrap().id;
             let p = promote(&store, &ctx, &id, None, None).await.unwrap();
             assert!(matches!(p, Promoted::Curated { .. }), "{p:?}");
             ids.push(id);

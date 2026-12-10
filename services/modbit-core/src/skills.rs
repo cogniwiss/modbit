@@ -1491,5 +1491,20 @@ fn trace_of_run(
         skill_configuration_id: config,
         memory: memory.into_iter().collect(),
         steps,
+        // REQ-PX-236: a trace is its tenant's, in its repository's learning
+        // scope (its working context's when the task has no repository).
+        tenant: core.tenant_id.to_string(),
+        learning_scope: if t.workspace_root.is_some() {
+            modbit_domain::learning::LearningScope::Repository
+        } else {
+            modbit_domain::learning::LearningScope::Workspace
+        }
+        .label()
+        .to_owned(),
+        repository: t
+            .workspace_root
+            .as_deref()
+            .map(crate::memory::repository_identity)
+            .unwrap_or_default(),
     })
 }

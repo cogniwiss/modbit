@@ -60,11 +60,11 @@ fn migrates_the_committed_m1_1_fixture_and_derives_projections() {
     std::fs::copy(fixture(), dir.path().join("core.db")).unwrap();
     let (store, report) = EventStore::open_with_report(dir.path()).unwrap();
     assert_eq!(report.from_version, 1);
-    assert_eq!(report.to_version, 19);
+    assert_eq!(report.to_version, 20);
     assert_eq!(
         report.applied,
         vec![
-            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19
+            2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20
         ]
     );
     // Events untouched (docs/31: migration preserves existing event ids).
@@ -87,12 +87,12 @@ fn migrates_the_committed_m1_1_fixture_and_derives_projections() {
     // Reopening is a no-op migration.
     let (_, report) = EventStore::open_with_report(dir.path()).unwrap();
     assert!(report.applied.is_empty());
-    assert_eq!(report.from_version, 19);
+    assert_eq!(report.from_version, 20);
     let conn = rusqlite::Connection::open(dir.path().join("core.db")).unwrap();
     let n: i64 = conn
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 19);
+    assert_eq!(n, 20);
 }
 
 #[test]
@@ -120,12 +120,12 @@ fn applied_migration_checksum_drift_and_newer_schema_are_refused() {
             err,
             Error::SchemaTooNew {
                 found: 99,
-                supported: 19
+                supported: 20
             }
         ),
         "{err}"
     );
-    assert_eq!(modbit_event_store::migrations::rollback_plans().len(), 19);
+    assert_eq!(modbit_event_store::migrations::rollback_plans().len(), 20);
 }
 
 #[test]
@@ -512,7 +512,7 @@ fn concurrent_openers_of_a_fresh_database_all_succeed_and_migrate_once() {
     let n: i64 = conn
         .query_row("SELECT count(*) FROM schema_migrations", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(n, 19);
+    assert_eq!(n, 20);
 }
 
 #[test]

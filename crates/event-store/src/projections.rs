@@ -1356,7 +1356,7 @@ pub fn apply(tx: &Transaction<'_>, ev: &StoredEvent, objects: &crate::ObjectStor
         // PX-113: a memory event carries the row its item has after it (and
         // `removed` when the item leaves the store); the projection is the
         // plain replay of those rows in log order.
-        AggregateType::Memory => project_memory(tx, &payload)?,
+        AggregateType::Memory => project_memory(tx, ev, &payload)?,
         // PX-063: a project's events fold into `projects` and
         // `project_members`; the fold is the whole definition of both.
         AggregateType::Project => project_project(tx, ev, &payload)?,
@@ -1373,21 +1373,39 @@ pub fn apply(tx: &Transaction<'_>, ev: &StoredEvent, objects: &crate::ObjectStor
 /// Apply one `Memory` event: upsert the row it carries, or delete the item
 /// when it says `removed` (a forgotten item leaves the store; the log keeps
 /// the fact that it was forgotten).
-fn project_memory(tx: &Transaction<'_>, payload: &serde_json::Value) -> Result<()> {
+fn project_memory(
+    tx: &Transaction<'_>,
+    ev: &StoredEvent,
+    payload: &serde_json::Value,
+) -> Result<()> {
     // PX-157: a use of an item in a prompt is history, not a change of the
     // item; its count is read from the log.
     if payload["event_type"] == "MemoryUsed" {
         return Ok(());
     }
+    // REQ-PX-236: an item belongs to the tenant whose event wrote it. An
+    // event of another tenant on the same item id changes nothing of it.
+    let tenant = ev.envelope.tenant_id;
     if payload["removed"].as_bool() == Some(true) {
         let id = payload["memory_id"].as_str().unwrap_or_default();
-        tx.execute("DELETE FROM memory_items WHERE id = ?1", params![id])?;
+        tx.execute(
+            "DELETE FROM memory_items WHERE id = ?1 AND (tenant_id = ?2 OR tenant_id IS NULL)",
+            params![id, tenant.as_bytes().as_slice()],
+        )?;
         return Ok(());
     }
     let row: crate::MemoryRow = serde_json::from_value(payload["row"].clone())?;
+    let foreign: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM memory_items WHERE id = ?1 AND tenant_id IS NOT NULL AND tenant_id != ?2)",
+        params![row.id, tenant.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?;
+    if foreign {
+        return Ok(());
+    }
     tx.execute(
-        "INSERT OR REPLACE INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT OR REPLACE INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc, tenant_id, learning_scope) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             row.id,
             row.scope_key,
@@ -1399,6 +1417,8 @@ fn project_memory(tx: &Transaction<'_>, payload: &serde_json::Value) -> Result<(
             row.expires_at_ms,
             row.updated_at_ms,
             row.doc,
+            tenant.as_bytes().as_slice(),
+            modbit_domain::learning::LearningScope::of_memory_scope_key(&row.scope_key).label(),
         ],
     )?;
     Ok(())
