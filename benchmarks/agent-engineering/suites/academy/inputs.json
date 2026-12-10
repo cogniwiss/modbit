@@ -1,0 +1,8 @@
+{
+  "seed": 232,
+  "synthetic": {
+    "archetype": "orders-ledger/1",
+    "lineages": 10
+  },
+  "public": []
+}

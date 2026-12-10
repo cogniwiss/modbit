@@ -13,6 +13,7 @@
 //! with intervals, bundle validation); the `competence-baseline` binary
 //! drives the product.
 
+pub mod academy;
 pub mod axes;
 pub mod bundle;
 pub mod events;

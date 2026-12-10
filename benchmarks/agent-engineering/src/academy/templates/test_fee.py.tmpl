@@ -1,0 +1,23 @@
+import unittest
+
+from @PKG@ import core
+
+
+class FeeTest(unittest.TestCase):
+    def test_nothing_costs_nothing(self):
+        self.assertEqual(core.fee(0), 0)
+
+    def test_exact_rate(self):
+        self.assertEqual(core.fee(10000), @RATE@)
+
+    def test_half_a_cent(self):
+        self.assertEqual(core.fee(200), @FEE200@)
+        self.assertEqual(core.fee(600), @FEE600@)
+
+    def test_negative_is_refused(self):
+        with self.assertRaises(ValueError):
+            core.fee(-1)
+
+
+if __name__ == "__main__":
+    unittest.main()

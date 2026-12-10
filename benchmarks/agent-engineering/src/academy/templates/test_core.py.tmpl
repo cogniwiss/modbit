@@ -1,0 +1,20 @@
+import unittest
+
+from @PKG@ import core
+
+
+class CoreTest(unittest.TestCase):
+    def test_clamp_inside(self):
+        self.assertEqual(core.clamp(5, 1, 9), 5)
+
+    def test_paginate_first_page(self):
+        items = list(range(@PAGE@ * 2))
+        self.assertEqual(core.paginate(items, 1), items[:@PAGE@])
+
+    def test_subtotal(self):
+        lines = [{"sku": "a", "quantity": 2, "unit_cents": 150}]
+        self.assertEqual(core.subtotal(lines), 300)
+
+
+if __name__ == "__main__":
+    unittest.main()

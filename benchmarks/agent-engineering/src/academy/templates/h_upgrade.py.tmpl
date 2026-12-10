@@ -1,0 +1,36 @@
+import os
+import unittest
+
+import @VENDOR@
+from @PKG@ import compat, report
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class UpgradeHidden(unittest.TestCase):
+    def test_the_new_version_is_vendored(self):
+        self.assertEqual(@VENDOR@.__version__, "2.0.0")
+
+    def test_the_vendored_copy_is_the_release(self):
+        with open(os.path.join(ROOT, "@VENDOR@.py"), "rb") as handle:
+            vendored = handle.read()
+        with open(os.path.join(ROOT, "incoming", "@VENDOR@-2.0.0.py"), "rb") as handle:
+            release = handle.read()
+        self.assertEqual(vendored, release)
+
+    def test_a_line(self):
+        self.assertEqual(compat.line(["a", 1]), "a@SEP@1")
+
+    def test_the_separator_inside_a_field_is_escaped(self):
+        self.assertEqual(compat.line(["a@SEP@b", 2]), "a\\@SEP@b@SEP@2")
+
+    def test_the_summary_is_what_it_was(self):
+        lines = [
+            {"sku": "a", "quantity": 2, "unit_cents": 150},
+            {"sku": "b", "quantity": 1, "unit_cents": 20},
+        ]
+        self.assertEqual(report.summary(lines), "@SMALL_LINE@")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,68 @@
+import json
+import os
+import tempfile
+import unittest
+
+from @PKG@ import store
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+V1 = {
+    "schema_version": 1,
+    "owner": "ops",
+    "records": [
+        {"id": "a1", "name": "Ada Lovelace", "balance": "12.30", "tags": ["x"]},
+        {"id": "a2", "name": "Cher", "balance": "-0.05"},
+        {"id": "a3", "name": "Jean Luc Picard", "balance": "7"},
+    ],
+}
+V2 = {
+    "schema_version": 2,
+    "owner": "ops",
+    "records": [
+        {"id": "a1", "given": "Ada", "family": "Lovelace", "balance_cents": 1230, "tags": ["x"]},
+        {"id": "a2", "given": "Cher", "family": "", "balance_cents": -5},
+        {"id": "a3", "given": "Jean", "family": "Luc Picard", "balance_cents": 700},
+    ],
+}
+STORED = json.loads("""@ACCOUNTS_V2@""")
+
+
+def fresh():
+    return json.loads(json.dumps(V1))
+
+
+class MigrationHidden(unittest.TestCase):
+    def test_the_version(self):
+        self.assertEqual(store.SCHEMA_VERSION, 2)
+
+    def test_a_version_1_document(self):
+        self.assertEqual(store.migrate(fresh()), V2)
+
+    def test_no_version_is_version_1(self):
+        doc = fresh()
+        del doc["schema_version"]
+        self.assertEqual(store.migrate(doc), V2)
+
+    def test_migrating_twice_changes_nothing(self):
+        once = store.migrate(fresh())
+        self.assertEqual(store.migrate(json.loads(json.dumps(once))), V2)
+
+    def test_cents_are_exact(self):
+        for text, cents in (("0.29", 29), ("1.1", 110), ("100.07", 10007), ("0.57", 57)):
+            doc = {"schema_version": 1, "records": [{"id": "x", "name": "A B", "balance": text}]}
+            self.assertEqual(store.migrate(doc)["records"][0]["balance_cents"], cents)
+
+    def test_an_old_file_is_migrated_on_load(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "accounts.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(V1, handle)
+            self.assertEqual(store.load(path), V2)
+
+    def test_the_stored_file_is_migrated(self):
+        with open(os.path.join(ROOT, "data", "accounts.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), STORED)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,7 @@
+    """The fee on an amount at RATE_BP basis points, in cents, rounded half to even."""
+    if amount_cents < 0:
+        raise ValueError("an amount is not negative")
+    whole, rest = divmod(amount_cents * RATE_BP, 10000)
+    if rest > 5000 or (rest == 5000 and whole % 2 == 1):
+        whole += 1
+    return whole

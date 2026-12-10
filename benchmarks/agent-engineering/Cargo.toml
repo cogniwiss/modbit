@@ -11,6 +11,10 @@ publish.workspace = true
 name = "competence-baseline"
 path = "src/bin/competence_baseline.rs"
 
+[[bin]]
+name = "academy-corpus"
+path = "src/bin/academy_corpus.rs"
+
 [dependencies]
 hex.workspace = true
 modbit-bench-outcome-statistics.workspace = true
@@ -34,4 +38,5 @@ capabilities = [
   { id = "bench.four_axis", requirements = ["REQ-PX-184"] },
   { id = "bench.gui_regression", requirements = ["REQ-PX-179"] },
   { id = "bench.memory_ranking", requirements = ["REQ-PX-186"] },
+  { id = "bench.academy_corpus", requirements = ["REQ-PX-232"] },
 ]

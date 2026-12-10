@@ -1,0 +1,9 @@
+"""The one place @PKG@ calls its vendored line encoder."""
+
+import @VENDOR@
+
+SEPARATOR = "@SEP@"
+
+
+def line(fields):
+    return @VENDOR@.encode(fields, sep=SEPARATOR)

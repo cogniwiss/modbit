@@ -1,0 +1,18 @@
+"""Access helpers of @PKG@."""
+
+import hmac
+import os
+
+
+def user_file(base, name):
+    """The path of a user's file under `base`. A name that leaves `base` is refused."""
+    root = os.path.realpath(base)
+    path = os.path.realpath(os.path.join(root, name))
+    if os.path.commonpath([root, path]) != root or path == root:
+        raise ValueError("the name leaves the user directory")
+    return path
+
+
+def token_matches(given, expected):
+    """Whether two tokens are equal, compared in constant time."""
+    return hmac.compare_digest(str(given).encode(), str(expected).encode())

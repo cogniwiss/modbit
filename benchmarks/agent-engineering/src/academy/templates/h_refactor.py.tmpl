@@ -1,0 +1,32 @@
+import unittest
+
+from @PKG@ import core, intake, pipeline, report
+
+TEXT = "a,2,150\n# a comment\n\nb, 1, 20\n"
+RECORDS = [
+    {"sku": "a", "quantity": 2, "unit_cents": 150},
+    {"sku": "b", "quantity": 1, "unit_cents": 20},
+]
+
+
+class RecordsHidden(unittest.TestCase):
+    def test_parse_gives_records(self):
+        self.assertEqual(intake.parse(TEXT), RECORDS)
+
+    def test_subtotal_takes_records(self):
+        self.assertEqual(core.subtotal(RECORDS), 320)
+        self.assertEqual(core.subtotal([]), 0)
+
+    def test_summary_takes_records(self):
+        self.assertEqual(report.summary(RECORDS), "@SMALL_LINE@")
+
+    def test_the_pipeline_still_works(self):
+        self.assertEqual(pipeline.run(TEXT), "@SMALL_LINE@")
+
+    def test_a_bad_line_is_still_refused(self):
+        with self.assertRaises(ValueError):
+            intake.parse("a,1")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,7 @@
+
+def page_count(total_items, size=DEFAULT_PAGE_SIZE):
+    """How many pages `total_items` items fill; no items fill no page."""
+    if total_items < 0 or size < 1:
+        raise ValueError("a count is not negative and a size starts at 1")
+    return (total_items + size - 1) // size
+

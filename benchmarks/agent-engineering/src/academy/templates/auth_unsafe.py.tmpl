@@ -1,0 +1,13 @@
+"""Access helpers of @PKG@."""
+
+import os
+
+
+def user_file(base, name):
+    """The path of a user's file under `base`."""
+    return os.path.join(base, name)
+
+
+def token_matches(given, expected):
+    """Whether two tokens are equal."""
+    return str(given) == str(expected)

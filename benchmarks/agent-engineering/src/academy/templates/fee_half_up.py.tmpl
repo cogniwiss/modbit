@@ -1,0 +1,4 @@
+    """The fee on an amount at RATE_BP basis points, in cents, rounded half up."""
+    if amount_cents < 0:
+        raise ValueError("an amount is not negative")
+    return (amount_cents * RATE_BP + 5000) // 10000

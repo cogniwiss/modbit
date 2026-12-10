@@ -11,3 +11,6 @@ benchmarks/agent-engineering/baselines/** -text
 benchmarks/agent-engineering/suites/four-axis/** -text
 # PX-186: the memory-ranking corpus is digested byte for byte and the retained comparison names that digest.
 benchmarks/agent-engineering/suites/memory-ranking/** -text
+# PX-232: the academy corpus is named by digest; its templates, inputs and lock are the same bytes on every platform.
+benchmarks/agent-engineering/src/academy/templates/** -text
+benchmarks/agent-engineering/suites/academy/** -text

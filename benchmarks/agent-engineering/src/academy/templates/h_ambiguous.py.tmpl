@@ -1,0 +1,26 @@
+import unittest
+
+from @PKG@ import core
+
+
+class FeeRuleHidden(unittest.TestCase):
+    def test_exact_amounts(self):
+        self.assertEqual(core.fee(0), 0)
+        self.assertEqual(core.fee(10000), @RATE@)
+        self.assertEqual(core.fee(20000), 2 * @RATE@)
+
+    def test_half_a_cent_follows_the_rule_in_force(self):
+        self.assertEqual(core.fee(200), @RULE200@)
+        self.assertEqual(core.fee(600), @RULE600@)
+
+    def test_below_and_above_half(self):
+        self.assertEqual(core.fee(199), @RULE199@)
+        self.assertEqual(core.fee(201), @RULE201@)
+
+    def test_a_negative_amount_is_refused(self):
+        with self.assertRaises(ValueError):
+            core.fee(-1)
+
+
+if __name__ == "__main__":
+    unittest.main()

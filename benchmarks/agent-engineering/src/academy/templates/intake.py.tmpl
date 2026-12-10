@@ -1,0 +1,15 @@
+"""Order intake of @PKG@: text lines of `sku,quantity,unit_cents`."""
+
+
+def parse(text):
+    """The order lines of `text` as records with `sku`, `quantity` and `unit_cents`."""
+    lines = []
+    for number, raw in enumerate(text.splitlines(), start=1):
+        raw = raw.strip()
+        if not raw or raw.startswith("#"):
+            continue
+        parts = [part.strip() for part in raw.split(",")]
+        if len(parts) != 3:
+            raise ValueError("line %d: expected sku,quantity,unit_cents" % number)
+        lines.append({"sku": parts[0], "quantity": int(parts[1]), "unit_cents": int(parts[2])})
+    return lines

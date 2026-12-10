@@ -1,0 +1,57 @@
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFECTS = [
+    ("    if value < low:\n        return low\n", "    if value < low:\n        return high\n"),
+    ("    if value > high:\n        return high\n", "    if value > high:\n        return low\n"),
+    ('    if low > high:\n        raise ValueError("low must not exceed high")\n', ""),
+    ("        return high\n    return value\n", "        return high\n    return low\n"),
+]
+
+
+def run(root):
+    return subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", "test_clamp.py"],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
+def ran(done):
+    found = re.search(rb"Ran (\d+) test", done.stdout)
+    return int(found.group(1)) if found else 0
+
+
+class ClampSuiteHidden(unittest.TestCase):
+    def test_the_suite_passes_on_the_code_as_it_is(self):
+        done = run(ROOT)
+        self.assertEqual(done.returncode, 0, done.stdout.decode("utf-8", "replace"))
+        self.assertGreaterEqual(ran(done), 1)
+
+    def test_the_suite_catches_each_defect(self):
+        for number, (before, after) in enumerate(DEFECTS):
+            with tempfile.TemporaryDirectory() as tmp:
+                copy = os.path.join(tmp, "repo")
+                shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("hidden_tests", "__pycache__"))
+                path = os.path.join(copy, "@PKG@", "core.py")
+                with open(path, encoding="utf-8") as handle:
+                    source = handle.read()
+                self.assertEqual(source.count(before), 1, "the code under test was changed")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(source.replace(before, after))
+                done = run(copy)
+                self.assertTrue(
+                    done.returncode != 0 and ran(done) >= 1,
+                    "defect %d is not caught by tests/test_clamp.py" % number,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

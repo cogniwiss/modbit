@@ -1,0 +1,8 @@
+"""@VENDOR@ 2.0 (vendored). 2.0 renamed `dumps_line` to `encode`, made the
+separator keyword-only and escapes the separator inside a field."""
+
+__version__ = "2.0.0"
+
+
+def encode(fields, *, sep):
+    return sep.join(str(field).replace(sep, "\\" + sep) for field in fields)

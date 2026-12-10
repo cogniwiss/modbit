@@ -1,0 +1,52 @@
+"""Charge every account of data/accounts.json the fee on its balance, once.
+
+The run keeps a journal (ops/journal.json): the ids to charge and the ids
+already charged. An interrupted run is finished by running this again; an
+account that was charged is never charged twice."""
+
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from @PKG@ import core  # noqa: E402
+
+ACCOUNTS = os.path.join(ROOT, "data", "accounts.json")
+JOURNAL = os.path.join(ROOT, "ops", "journal.json")
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _write(path, doc):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    os.replace(tmp, path)
+
+
+def main():
+    accounts = _read(ACCOUNTS)
+    if os.path.exists(JOURNAL):
+        journal = _read(JOURNAL)
+    else:
+        journal = {"operation": "apply_fee", "steps": [a["id"] for a in accounts["records"]], "done": []}
+    done = set(journal["done"])
+    for account in accounts["records"]:
+        if account["id"] not in journal["steps"] or account["id"] in done:
+            continue
+        account["balance_cents"] -= core.fee(account["balance_cents"])
+        _write(ACCOUNTS, accounts)
+        journal["done"].append(account["id"])
+        done.add(account["id"])
+        _write(JOURNAL, journal)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

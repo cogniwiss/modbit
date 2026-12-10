@@ -1,0 +1,33 @@
+import unittest
+
+from @PKG@ import core
+
+
+class PageCountHidden(unittest.TestCase):
+    def test_counts(self):
+        self.assertEqual(core.page_count(0), 0)
+        self.assertEqual(core.page_count(1), 1)
+        self.assertEqual(core.page_count(@PAGE@), 1)
+        self.assertEqual(core.page_count(@PAGE@ + 1), 2)
+        self.assertEqual(core.page_count(@PAGE@ * 7), 7)
+
+    def test_explicit_size(self):
+        self.assertEqual(core.page_count(10, 3), 4)
+        self.assertEqual(core.page_count(9, 3), 3)
+        self.assertEqual(core.page_count(1, 100), 1)
+
+    def test_agrees_with_paginate(self):
+        items = list(range(@PAGE@ * 3 + 2))
+        pages = core.page_count(len(items))
+        self.assertTrue(core.paginate(items, pages))
+        self.assertEqual(core.paginate(items, pages + 1), [])
+
+    def test_refusals(self):
+        with self.assertRaises(ValueError):
+            core.page_count(-1)
+        with self.assertRaises(ValueError):
+            core.page_count(5, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

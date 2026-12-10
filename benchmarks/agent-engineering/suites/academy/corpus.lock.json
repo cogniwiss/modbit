@@ -1,0 +1,9 @@
+{
+  "generator": "academy-corpus/1",
+  "seed": 232,
+  "inputs_digest": "5050f522fc8af13daf3aea97a4a8094a764800da2639f00a3015ce482af50acf",
+  "tasks": 110,
+  "lineages": 10,
+  "holdout_digest": "97a91275f09efe5cf53f8321440f556e22878098132609b8348d20dea89d4fda",
+  "corpus_digest": "0ea532249139cb11b4892fd8d9f6fc7100b60c152f846c71d1920d736b7cc0c4"
+}
