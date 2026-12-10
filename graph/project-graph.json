@@ -41225,9 +41225,20 @@
     "commit:0d2525b1",
     "run:40742315645",
     "artifact:evidence/m10/PX-188/evidence.json",
-    "artifact:evidence/m10/PX-188/ci-run-40742315645.json"
+    "artifact:evidence/m10/PX-188/ci-run-40742315645.json",
+    "test:services/modbit-core/tests/memory_graph_index.rs::px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id",
+    "artifact:evidence/m10/PX-188/mutation-check-2026-12-10.txt"
    ],
-   "status_changed_on": "2026-10-28T19:57:08Z"
+   "notes": [
+    {
+     "at": "2026-12-10T01:15:03Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction 2026-12-10 (found reconciling for the proposed DR-PX-2026-12-09-023, reproduced on the real Core): promote, edit, share and forget loaded a memory item by id alone, so a task in one repository could delete another repository's item by its full id. The four mutations now load an item only inside the acting task's scope chain (MemoryCtx.scopes); an id from outside is an unknown id and appends nothing. Real-Core test and mutation check in evidence/m10/PX-188 (TASK_CARD correction section). Open: tenant binding of scope keys (proposed PX-236); CI run and merge commit to be recorded at the seal."
+    }
+   ],
+   "owner_agent": "claude",
+   "status_changed_on": "2026-12-10T01:15:03Z"
   },
   {
    "id": "PX-189",
