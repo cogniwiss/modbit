@@ -675,6 +675,27 @@ ALTER TABLE memory_items ADD COLUMN learning_scope TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS memory_items_tenant_scope ON memory_items (tenant_id, scope_key, status, created_at_ms);
 "#;
 
+/// V21 — knowledge records bound to their subjects (REQ-PX-223). The item
+/// itself is the `doc` of its row, and an item written before this version
+/// has none of the new fields and reads as it always did. What is added is
+/// derivable from the `Memory` events: the kind of claim and the trust tier
+/// of each item beside its row, and one row per subject of an item — the
+/// file or definition it is about, with the content digest it was bound at
+/// — so the items about a path are found without reading every item.
+pub const V21_MEMORY_SUBJECT_BINDING: &str = r#"
+ALTER TABLE memory_items ADD COLUMN epistemic TEXT NOT NULL DEFAULT '';
+ALTER TABLE memory_items ADD COLUMN trust_tier TEXT NOT NULL DEFAULT '';
+CREATE TABLE IF NOT EXISTS memory_subjects (
+  memory_id TEXT NOT NULL,
+  tenant_id BLOB NOT NULL,
+  path      TEXT NOT NULL,
+  symbol    TEXT NOT NULL DEFAULT '',
+  digest    TEXT NOT NULL,
+  PRIMARY KEY (memory_id, path, symbol)
+);
+CREATE INDEX IF NOT EXISTS memory_subjects_path ON memory_subjects (tenant_id, path);
+"#;
+
 /// All migrations in order. Never edit an entry once shipped; append a new one.
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -796,6 +817,12 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "memory_tenant_binding",
         up: V20_MEMORY_TENANT_BINDING,
         rollback: "Additive derivable columns and one index on `memory_items`. Rollback = ignore them (an older build reads memory by scope key alone, as before); a rebuild derives both from the `Memory` events on the log; no event is touched.",
+    },
+    Migration {
+        version: 21,
+        name: "memory_subject_binding",
+        up: V21_MEMORY_SUBJECT_BINDING,
+        rollback: "Two additive derivable columns on `memory_items` and one derivable table, `memory_subjects`. Rollback = ignore them: an older build reads each item's `doc` as before and skips the fields it does not know, so it offers a bound item by revision alone. A rebuild derives all of it from the `Memory` events on the log; no event is touched.",
     },
 ];
 

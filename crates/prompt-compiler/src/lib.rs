@@ -218,7 +218,15 @@ pub struct MemoryFragment {
     pub text: String,
     /// Other curated items on the same scope, type and topic.
     pub conflicts_with: Vec<String>,
+    /// The kind of claim (`OBSERVED`, `DERIVED`, `PREDICTED`; REQ-PX-223).
+    /// Empty for a fragment recorded before the status existed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub epistemic: String,
 }
+
+/// The line a prediction carries in the prompt (REQ-PX-223): it is never
+/// presented as the state of the repository.
+pub const PREDICTION_NOTICE: &str = "(PREDICTION: nobody observed this. It is not the state of the repository; read the code before you rely on it, and it does not count as having read a file.)";
 
 impl MemoryFragment {
     /// Whether the item may be injected: an id, a scope, a source and an
@@ -261,7 +269,17 @@ impl MemoryFragment {
                 .collect();
             header.push_str(&format!(" CONFLICTS_WITH={}", ids.join(",")));
         }
+        // An item that is not a prediction renders exactly as it did
+        // before the status existed.
+        let predicted = self.epistemic == "PREDICTED";
+        if predicted {
+            header.push_str(" epistemic=PREDICTED");
+        }
         header.push(']');
+        if predicted {
+            header.push('\n');
+            header.push_str(PREDICTION_NOTICE);
+        }
         let body: Vec<String> = self.text.lines().map(|l| format!("> {l}")).collect();
         format!("{header}\n{}", body.join("\n"))
     }
@@ -688,6 +706,7 @@ mod tests {
             expires_at_ms: None,
             text: text.into(),
             conflicts_with: vec![],
+            epistemic: String::new(),
         }
     }
 

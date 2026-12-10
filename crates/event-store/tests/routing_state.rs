@@ -501,10 +501,10 @@ fn a_database_from_before_the_routing_tables_upgrades_and_derives_them() {
 
     make_pre_routing(dir.path());
     let (store, report) = EventStore::open_with_report(dir.path()).unwrap();
-    assert_eq!((report.from_version, report.to_version), (6, 20));
+    assert_eq!((report.from_version, report.to_version), (6, 21));
     assert_eq!(
         report.applied,
-        vec![7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+        vec![7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
     );
     assert_eq!(
         store.last_offset().unwrap(),
@@ -581,7 +581,7 @@ fn a_crash_during_the_routing_migration_leaves_a_recoverable_database() {
     let (store, report) = EventStore::open_with_report(dir.path()).unwrap();
     assert_eq!(
         (report.from_version, report.to_version),
-        (6, 20),
+        (6, 21),
         "the killed migration committed nothing"
     );
     assert_eq!(

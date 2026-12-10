@@ -34,7 +34,8 @@ use modbit_event_store::{
 };
 use modbit_memory::{
     EditRefusal, MemoryEdit, MemoryItem, MemoryStore, PromotionContext, PromotionRefusal, Ranking,
-    RecordType, Scope, Selection, SelectionInput, Sensitivity, Source, Status, promotion_check,
+    RecordType, Scope, Selection, SelectionInput, Sensitivity, Source, Status, Subject,
+    promotion_check,
 };
 use modbit_prompt_compiler::MemoryFragment;
 use modbit_tools::registry::BoxFuture;
@@ -409,9 +410,18 @@ pub fn screen(
         item.confidence,
         item.created_at_ms,
     );
+    // Redaction rewrites the words and nothing else: the item is still
+    // its tenant's (REQ-PX-236: the id is re-derived with the tenant over
+    // the redacted words), and it keeps what it rests on and is about.
+    if let Some(t) = &item.tenant {
+        out = out.bound_to(t);
+    }
     out.expires_at_ms = item.expires_at_ms;
     out.sensitivity = item.sensitivity;
     out.last_validation_revision = item.last_validation_revision;
+    out.epistemic = item.epistemic;
+    out.evidence = item.evidence;
+    out.subjects = item.subjects;
     Ok(out)
 }
 
@@ -461,6 +471,89 @@ pub fn used_events(
         .collect()
 }
 
+/// The outcome of a reviewed task, recorded against each curated item its
+/// prompts carried (REQ-PX-223): one `MemoryOutcomeRecorded` per item, on
+/// the item's own aggregate, whose row carries the moved confidence
+/// ([`MemoryItem::with_outcome`]). The caller appends these in the same
+/// transaction as the review decision, and `decision` — the task and the
+/// ordinal of that decision on it — names the outcome, so one decision is
+/// one outcome per item whatever is retried or restarted. An item that was
+/// forgotten or superseded since gets none: there is nothing left to
+/// offer. What is recorded is that the item was in the prompt of a task a
+/// person accepted or sent back, not that it caused either.
+pub fn outcome_requests(
+    store: &EventStore,
+    tenant: TenantId,
+    session: SessionId,
+    task: TaskId,
+    accepted: bool,
+) -> Vec<AppendRequest> {
+    let used = store
+        .read_session_of_types(&session, &["MemoryUsed"], 0)
+        .unwrap_or_default();
+    let mut ids: Vec<String> = Vec::new();
+    for e in &used {
+        if e.envelope.task_id != Some(task) || e.envelope.tenant_id != tenant {
+            continue;
+        }
+        if let Some(id) = store
+            .payload(&e.envelope)
+            .ok()
+            .and_then(|p| p["memory_id"].as_str().map(str::to_owned))
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let ordinal = store
+        .read_aggregate_of_types(task.as_bytes(), &["ReviewDecisionRecorded"], 0)
+        .map_or(0, |e| e.len())
+        + 1;
+    let decision = format!("{task}:{ordinal}");
+    let actor = Actor::Core("memory-outcome".into());
+    let mut reqs = Vec::new();
+    for id in ids {
+        let Ok(Some(item)) = load(store, tenant, &id) else {
+            continue;
+        };
+        if item.status != Status::Curated {
+            continue;
+        }
+        let next = item.with_outcome(accepted);
+        let row = row_of(&next);
+        reqs.push(AppendRequest {
+            tenant_id: tenant,
+            session_id: session,
+            task_id: Some(task),
+            run_id: None,
+            turn_id: None,
+            step_id: None,
+            aggregate_type: AggregateType::Memory,
+            aggregate_id: memory_aggregate_id(&id),
+            expected_sequence: None,
+            events: vec![memory_event(
+                "MemoryOutcomeRecorded",
+                &id,
+                Some(&row),
+                json!({
+                    "task_id": task.to_string(),
+                    "decision": decision,
+                    "outcome": if accepted { "accepted" } else { "returned" },
+                    "confidence_before": item.confidence,
+                    "confidence_after": next.confidence,
+                    "successes": next.outcomes.successes,
+                    "failures": next.outcomes.failures,
+                }),
+                &actor,
+            )],
+        });
+    }
+    reqs
+}
+
 /// The git HEAD of `root`, if it is a repository with a commit.
 pub async fn git_head(root: String) -> Option<String> {
     tokio::task::spawn_blocking(move || {
@@ -504,9 +597,41 @@ fn item_of(row: &MemoryRow) -> Option<MemoryItem> {
     serde_json::from_str(&row.doc).ok()
 }
 
+/// Whether a bound item's subjects still have their digests in
+/// `workspace_root` (REQ-PX-223), in the shape the promotion gate reads:
+/// `Some(None)` when they hold (or the item has none), the first that
+/// changed, or `None` when there is no workspace to compare with.
+fn subject_verdict(item: &MemoryItem, workspace_root: Option<&str>) -> Option<Option<String>> {
+    if item.subjects.is_empty() {
+        return Some(None);
+    }
+    workspace_root.map(|root| crate::memory_subjects::first_changed(root, &item.subjects))
+}
+
+/// The most evidence references one item carries.
+const MAX_EVIDENCE: usize = 16;
+
 /// The public view of an item (no internal-only fields beyond what the
 /// product shows).
 pub fn view(item: &MemoryItem) -> Value {
+    let mut v = view_base(item);
+    // REQ-PX-223: the kind of claim and the trust tier of every item; what
+    // it rests on, what it is about and its outcomes where it has any.
+    v["epistemic"] = json!(item.epistemic_status());
+    v["trust_tier"] = json!(item.trust_tier());
+    if !item.evidence.is_empty() {
+        v["evidence"] = json!(item.evidence);
+    }
+    if !item.subjects.is_empty() {
+        v["subjects"] = json!(item.subjects);
+    }
+    if !item.outcomes.is_empty() {
+        v["outcomes"] = json!(item.outcomes);
+    }
+    v
+}
+
+fn view_base(item: &MemoryItem) -> Value {
     json!({
         "id": item.id,
         "scope": item.scope.key(),
@@ -756,6 +881,14 @@ pub async fn history_of(
                 p["cause"].as_str().unwrap_or_default()
             ),
             "MemoryForgotten" => p["mode"].as_str().unwrap_or_default().to_owned(),
+            "MemoryOutcomeRecorded" => format!(
+                "{} by task {}: confidence {:.2} -> {:.2}",
+                p["outcome"].as_str().unwrap_or_default(),
+                p["task_id"].as_str().unwrap_or_default(),
+                p["confidence_before"].as_f64().unwrap_or_default(),
+                p["confidence_after"].as_f64().unwrap_or_default()
+            ),
+            "MemoryRebound" => format!("subjects {}", p["subjects"]),
             _ => String::new(),
         };
         out.push((
@@ -844,6 +977,45 @@ pub async fn propose(
             }),
     };
     if let Some(existing) = existing {
+        // REQ-PX-223: proposing the same words again with subjects binds
+        // the candidate to their content as it is now. Only a candidate:
+        // a curated item is re-bound by a person's edit, never by a
+        // proposal.
+        if existing.status == Status::Proposed
+            && !item.subjects.is_empty()
+            && existing.subjects != item.subjects
+        {
+            let mut rebound = existing.clone();
+            rebound.subjects = item.subjects.clone();
+            for e in &item.evidence {
+                if !rebound.evidence.contains(e) {
+                    rebound.evidence.push(e.clone());
+                }
+            }
+            rebound.last_validation_revision = item
+                .last_validation_revision
+                .clone()
+                .or(rebound.last_validation_revision);
+            let row = row_of(&rebound);
+            let ev = memory_event(
+                "MemoryRebound",
+                &rebound.id,
+                Some(&row),
+                json!({"subjects": rebound.subjects}),
+                &ctx.actor,
+            );
+            let (events, replayed) =
+                commit(&mut st, command, vec![request(ctx, &rebound.id, vec![ev])])
+                    .map_err(store_err)?;
+            return Ok(Proposed {
+                id: rebound.id,
+                status: rebound.status,
+                scope: rebound.scope.key(),
+                existed: true,
+                offset: events.last().map_or(0, |e| e.offset),
+                replayed,
+            });
+        }
         return Ok(Proposed {
             id: existing.id,
             status: existing.status,
@@ -903,6 +1075,7 @@ pub async fn promote(
     ctx: &MemoryCtx,
     id: &str,
     current_repository_revision: Option<String>,
+    workspace_root: Option<&str>,
     command: Option<CommandRecord>,
 ) -> Result<Promoted, String> {
     let mut st = store.lock().await;
@@ -932,6 +1105,9 @@ pub async fn promote(
         scope_permits_sensitive: item.scope.permits_sensitive(),
         current_repository_revision,
         now_ms: Timestamp::now().0,
+        // REQ-PX-223: a bound item is promoted while its subjects are what
+        // they were when it was bound.
+        subject_check: subject_verdict(&item, workspace_root),
     };
     if let Err(refusal) = promotion_check(&item, &pctx) {
         return Ok(Promoted::Refused(refusal));
@@ -1218,6 +1394,7 @@ pub async fn edit(
     id: &str,
     change: &MemoryEdit,
     current_repository_revision: Option<String>,
+    workspace_root: Option<&str>,
     command: Option<CommandRecord>,
 ) -> Result<Edited, String> {
     let mut st = store.lock().await;
@@ -1296,6 +1473,22 @@ pub async fn edit(
     {
         next.last_validation_revision = Some(rev.clone());
     }
+    // REQ-PX-223: what a person edits is what that person states now, so
+    // an edit binds the item's subjects to their content as it is. A
+    // subject that is no longer there refuses the edit and names itself.
+    if !next.subjects.is_empty()
+        && let Some(root) = workspace_root
+    {
+        let wanted: Vec<(String, Option<String>)> = next
+            .subjects
+            .iter()
+            .map(|s| (s.path.clone(), s.symbol.clone()))
+            .collect();
+        match crate::memory_subjects::bind(root, &wanted) {
+            Ok(bound) => next.subjects = bound,
+            Err((code, detail)) => return Ok(Edited::Refused { code, detail }),
+        }
+    }
     if old.status == Status::Curated {
         let mut as_proposed = next.clone();
         as_proposed.status = Status::Proposed;
@@ -1303,6 +1496,7 @@ pub async fn edit(
             scope_permits_sensitive: next.scope.permits_sensitive(),
             current_repository_revision,
             now_ms: now,
+            subject_check: subject_verdict(&next, workspace_root),
         };
         if let Err(refusal) = promotion_check(&as_proposed, &pctx) {
             let v = serde_json::to_value(&refusal).unwrap_or_default();
@@ -1439,6 +1633,10 @@ impl PromptMemory {
                 "created_at_ms": e.provenance.created_at_ms,
                 "expires_at_ms": e.provenance.expires_at_ms,
                 "last_validation_revision": e.provenance.last_validation_revision,
+                "epistemic": e.provenance.epistemic,
+                "trust_tier": e.provenance.trust_tier,
+                "subjects": e.provenance.subjects,
+                "evidence": e.provenance.evidence,
             })).collect::<Vec<_>>(),
             "excluded": self.excluded.iter().map(|(id, why)| json!({"memory_id": id, "reason": why})).collect::<Vec<_>>(),
         })
@@ -1470,6 +1668,7 @@ pub async fn select_for_prompt(
     for r in &rows {
         if let Some(item) = item_of(r) {
             needs_revision |= item.status == Status::Curated
+                && item.subjects.is_empty()
                 && matches!(item.scope, Scope::Repository { .. })
                 && (item.record_type == RecordType::Fact || item.source == Source::RepositoryScan);
             mem.upsert(item);
@@ -1486,6 +1685,9 @@ pub async fn select_for_prompt(
         _ => None,
     };
     let now = Timestamp::now().0;
+    // REQ-PX-223: an item bound to subjects is offered while their content
+    // in this task's workspace still has the digests it was bound at.
+    let subject_check = crate::memory_subjects::check(workspace_root, mem.all()).await;
     let selection: Selection<'_> = mem.select(&SelectionInput {
         scope_keys: &keys,
         goal,
@@ -1493,6 +1695,7 @@ pub async fn select_for_prompt(
         now_ms: now,
         current_revision: revision.as_deref(),
         ranking,
+        subject_check: subject_check.as_ref(),
     });
     let mut excluded: Vec<(String, String)> = selection
         .excluded
@@ -1523,6 +1726,10 @@ pub async fn select_for_prompt(
             expires_at_ms: item.expires_at_ms,
             validated: item.validated,
             last_validation_revision: item.last_validation_revision.clone(),
+            epistemic: item.epistemic_status().label().to_owned(),
+            trust_tier: item.trust_tier().label().to_owned(),
+            subjects: item.subjects.iter().map(Subject::label).collect(),
+            evidence: item.evidence.clone(),
             score: s.score,
             reasons: s.reasons.clone(),
             conflicts_with: s.conflicts_with.clone(),
@@ -1545,6 +1752,7 @@ pub async fn select_for_prompt(
             expires_at_ms: e.provenance.expires_at_ms,
             text: e.text.clone(),
             conflicts_with: e.conflicts_with.clone(),
+            epistemic: e.provenance.epistemic.clone(),
         })
         .collect();
     excluded.sort();
@@ -1630,6 +1838,33 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                 .clamp(1, 200) as usize;
             // With `text`, the items that share words with it, best first;
             // without, every curated item in scope, newest first.
+            // REQ-PX-223: an item bound to subjects is returned while
+            // their content in this workspace has the digests it was bound
+            // at; one that changed is named in `stale`, never returned.
+            let subject_check =
+                crate::memory_subjects::check(self.workspace_root.as_deref(), store.all()).await;
+            let stale_reason = |i: &MemoryItem| -> Option<String> {
+                if i.subjects.is_empty() {
+                    return None;
+                }
+                match subject_check.as_ref().and_then(|c| c.get(&i.id)) {
+                    Some(None) => None,
+                    Some(Some(which)) => Some(format!("subject_changed:{which}")),
+                    None => Some("subject_unchecked".to_owned()),
+                }
+            };
+            // `path`: only the items bound to a subject in that file.
+            let about: Option<Vec<String>> = match args.get("path").and_then(Value::as_str) {
+                Some(p) => {
+                    let path = p.trim().trim_start_matches("./").replace('\\', "/");
+                    let st = self.store.lock().await;
+                    Some(
+                        st.memory_about_path(self.chain.tenant, &path)
+                            .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))?,
+                    )
+                }
+                None => None,
+            };
             let relevant: Option<Vec<String>> = text.map(|t| {
                 store
                     .select(&SelectionInput {
@@ -1639,6 +1874,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                         now_ms: now,
                         current_revision: None,
                         ranking: configured_ranking(),
+                        subject_check: subject_check.as_ref(),
                     })
                     .selected
                     .iter()
@@ -1656,16 +1892,30 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                         .is_none_or(|t| i.topic.trim().to_lowercase() == *t)
                 })
                 .collect();
+            if let Some(ids) = &about {
+                items.retain(|i| ids.contains(&i.id));
+            }
+            let stale: Vec<Value> = items
+                .iter()
+                .filter_map(|i| {
+                    stale_reason(i).map(|why| json!({"id": i.id, "topic": i.topic, "reason": why}))
+                })
+                .collect();
+            items.retain(|i| stale_reason(i).is_none());
             if let Some(order) = &relevant {
                 items.retain(|i| order.contains(&i.id));
                 items.sort_by_key(|i| order.iter().position(|id| id == &i.id));
             }
             let items: Vec<Value> = items.into_iter().take(limit).map(view).collect();
-            Ok(json!({
+            let mut out = json!({
                 "items": items,
                 "scopes": keys,
                 "conflicts": store.conflicts(now),
-            }))
+            });
+            if !stale.is_empty() {
+                out["stale"] = json!(stale);
+            }
+            Ok(out)
         })
     }
 
@@ -1732,6 +1982,84 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             {
                 item.last_validation_revision = git_head(root.clone()).await;
             }
+            // REQ-PX-223: the kind of claim, as stated or as the source
+            // implies; what it rests on; and what it is about.
+            if let Some(e) = args.get("epistemic").and_then(Value::as_str) {
+                let Some(status) = modbit_memory::EpistemicStatus::parse(e) else {
+                    return bad("epistemic is one of observed, derived, predicted");
+                };
+                item.epistemic = Some(status);
+            } else {
+                item.epistemic = Some(item.epistemic_status());
+            }
+            let mut evidence: Vec<String> = Vec::new();
+            for e in args
+                .get("evidence")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(r) = e
+                    .as_str()
+                    .filter(|r| modbit_domain::knowledge::is_evidence_reference(r))
+                else {
+                    return Err((
+                        "BAD_EVIDENCE".to_owned(),
+                        format!(
+                            "an evidence reference is `<kind>:<value>` with a kind of {}: {e}",
+                            modbit_domain::knowledge::EVIDENCE_KINDS.join(", ")
+                        ),
+                    ));
+                };
+                if !evidence.iter().any(|x| x == r) {
+                    evidence.push(r.to_owned());
+                }
+            }
+            // The Core's own reference: the task that recorded it. A model
+            // cannot leave it out or name another task.
+            evidence.retain(|r| !r.starts_with("task:"));
+            if let Some(task) = self.ctx.task {
+                evidence.insert(0, format!("task:{task}"));
+            }
+            if evidence.len() > MAX_EVIDENCE {
+                return bad("an item carries at most 16 evidence references");
+            }
+            item.evidence = evidence;
+            let wanted: Vec<(String, Option<String>)> = args
+                .get("subjects")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some((
+                        s.get("path")?.as_str()?.to_owned(),
+                        s.get("symbol").and_then(Value::as_str).map(str::to_owned),
+                    ))
+                })
+                .collect();
+            if !wanted.is_empty() {
+                // A subject is a path of a repository: the item is that
+                // repository's, and the Core computes every digest.
+                if !matches!(item.scope, Scope::Repository { .. }) {
+                    return Err((
+                        "SUBJECT_REFUSED".to_owned(),
+                        "an item bound to subjects is in the `repository` scope".to_owned(),
+                    ));
+                }
+                let Some(root) = self.workspace_root.clone() else {
+                    return Err((
+                        "SUBJECT_REFUSED".to_owned(),
+                        "this task has no workspace to bind a subject in".to_owned(),
+                    ));
+                };
+                item.subjects = tokio::task::spawn_blocking(move || {
+                    crate::memory_subjects::bind(&root, &wanted)
+                })
+                .await
+                .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))??;
+            }
+            let bound: Vec<String> = item.subjects.iter().map(Subject::label).collect();
+            let epistemic = item.epistemic_status();
             // A proposal is a candidate on the log (status `Proposed`); it is
             // never promoted here.
             let done = propose(&self.store, &self.ctx, item, None).await?;
@@ -1740,6 +2068,8 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                 "status": label(done.status),
                 "scope": done.scope,
                 "existed": done.existed,
+                "epistemic": epistemic,
+                "subjects": bound,
                 "promotion": "separate",
                 "note": if done.existed {
                     "this exact item is already on record; nothing changed"
@@ -1914,6 +2244,67 @@ mod tests {
         }
     }
 
+    /// REQ-PX-236 / REQ-PX-223: redaction rewrites the words of a proposal
+    /// and nothing else. The redacted item is still bound to its tenant —
+    /// two tenants that propose the same secret-bearing words hold two
+    /// items — and it keeps what it rests on and what it is about.
+    #[tokio::test]
+    async fn a_redacted_proposal_keeps_its_tenant_and_its_knowledge_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
+        let (a, b) = (TenantId::new(), TenantId::new());
+        let scope = Scope::AgentProfile {
+            id: "builder".into(),
+        };
+        let held = "hunter2-hunter2-hunter2";
+        let item = || {
+            let mut it = MemoryItem::propose(
+                scope.clone(),
+                RecordType::Fact,
+                "deploy",
+                format!("the deploy step exports TOKEN={held} before it runs"),
+                Source::AgentObserved,
+                "agent:a1",
+                0.5,
+                1,
+            );
+            it.epistemic = Some(modbit_memory::EpistemicStatus::Predicted);
+            it.evidence = vec!["test:deploy_step".into()];
+            it.subjects = vec![Subject {
+                path: "deploy.sh".into(),
+                symbol: None,
+                digest: "d".repeat(64),
+            }];
+            it
+        };
+        let mut ids = Vec::new();
+        for tenant in [a, b] {
+            let mut ctx = ctx_for(
+                Actor::Agent("a1".into()),
+                SessionId::new(),
+                tenant,
+                std::slice::from_ref(&scope),
+            );
+            ctx.redactor = modbit_secrets::Redactor::new(vec![held.to_owned()]);
+            let done = propose(&store, &ctx, item(), None).await.unwrap();
+            assert!(!done.existed, "tenant {tenant} was told the item exists");
+            ids.push(done.id);
+        }
+        assert_ne!(ids[0], ids[1], "two tenants share one redacted item");
+        let st = store.lock().await;
+        for (tenant, id) in [(a, &ids[0]), (b, &ids[1])] {
+            let got = load(&st, tenant, id).unwrap().expect("the tenant's item");
+            assert!(!got.content.contains(held));
+            assert_eq!(got.tenant.as_deref(), Some(tenant.to_string().as_str()));
+            assert_eq!(
+                got.epistemic,
+                Some(modbit_memory::EpistemicStatus::Predicted)
+            );
+            assert_eq!(got.evidence, vec!["test:deploy_step".to_owned()]);
+            assert_eq!(got.subjects.len(), 1);
+        }
+    }
+
     #[tokio::test]
     async fn sharing_stores_the_redacted_form_privacy_holds_and_a_delete_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -2051,7 +2442,7 @@ mod tests {
                 it.sensitivity = Sensitivity::Sensitive;
             }
             let id = propose(&store, &ctx, it, None).await.unwrap().id;
-            let p = promote(&store, &ctx, &id, None, None).await.unwrap();
+            let p = promote(&store, &ctx, &id, None, None, None).await.unwrap();
             assert!(matches!(p, Promoted::Curated { .. }), "{p:?}");
             ids.push(id);
         }

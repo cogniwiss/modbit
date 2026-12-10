@@ -4120,3 +4120,138 @@ async fn qual_px_236_no_command_or_tool_puts_memory_in_the_global_public_scope()
         "every row is private and bound: {bound:?}"
     );
 }
+
+fn px223_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/px223-store-v20")
+}
+
+/// QUAL-PX-223, the migration: a store written by the build before
+/// knowledge records (schema 20, committed as a fixture, written by
+/// `px_236_write_the_pre_migration_fixture` with that build) is opened by
+/// this build. Every item is there with its id, its status and its stored
+/// document byte for byte; none gains a field it did not have; each gets
+/// the kind of claim and the trust tier its source implies beside its row;
+/// none has a subject; nothing is appended to the log. A rebuild from the
+/// log gives the same rows, a new session lists the person's items with the
+/// confidence they had, and the forgotten item stays forgotten.
+#[tokio::test]
+async fn qual_px_223_a_store_from_before_the_migration_keeps_every_item_as_it_was() {
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(px223_fixture().join("expected.json")).unwrap())
+            .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(data.path().join("core")).unwrap();
+    std::fs::copy(
+        px223_fixture().join("core.db"),
+        data.path().join("core/core.db"),
+    )
+    .unwrap();
+    let schema = |data: &std::path::Path| -> (i64, i64, i64) {
+        let conn = rusqlite::Connection::open(data.join("core/core.db")).unwrap();
+        (
+            conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name IN ('epistemic', 'trust_tier')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_subjects'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(schema(data.path()), (20, 0, 0), "the premise");
+    let items = expected["items"].as_array().unwrap();
+    let rows_before = memory_rows(data.path());
+    assert_eq!(rows_before.len(), items.len(), "the premise");
+    let events_before = memory_events(data.path());
+
+    let (base, _seen) = scripted_model(finish_script()).await;
+    let env = model_env(&base);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    let check = |when: &str| {
+        assert_eq!(schema(data.path()), (21, 2, 1), "{when}");
+        assert_eq!(
+            memory_rows(data.path()),
+            rows_before,
+            "{when}: every id, status and stored document is what it was"
+        );
+        let conn = rusqlite::Connection::open_with_flags(
+            data.path().join("core/core.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        for want in items {
+            let id = want["id"].as_str().unwrap();
+            let (status, epistemic, trust, doc): (String, String, String, String) = conn
+                .query_row(
+                    "SELECT status, epistemic, trust_tier, doc FROM memory_items WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap_or_else(|e| panic!("{when}: {id} is gone: {e}"));
+            assert_eq!(status, want["status"].as_str().unwrap(), "{when}: {id}");
+            let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+            for key in ["epistemic", "evidence", "subjects", "outcomes"] {
+                assert!(doc.get(key).is_none(), "{when}: {id} gained `{key}`");
+            }
+            // The fixture's items were all stated by a person.
+            assert_eq!(doc["source"], "user_stated", "{when}: {id}");
+            assert_eq!(
+                (epistemic.as_str(), trust.as_str()),
+                ("OBSERVED", "USER_STATED"),
+                "{when}: {id}"
+            );
+        }
+        let subjects: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memory_subjects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(subjects, 0, "{when}: no item is bound to a subject");
+        let forgotten = expected["forgotten"].as_str().unwrap();
+        assert!(rows_before.iter().all(|r| r.0 != forgotten), "{when}");
+        assert_eq!(
+            memory_events(data.path()),
+            events_before,
+            "{when}: the migration appends nothing"
+        );
+    };
+    check("after the migration");
+    // A new session of the same person: the person's, the agent profile's
+    // and the organization's items are listed, with the confidence they had.
+    let (_repo, root) = repo(&[("a.txt", "a\n")]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "after the migration").await;
+    let listed = s.list(&t, |_| {}).await;
+    let mut got: Vec<(String, f32)> = listed
+        .items
+        .iter()
+        .map(|i| (i.id.clone(), i.confidence))
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want: Vec<(String, f32)> = items
+        .iter()
+        .filter(|i| i["scope"] != "repository")
+        .map(|i| {
+            let id = i["id"].as_str().unwrap();
+            let doc: serde_json::Value =
+                serde_json::from_str(&rows_before.iter().find(|r| r.0 == id).unwrap().2).unwrap();
+            (id.to_owned(), doc["confidence"].as_f64().unwrap() as f32)
+        })
+        .collect();
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, want, "{listed:?}");
+    drop(s);
+    core.kill();
+    let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+    conn.execute("UPDATE projection_state SET last_offset = 0", [])
+        .unwrap();
+    drop(conn);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    check("after a rebuild from the log");
+    core.kill();
+}

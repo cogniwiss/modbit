@@ -1539,6 +1539,46 @@ impl EventStore {
             .map_err(Into::into)
     }
 
+    /// The kind of claim and the trust tier beside a memory row, and its
+    /// subjects as `(path, symbol, digest)` (REQ-PX-223); `None` when there
+    /// is no such row.
+    #[allow(clippy::type_complexity)]
+    pub fn memory_knowledge(
+        &self,
+        id: &str,
+    ) -> Result<Option<(String, String, Vec<(String, String, String)>)>> {
+        let Some((epistemic, trust)) = self
+            .conn
+            .query_row(
+                "SELECT epistemic, trust_tier FROM memory_items WHERE id = ?1",
+                [id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut stmt = self.conn.prepare(
+            "SELECT path, symbol, digest FROM memory_subjects WHERE memory_id = ?1 ORDER BY path, symbol",
+        )?;
+        let subjects = stmt
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(Some((epistemic, trust, subjects)))
+    }
+
+    /// The ids of `tenant`'s memory items bound to a subject in `path`
+    /// (REQ-PX-223), in id order: the file itself or a definition in it.
+    pub fn memory_about_path(&self, tenant: TenantId, path: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT DISTINCT memory_id FROM memory_subjects WHERE tenant_id = ?1 AND path = ?2 ORDER BY memory_id",
+        )?;
+        let ids = stmt
+            .query_map(params![tenant.as_bytes().as_slice(), path], |r| r.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(ids)
+    }
+
     /// Every memory row of every tenant, newest first. Store plumbing (the
     /// legacy import, the store's own tests): a product read names its
     /// tenant ([`EventStore::memory_all_for`]).
