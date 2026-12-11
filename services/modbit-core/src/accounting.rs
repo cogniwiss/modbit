@@ -776,15 +776,30 @@ fn s(v: &Value) -> String {
 
 /// Derive the request's record from the log. `pending` describes a run end
 /// being appended with the record; `None` reads the log as it stands.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn derive(
     store: &EventStore,
     tenant: TenantId,
     task_id: TaskId,
     pending: Option<&Pending>,
 ) -> Option<OutcomeRecord> {
+    derive_until(store, tenant, task_id, pending, u64::MAX)
+}
+
+/// The request's record as of the event at `until`: what an earlier run of
+/// the request left, whatever the runs after it did. Task states are not on
+/// this reading's side of the log, so the caller gives the request's in
+/// `pending`.
+#[allow(clippy::too_many_lines)]
+pub(crate) fn derive_until(
+    store: &EventStore,
+    tenant: TenantId,
+    task_id: TaskId,
+    pending: Option<&Pending>,
+    until: u64,
+) -> Option<OutcomeRecord> {
     let task = store.task(&task_id).ok()??;
-    let all = store.read_session(&task.session_id, 0, usize::MAX).ok()?;
+    let mut all = store.read_session(&task.session_id, 0, usize::MAX).ok()?;
+    all.retain(|e| e.offset <= until);
     // Only this tenant's log is read (a handed-off envelope keeps its
     // origin tenant as provenance and is not this request's accounting).
     let mine = |e: &&StoredEvent| e.envelope.tenant_id == tenant;

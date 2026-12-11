@@ -19,7 +19,7 @@ use modbit_core_runtime::admission::{self, RunLedger};
 use modbit_core_runtime::harness::HarnessState;
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::routing::{Money, Trigger};
-use modbit_domain::run::RunEvent;
+use modbit_domain::run::{RunEvent, RunState};
 use modbit_domain::task::{InputMode, Task, TaskEvent, TaskOrigin, TaskState, WaitReason};
 use modbit_domain::{RunId, TaskId};
 use modbit_event_store::AppendRequest;
@@ -181,9 +181,14 @@ pub(crate) async fn handle_report(
             f.severity = "LOW".into();
         }
     }
+    // The revision the leg was activated for, which is what the reviewer was
+    // given: the candidate may have been returned and changed since. The leg
+    // is on the log once the candidate's run has completed; before that, and
+    // for an environment a person admitted without a leg, the candidate's.
     let candidate_revision = {
         let store = core.store.lock().await;
-        crate::review_env::candidate_revision_of(&store, candidate_task_id)
+        leg_revision(&store, candidate_task_id, review_task.task_id)
+            .unwrap_or_else(|| crate::review_env::candidate_revision_of(&store, candidate_task_id))
     };
     result.candidate_revision = candidate_revision;
     result.review_task_id = review_task.task_id.to_string();
@@ -284,7 +289,10 @@ pub(crate) async fn at_acceptance(
     // Reviewed at this revision already: nothing to activate.
     {
         let store = core.store.lock().await;
-        if latest_result(&store, task).is_some_and(|r| r.candidate_revision == rev) {
+        if results(&store, task)
+            .iter()
+            .any(|r| r.candidate_revision == rev)
+        {
             return vec![];
         }
     }
@@ -628,33 +636,106 @@ async fn materialize_and_brief(
     Ok(brief)
 }
 
-/// The latest reviewer result on a candidate's log.
+/// The reviewer result that speaks for a candidate: the latest one on its
+/// current revision, else the latest there is. A report that arrives late, on
+/// a revision the candidate has left, does not hide the one on this revision.
 pub(crate) fn latest_result(
     store: &modbit_event_store::EventStore,
     task: &Task,
 ) -> Option<ReviewerResultSummary> {
-    let events = store
-        .read_aggregate(task.task_id.as_bytes(), 0, usize::MAX)
-        .unwrap_or_default();
-    events.iter().rev().find_map(|e| {
-        if e.envelope.event_type != "ReviewerResultRecorded" {
-            return None;
+    let mut all = results(store, task);
+    if all.len() > 1 {
+        let now = crate::review_env::candidate_revision_of(store, task.task_id);
+        if let Some(n) = all.iter().rposition(|r| r.candidate_revision == now) {
+            return Some(all.swap_remove(n));
         }
-        let p = store.payload(&e.envelope).ok()?;
-        Some(ReviewerResultSummary {
-            review_task_id: TaskId::parse(p["review_task_id"].as_str()?).ok()?,
-            candidate_revision: p["candidate_revision"].as_u64().unwrap_or(0),
-            verdict: p["verdict"].as_str().unwrap_or_default().to_owned(),
-            result_ref: p["result_ref"].as_str().unwrap_or_default().to_owned(),
-            validated_findings: p["validated_findings"].as_u64().unwrap_or(0) as u32,
-            highest_severity: p["highest_severity"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            summary: p["summary"].as_str().unwrap_or_default().to_owned(),
-            offset: e.offset,
+    }
+    all.pop()
+}
+
+/// Every reviewer result on a candidate's log, oldest first.
+fn results(store: &modbit_event_store::EventStore, task: &Task) -> Vec<ReviewerResultSummary> {
+    store
+        .read_aggregate_of_types(task.task_id.as_bytes(), &["ReviewerResultRecorded"], 0)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| {
+            let p = store.payload(&e.envelope).ok()?;
+            Some(ReviewerResultSummary {
+                review_task_id: TaskId::parse(p["review_task_id"].as_str()?).ok()?,
+                candidate_revision: p["candidate_revision"].as_u64().unwrap_or(0),
+                verdict: p["verdict"].as_str().unwrap_or_default().to_owned(),
+                result_ref: p["result_ref"].as_str().unwrap_or_default().to_owned(),
+                validated_findings: p["validated_findings"].as_u64().unwrap_or(0) as u32,
+                highest_severity: p["highest_severity"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                summary: p["summary"].as_str().unwrap_or_default().to_owned(),
+                offset: e.offset,
+            })
         })
-    })
+        .collect()
+}
+
+/// The candidate revision the leg that runs on `review_task` was activated
+/// for, from the candidate's `ReviewLegActivated`.
+fn leg_revision(
+    store: &modbit_event_store::EventStore,
+    candidate: TaskId,
+    review_task: TaskId,
+) -> Option<u64> {
+    let session = store.task(&candidate).ok()??.session_id;
+    store
+        .read_session(&session, 0, usize::MAX)
+        .ok()?
+        .iter()
+        .rev()
+        .filter(|e| {
+            e.envelope.task_id == Some(candidate) && e.envelope.event_type == "ReviewLegActivated"
+        })
+        .find_map(|e| {
+            let p = store.payload(&e.envelope).ok()?;
+            let of = TaskId::parse(p["review_task_id"].as_str()?).ok()?;
+            (of == review_task).then(|| p["candidate_revision"].as_u64())?
+        })
+}
+
+/// Record what a review concluded on the candidate. A refused append is not
+/// swallowed: it is reported, and a person is asked for with what was lost.
+fn record(
+    store: &mut modbit_event_store::EventStore,
+    core: &Core,
+    candidate: &Task,
+    events: Vec<NewEvent>,
+    actor: &Actor,
+) -> bool {
+    let lt = Lineage::task(core.tenant_id, candidate.session_id, candidate.task_id);
+    let id = *candidate.task_id.as_bytes();
+    let Err(e) = append(store, core, lt, AggregateType::Task, id, events) else {
+        return true;
+    };
+    eprintln!(
+        "modbit-core: the review of task {} could not be recorded: {e}",
+        candidate.task_id
+    );
+    let attention = TaskEvent::TaskNeedsAttention {
+        reason: format!(
+            "the independent review's conclusion could not be recorded: {e}; its report is on the task: read it and decide"
+        ),
+        diagnostic: None,
+    };
+    if let Err(e) = append(
+        store,
+        core,
+        lt,
+        AggregateType::Task,
+        id,
+        vec![typed("TaskNeedsAttention", &attention, actor.clone())],
+    ) {
+        eprintln!("modbit-core: nor could the request for a person: {e}");
+    }
+    false
 }
 
 /// A reviewer result as the log summarizes it.
@@ -713,18 +794,17 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
     };
     let result = {
         let store = core.store.lock().await;
-        latest_result(&store, &candidate).filter(|r| r.review_task_id == review_task.task_id)
+        results(&store, &candidate)
+            .into_iter()
+            .rfind(|r| r.review_task_id == review_task.task_id)
     };
-    let lt = Lineage::task(core.tenant_id, candidate.session_id, candidate.task_id);
     let Some(result) = result else {
         // The reviewer ended without reporting: a person decides.
         let mut store = core.store.lock().await;
-        let _ = append(
+        record(
             &mut store,
             &core,
-            lt,
-            AggregateType::Task,
-            *candidate.task_id.as_bytes(),
+            &candidate,
             vec![typed(
                 "TaskNeedsAttention",
                 &TaskEvent::TaskNeedsAttention {
@@ -736,6 +816,7 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
                 },
                 actor.clone(),
             )],
+            &actor,
         );
         return;
     };
@@ -744,12 +825,10 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
             // The obligation is discharged at this revision through the
             // gate, by the reviewer's ACCEPT as evidence.
             let mut store = core.store.lock().await;
-            let _ = append(
+            let recorded = record(
                 &mut store,
                 &core,
-                lt,
-                AggregateType::Task,
-                *candidate.task_id.as_bytes(),
+                &candidate,
                 vec![typed(
                     "ReviewDecisionRecorded",
                     &TaskEvent::ReviewDecisionRecorded {
@@ -763,7 +842,14 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
                     },
                     actor.clone(),
                 )],
+                &actor,
             );
+            // The gate record last on the log is the standing candidate's: a
+            // PASS of a revision it has left settles nothing there.
+            let now = crate::review_env::candidate_revision_of(&store, candidate.task_id);
+            if !recorded || result.candidate_revision != now {
+                return;
+            }
             let root = candidate.workspace_root.clone().unwrap_or_default();
             let (policy, _) =
                 crate::assurance::policy_for(&core.assurance_policy, std::path::Path::new(&root));
@@ -780,7 +866,7 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
                 .ok()
                 .and_then(|r| r.into_iter().next())
             {
-                let _ = store.append(AppendRequest {
+                let gate = store.append(AppendRequest {
                     tenant_id: core.tenant_id,
                     session_id: candidate.session_id,
                     task_id: Some(candidate.task_id),
@@ -796,6 +882,12 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
                         actor.clone(),
                     )],
                 });
+                if let Err(e) = gate {
+                    eprintln!(
+                        "modbit-core: the gate's record after the review of task {} could not be appended: {e}",
+                        candidate.task_id
+                    );
+                }
             }
         }
         "REVISE" if result.validated_findings > 0 => {
@@ -803,12 +895,10 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
         }
         other => {
             let mut store = core.store.lock().await;
-            let _ = append(
+            record(
                 &mut store,
                 &core,
-                lt,
-                AggregateType::Task,
-                *candidate.task_id.as_bytes(),
+                &candidate,
                 vec![
                     typed(
                         "ReviewDecisionRecorded",
@@ -838,6 +928,7 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
                         actor.clone(),
                     ),
                 ],
+                &actor,
             );
         }
     }
@@ -847,8 +938,13 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
 /// validated findings as its typed input and a new attempt starts on the
 /// reviser slot's binding when the plan has one, else the solver's — while
 /// the plan's revision bound allows; past it, a person decides.
+///
+/// A person may have returned the candidate while its reviewer ran. One that
+/// waits for work gets the revision. One already at work again (or stopped
+/// part way through a run) is left as it is, and takes the findings as an
+/// input. One proposed again at another revision, with its own review, or
+/// over, is left to a person.
 async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSummary, actor: &Actor) {
-    let lt = Lineage::task(core.tenant_id, candidate.session_id, candidate.task_id);
     let (plan, prior_revisions, binding) = {
         let store = core.store.lock().await;
         let run = store
@@ -904,33 +1000,79 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
             )
         })
         .collect();
-    if prior_revisions >= max_revisions {
-        let mut store = core.store.lock().await;
-        let _ = append(
+    let decision = typed(
+        "ReviewDecisionRecorded",
+        &TaskEvent::ReviewDecisionRecorded {
+            decision: "RETURN".into(),
+            candidate_revision: result.candidate_revision,
+            accepted: vec![],
+            rejected: vec![],
+            commit: None,
+            note: format!("independent reviewer REVISE: {}", result.summary),
+            provenance: "independent_reviewer".into(),
+        },
+        actor.clone(),
+    );
+    // The task as it is now, read under the same lock as the write.
+    let mut store = core.store.lock().await;
+    let Some(now) = store.task(&candidate.task_id).ok().flatten() else {
+        return;
+    };
+    let suspended = store
+        .runs_for_task(&candidate.task_id)
+        .unwrap_or_default()
+        .iter()
+        .any(|r| r.state == RunState::Suspended);
+    let revision_now = crate::review_env::candidate_revision_of(&store, candidate.task_id);
+    let to_person = match now.state {
+        TaskState::ReadyForReview if result.candidate_revision != revision_now => Some(format!(
+            "the candidate has since been proposed again, at revision {revision_now}"
+        )),
+        TaskState::ReadyForReview | TaskState::Waiting(WaitReason::UserInput) if !suspended => {
+            (prior_revisions >= max_revisions).then(|| {
+                format!(
+                    "the plan's revision bound ({max_revisions}) is spent after {prior_revisions}"
+                )
+            })
+        }
+        TaskState::Completed | TaskState::Failed | TaskState::Cancelled => {
+            Some("the task is over".to_owned())
+        }
+        // At work again, or stopped part way through a run.
+        _ => {
+            let input = typed(
+                "TaskInputQueued",
+                &TaskEvent::TaskInputQueued {
+                    provenance: String::new(),
+                    untrusted: false,
+                    input_id: format!("review-findings-{}", result.offset),
+                    mode: InputMode::FollowUp,
+                    text: format!(
+                        "Independent review of revision {} (result {}): REVISE — {}. It reported after you went back to work on that revision. Validated findings to address where they still hold:\n{}",
+                        result.candidate_revision,
+                        result.result_ref,
+                        result.summary,
+                        findings_text.join("\n")
+                    ),
+                },
+                actor.clone(),
+            );
+            record(&mut store, core, candidate, vec![decision, input], actor);
+            return;
+        }
+    };
+    if let Some(why) = to_person {
+        record(
             &mut store,
             core,
-            lt,
-            AggregateType::Task,
-            *candidate.task_id.as_bytes(),
+            candidate,
             vec![
-                typed(
-                    "ReviewDecisionRecorded",
-                    &TaskEvent::ReviewDecisionRecorded {
-                        decision: "RETURN".into(),
-                        candidate_revision: result.candidate_revision,
-                        accepted: vec![],
-                        rejected: vec![],
-                        commit: None,
-                        note: format!("independent reviewer REVISE: {}", result.summary),
-                        provenance: "independent_reviewer".into(),
-                    },
-                    actor.clone(),
-                ),
+                decision,
                 typed(
                     "TaskNeedsAttention",
                     &TaskEvent::TaskNeedsAttention {
                         reason: format!(
-                            "the independent reviewer asks for a revision at revision {} but the plan's revision bound ({max_revisions}) is spent after {prior_revisions}; a person decides. Findings:\n{}",
+                            "the independent reviewer asks for a revision at revision {} but {why}; a person decides. Findings:\n{}",
                             result.candidate_revision,
                             findings_text.join("\n")
                         ),
@@ -939,6 +1081,7 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
                     actor.clone(),
                 ),
             ],
+            actor,
         );
         return;
     }
@@ -948,35 +1091,24 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
         .map(|s| (s.endpoint, s.model))
         .unwrap_or(binding);
     let revision = prior_revisions + 1;
-    {
-        let mut store = core.store.lock().await;
-        let mut events = vec![typed(
-            "ReviewDecisionRecorded",
-            &TaskEvent::ReviewDecisionRecorded {
-                decision: "RETURN".into(),
-                candidate_revision: result.candidate_revision,
-                accepted: vec![],
-                rejected: vec![],
-                commit: None,
-                note: format!("independent reviewer REVISE: {}", result.summary),
-                provenance: "independent_reviewer".into(),
-            },
-            actor.clone(),
-        )];
-        if candidate.state == TaskState::ReadyForReview {
+    let recorded = {
+        let mut events = vec![decision];
+        // A candidate a person already returned is waiting: Waiting does not
+        // follow Waiting.
+        if now.state == TaskState::ReadyForReview {
             events.push(typed(
                 "TaskReturnedToWork",
                 &TaskEvent::TaskReturnedToWork,
                 actor.clone(),
             ));
+            events.push(typed(
+                "TaskWaiting",
+                &TaskEvent::TaskWaiting {
+                    reason: WaitReason::UserInput,
+                },
+                actor.clone(),
+            ));
         }
-        events.push(typed(
-            "TaskWaiting",
-            &TaskEvent::TaskWaiting {
-                reason: WaitReason::UserInput,
-            },
-            actor.clone(),
-        ));
         events.push(typed(
             "TaskInputQueued",
             &TaskEvent::TaskInputQueued {
@@ -1005,14 +1137,12 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
             },
             actor.clone(),
         ));
-        let _ = append(
-            &mut store,
-            core,
-            lt,
-            AggregateType::Task,
-            *candidate.task_id.as_bytes(),
-            events,
-        );
+        record(&mut store, core, candidate, events, actor)
+    };
+    drop(store);
+    // Nothing starts on findings that are not on the log.
+    if !recorded {
+        return;
     }
     let fresh = {
         let store = core.store.lock().await;
@@ -1048,12 +1178,10 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
         .await
     {
         let mut store = core.store.lock().await;
-        let _ = append(
+        record(
             &mut store,
             core,
-            lt,
-            AggregateType::Task,
-            *candidate.task_id.as_bytes(),
+            candidate,
             vec![typed(
                 "TaskNeedsAttention",
                 &TaskEvent::TaskNeedsAttention {
@@ -1064,6 +1192,7 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
                 },
                 actor.clone(),
             )],
+            actor,
         );
     }
 }
