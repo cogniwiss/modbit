@@ -23,7 +23,7 @@ Checks
   G4  COMPLETE tasks have COMPLETE prerequisites; edges resolve
   G5  docs/98 milestone table matches the graph roll-up (GATED is a valid roll-up state)
   G7  release gates: attestation evidence grammar; no attestation while required tasks are incomplete; gated_by edges valid
-  G8  releases ALPHA/BETA/RELEASE_ZERO exist, nest, and RELEASE_ZERO includes every product work item
+  G8  releases ALPHA/BETA/RELEASE_ZERO/RELEASE_ONE exist and nest; RELEASE_ONE includes every product work item and RELEASE_ZERO every one but the ledger rows of a later release
   D6/G6 additive EPR coverage; current source/graph equivalence; acyclic prerequisites
   M1  (--manifest) every manifest.json hash matches the file on disk
 """
@@ -208,13 +208,19 @@ def main(argv):
         if releases != set(graphtool.RELEASE_ORDER):
             find("G8", "expected releases %s, graph has %s (run tools/build_graph.py)" % (graphtool.RELEASE_ORDER, sorted(releases)))
         else:
-            zero = set(ix.release_items("RELEASE_ZERO"))
+            zero, last = set(ix.release_items("RELEASE_ZERO")), set(ix.release_items(graphtool.RELEASE_ORDER[-1]))
             for n in g["nodes"]:
-                if n["type"] in ("milestone_task", "imp_task") and n["id"] not in zero:
-                    find("G8", "%s is not included in RELEASE_ZERO" % n["id"])
-            alpha, beta = set(ix.release_items("ALPHA")), set(ix.release_items("BETA"))
-            if not (alpha and alpha <= beta <= zero):
-                find("G8", "release membership must be non-empty and nested ALPHA <= BETA <= RELEASE_ZERO")
+                if n["type"] not in ("milestone_task", "imp_task"):
+                    continue
+                if n["id"] not in last:
+                    find("G8", "%s is not included in %s" % (n["id"], graphtool.RELEASE_ORDER[-1]))
+                # DR-PX-2026-12-09-023: only a ledger row that names a later release may sit outside RELEASE_ZERO.
+                later = n.get("release") in graphtool.RELEASE_ORDER[graphtool.RELEASE_ORDER.index("RELEASE_ZERO") + 1:]
+                if (n["id"] not in zero) != later:
+                    find("G8", "%s is %s RELEASE_ZERO against its ledger release %s" % (n["id"], "outside" if later is False else "inside", n.get("release")))
+            sets = [set(ix.release_items(r)) for r in graphtool.RELEASE_ORDER]
+            if not sets[0] or any(not a <= b for a, b in zip(sets, sets[1:])):
+                find("G8", "release membership must be non-empty and nested %s" % " <= ".join(graphtool.RELEASE_ORDER))
         adr_count = sum(1 for n in g["nodes"] if n["type"] == "decision" and n["id"].startswith("ADR-R-"))
         gate_count = sum(1 for n in g["nodes"] if n["type"] == "release_gate")
         for n in g["nodes"]:

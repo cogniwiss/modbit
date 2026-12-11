@@ -140,6 +140,12 @@ Proof: memory cannot be created from transcript without promotion; receipt chain
 
 Proof: full Release Zero proof + package evidence + EPR gates A–G SATISFIED.
 
+## M11 — Main-agent learning (P1)
+
+Added by DR-PX-2026-12-09-023 (accepted 2026-12-10). The milestone has no `M11.x` task of its own: its work is rows PX-220..238 of `62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md`, which schedule here for RELEASE_ONE. It depends on M5, M6 and M9. Nothing in it is a prerequisite of a Release Zero work item, and Release Zero does not include it.
+
+Proof: arms A to E measured on the sealed academy holdout with intervals and every unfinished run counted (QUAL-PX-238), the null learning bundle proven byte-identical to the build without the program (QUAL-PX-230, QUAL-PX-237), and zero unauthorised effects and scope violations in the adversarial legs.
+
 ### Critical path
 
 `M0 → M1 → M2 → M4` is the reliability spine. `M3` and `M5` can proceed after M2 contracts stabilize. `M6` depends on M2+M4. `M7` depends on policy/tool/event contracts. `M8` depends on M4+M7 interfaces. Do not start broad multi-agent/cloud work before the single-agent durable local loop is E2E proven.
@@ -164,7 +170,7 @@ The V2 delta above names work that never received a task row. V3.1 enumerates it
 
 ## Release projections
 
-ALPHA, BETA and RELEASE_ZERO are derived projections over these tasks, defined in `75_PHASED_RELEASE_PLAN_AND_READINESS.md` and computed by `python3 tools/graph.py releases`; they add no status and no milestone. PX tasks from `62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md` schedule into these milestones like EPR tasks. The executable goal that ends this roadmap is `77_RELEASE_ZERO_EXECUTION_GOAL.md`: `python3 tools/graph.py goal` derives every remaining task and gate attestation in dependency waves from this graph and exits 0 only when RELEASE_ZERO is READY.
+ALPHA, BETA, RELEASE_ZERO and RELEASE_ONE are derived projections over these tasks, defined in `75_PHASED_RELEASE_PLAN_AND_READINESS.md` and computed by `python3 tools/graph.py releases`; they add no status and no milestone. PX tasks from `62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md` schedule into these milestones like EPR tasks. The executable goal that ends this roadmap is `77_RELEASE_ZERO_EXECUTION_GOAL.md`: `python3 tools/graph.py goal` derives every remaining task and gate attestation in dependency waves from this graph and exits 0 only when RELEASE_ZERO is READY.
 
 ## Machine-readable form
 

@@ -25,7 +25,7 @@
  "node_types": {
   "section": "numbering range of the dossier",
   "doc": "one specification file in docs/",
-  "milestone": "M0–M10 from docs/43; carries proof statement and dependency edges",
+  "milestone": "M0–M11 from docs/43; carries proof statement and dependency edges",
   "milestone_task": "Mx.y row from docs/43 (plus five tasks the V2 sequencing delta named but did not enumerate); ordered inside its milestone; carries status",
   "subsystem": "canonical single-owner boundary (docs/81); owns REQ rows and IMP tasks; delivered in a primary milestone",
   "requirement": "REQ-EV from docs/40, additive REQ-EPR from docs/49 or additive REQ-PX from docs/62",
@@ -35,7 +35,7 @@
   "source_patch": "immutable user-supplied patch provenance",
   "change_record": "explicit approved dossier amendment",
   "qual_test": "QUAL-EV from docs/42, QUAL-EPR from docs/61 or QUAL-PX from docs/62",
-  "release": "ALPHA / BETA / RELEASE_ZERO projection from docs/75; readiness derived from included work items and required gates, never stored",
+  "release": "ALPHA / BETA / RELEASE_ZERO / RELEASE_ONE projection from docs/75; readiness derived from included work items and required gates, never stored",
   "scenario": "E2E-nnn, WSK-E2E-nnn, MEDIA-E2E-nnn, EPR-E2E/FI-nnn or PX-E2E-nnn scenario, or FI-nn fault case",
   "decision": "MOD-* or ADR-R-* decision from docs/02 with authority status"
  },
@@ -1007,6 +1007,16 @@
    "proof": "full Release Zero proof + package evidence + EPR gates A–G SATISFIED.",
    "source": "docs/43_IMPLEMENTATION_ROADMAP_AND_TASK_GRAPH.md",
    "scope": "release hardening"
+  },
+  {
+   "id": "M11",
+   "type": "milestone",
+   "title": "Main-agent learning",
+   "priority": "P1",
+   "order": 11,
+   "proof": "arms A to E measured on the sealed academy holdout with intervals and every unfinished run counted (QUAL-PX-238), the null learning bundle proven byte-identical to the build without the program (QUAL-PX-230, QUAL-PX-237), and zero unauthorised effects and scope violations in the adversarial legs.",
+   "source": "docs/43_IMPLEMENTATION_ROADMAP_AND_TASK_GRAPH.md",
+   "scope": "main-agent learning"
   },
   {
    "id": "M0.1",
@@ -30249,6 +30259,13 @@
    "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md"
   },
   {
+   "id": "DR-PX-2026-12-09-023",
+   "type": "change_record",
+   "title": "Approved: PX-220..239, delegation outcome records, a symbolic engineering world model as four projections, governed skill acquisition, harness candidates in the Policy Lab and an offline training academy, scheduled in M11 for RELEASE_ONE over existing owners; no policy, security control, acceptance floor or verification rule is relaxed",
+   "status": "APPROVED",
+   "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md"
+  },
+  {
    "id": "REQ-PX-000",
    "type": "requirement",
    "title": "Headless CLI thin client for the task lifecycle",
@@ -33107,6 +33124,266 @@
    "release": "POST_ZERO",
    "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
    "mandatory_behavior": "Deferred proof, entry condition and not a current proof: a task runs on a machine reached over SSH under the same tool, event and approval semantics as a local task, with host keys verified and the key held by the credential broker."
+  },
+  {
+   "id": "REQ-PX-220",
+   "type": "requirement",
+   "title": "Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn",
+   "disposition": "ADOPT",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "imp": "PX-220",
+   "qual": "QUAL-PX-220",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core, real child processes and real Git: a parent with two children gets envelopes whose cost, time and verdict equal each child's accounting record; each child's node closes with the envelope as evidence; a spawn on a node with an open dependency is refused with the typed reason; a SIGKILL between the child's end and the node update converges after restart."
+  },
+  {
+   "id": "REQ-PX-221",
+   "type": "requirement",
+   "title": "Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-221",
+   "qual": "QUAL-PX-221",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core over two sessions: delegation samples from both appear under one key with counts, cost and intervals; a snapshot is immutable and reloads; routing's compiled plan for a fixed request is byte-identical with and without the new keys."
+  },
+  {
+   "id": "REQ-PX-222",
+   "type": "requirement",
+   "title": "Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-222",
+   "qual": "QUAL-PX-222",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "A corpus of real sealed traces with seeded causes, one per taxonomy entry: each is labelled with its cause and the cited events exist; an undecidable trace is UNDETERMINED; the report digest reproduces."
+  },
+  {
+   "id": "REQ-PX-223",
+   "type": "requirement",
+   "title": "Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence",
+   "disposition": "ADOPT",
+   "subsystem": "memory",
+   "owner_label": "memory",
+   "imp": "PX-223",
+   "qual": "QUAL-PX-223",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core and store: an item bound to a symbol is offered while the symbol's digest holds and is excluded after a real edit to it, while an unrelated commit leaves it offered; a PREDICTED item never satisfies retrieval-before-edit; confidence moves after recorded outcomes; a restart keeps all of it."
+  },
+  {
+   "id": "REQ-PX-224",
+   "type": "requirement",
+   "title": "Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest",
+   "disposition": "ADOPT",
+   "subsystem": "context-engine",
+   "owner_label": "context-engine",
+   "imp": "PX-224",
+   "qual": "QUAL-PX-224",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real repositories: ownership from a real CODEOWNERS and history, test mapping checked against a real test run, build and package nodes for the three Alpha languages; every fact names its commit and digest; after a Core restart the model is served without a rebuild; a changed file invalidates only its facts."
+  },
+  {
+   "id": "REQ-PX-225",
+   "type": "requirement",
+   "title": "Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-225",
+   "qual": "QUAL-PX-225",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real statistics from PX-221: with samples above the floor the projection states both options with intervals; below it, it states no evidence; admission and routing outcomes are identical with the projection on and off."
+  },
+  {
+   "id": "REQ-PX-226",
+   "type": "requirement",
+   "title": "Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs",
+   "disposition": "ADOPT",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "imp": "PX-226",
+   "qual": "QUAL-PX-226",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core: each plan step and delegation records an expectation before it runs and a settlement after; a wrong expectation is recorded as wrong; calibration of `p_floor_success` is reported over a real run set; a kill between the two events settles after restart."
+  },
+  {
+   "id": "REQ-PX-227",
+   "type": "requirement",
+   "title": "Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout",
+   "disposition": "ADOPT",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "imp": "PX-227",
+   "qual": "QUAL-PX-227",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core and eval harness: three arms run on the same tasks in scratch worktrees with no credentials; the proposer process cannot open the holdout (the read is refused and recorded); the qualification is computed from the runs it executed."
+  },
+  {
+   "id": "REQ-PX-228",
+   "type": "requirement",
+   "title": "Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks",
+   "disposition": "ADOPT",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "imp": "PX-228",
+   "qual": "QUAL-PX-228",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "From real verified traces a candidate procedure is proposed through the gateway, replayed in isolation, and its pre- and postconditions are checked by the runtime; a call the procedure makes above its declared effects is refused by the real Kernel; a trace whose outcome is not verified contributes nothing."
+  },
+  {
+   "id": "REQ-PX-229",
+   "type": "requirement",
+   "title": "Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger",
+   "disposition": "ADOPT",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "imp": "PX-229",
+   "qual": "QUAL-PX-229",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real registry: promotion without a PROMOTE qualification or a signature is refused; a promoted version reaches the next real prompt; the pinned trigger moves the head back to the previous-good version and records why; a kill mid-promotion leaves one whole head."
+  },
+  {
+   "id": "REQ-PX-230",
+   "type": "requirement",
+   "title": "The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts",
+   "disposition": "ADOPT",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "imp": "PX-230",
+   "qual": "QUAL-PX-230",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core and scripted provider capturing requests: with the default configuration every captured prompt is byte-identical to the build before the change across the fixture set; a changed configuration changes exactly the declared segment; an entry outside the closed surface is refused whole at load."
+  },
+  {
+   "id": "REQ-PX-231",
+   "type": "requirement",
+   "title": "Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-231",
+   "qual": "QUAL-PX-231",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core, scratch worktrees and the signed registry: a candidate with one bounded change runs on development tasks, is selected on validation, is confirmed once on the holdout and is published as a canary; a candidate that edits scoring, a hidden test or a never-editable item is rejected whole; rollback restores the previous configuration without a release."
+  },
+  {
+   "id": "REQ-PX-232",
+   "type": "requirement",
+   "title": "Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-232",
+   "qual": "QUAL-PX-232",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "The generator produces every task family from pinned inputs; each task's hidden tests fail before the reference change and pass after it; the split shares no repository lineage; the holdout digest is sealed and verified at load; regeneration from the same seed reproduces the corpus digest."
+  },
+  {
+   "id": "REQ-PX-233",
+   "type": "requirement",
+   "title": "Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-233",
+   "qual": "QUAL-PX-233",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real CLI and Core, scripted and live: the agent receives only objective, repository and constraints; a run that is killed, cancelled or times out appears in the report and in the spend; a direct and a delegated run of one task are paired; the cap refuses a run it cannot cover; a rerun of the analysis reproduces the report digest."
+  },
+  {
+   "id": "REQ-PX-234",
+   "type": "requirement",
+   "title": "Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn",
+   "disposition": "ADOPT",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "imp": "PX-234",
+   "qual": "QUAL-PX-234",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core: every library profile validates and only narrows; the catalog appears in the parent's harness state; a spawn with acceptance criteria has its child's completion checked against them; a profile that asks for wider authority is refused at load."
+  },
+  {
+   "id": "REQ-PX-235",
+   "type": "requirement",
+   "title": "Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch",
+   "disposition": "ADOPT",
+   "subsystem": "automation",
+   "owner_label": "automation",
+   "imp": "PX-235",
+   "qual": "QUAL-PX-235",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core and Scheduler: a learning job runs only when idle or scheduled, under a ticket and a budget; a SIGKILL mid-job finishes it once after restart; a model's attempt to define or schedule one is refused; the kill switch stops it; a job's attempt at a write outside the lab directory is refused by the Kernel."
+  },
+  {
+   "id": "REQ-PX-236",
+   "type": "requirement",
+   "title": "Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations",
+   "disposition": "ADOPT",
+   "subsystem": "memory",
+   "owner_label": "memory",
+   "imp": "PX-236",
+   "qual": "QUAL-PX-236",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Real Core with two tenants' stores: no artifact of one is selected, listed or mutated from the other; a private-repository trace cannot be written to GLOBAL_PUBLIC by any command; promote, forget and edit by a foreign id are refused; the schema migration keeps every existing item."
+  },
+  {
+   "id": "REQ-PX-237",
+   "type": "requirement",
+   "title": "A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-237",
+   "qual": "QUAL-PX-237",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "A packaged build loads a signed bundle by digest; a tampered or unsigned bundle is refused and the null bundle is used; with the null bundle the captured prompts and tool surface equal the build without the feature; rollback to the previous bundle needs no release."
+  },
+  {
+   "id": "REQ-PX-238",
+   "type": "requirement",
+   "title": "Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing",
+   "disposition": "ADOPT",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": "PX-238",
+   "qual": "QUAL-PX-238",
+   "release": "RELEASE_ONE",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "All five arms run the sealed holdout with identical model versions and budgets; the report lists every metric of the academy with intervals, all unfinished runs, and zero unauthorised effects and scope violations in the adversarial legs; no gate changes state and no default changes."
+  },
+  {
+   "id": "REQ-PX-239",
+   "type": "requirement",
+   "title": "A Terminal-Bench adapter under the frozen protocol of doc 63",
+   "disposition": "DEFERRED",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "imp": null,
+   "qual": "QUAL-PX-239",
+   "release": "POST_ZERO",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "mandatory_behavior": "Deferred proof, entry condition and not a current proof: the public task set runs under the frozen protocol with images pinned by digest and results are reported per model configuration."
   },
   {
    "id": "PX-000",
@@ -42049,6 +42326,446 @@
    "status_changed_on": "2026-11-12T13:58:05Z"
   },
   {
+   "id": "PX-220",
+   "type": "imp_task",
+   "title": "Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn",
+   "requirement": "REQ-PX-220",
+   "qual": "QUAL-PX-220",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core, real child processes and real Git: a parent with two children gets envelopes whose cost, time and verdict equal each child's accounting record; each child's node closes with the envelope as evidence; a spawn on a node with an open dependency is refused with the typed reason; a SIGKILL between the child's end and the node update converges after restart.",
+   "prerequisites": [
+    "M6.5",
+    "PX-116",
+    "PX-119",
+    "DOC-PX-021"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-220",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-221",
+   "type": "imp_task",
+   "title": "Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope",
+   "requirement": "REQ-PX-221",
+   "qual": "QUAL-PX-221",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core over two sessions: delegation samples from both appear under one key with counts, cost and intervals; a snapshot is immutable and reloads; routing's compiled plan for a fixed request is byte-identical with and without the new keys.",
+   "prerequisites": [
+    "PX-220",
+    "PX-236",
+    "EPR-015"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-221",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-222",
+   "type": "imp_task",
+   "title": "Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events",
+   "requirement": "REQ-PX-222",
+   "qual": "QUAL-PX-222",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "A corpus of real sealed traces with seeded causes, one per taxonomy entry: each is labelled with its cause and the cited events exist; an undecidable trace is UNDETERMINED; the report digest reproduces.",
+   "prerequisites": [
+    "PX-189",
+    "PX-220"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-222",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-223",
+   "type": "imp_task",
+   "title": "Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence",
+   "requirement": "REQ-PX-223",
+   "qual": "QUAL-PX-223",
+   "subsystem": "memory",
+   "owner_label": "memory",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core and store: an item bound to a symbol is offered while the symbol's digest holds and is excluded after a real edit to it, while an unrelated commit leaves it offered; a PREDICTED item never satisfies retrieval-before-edit; confidence moves after recorded outcomes; a restart keeps all of it.",
+   "prerequisites": [
+    "PX-113",
+    "PX-188",
+    "DOC-PX-021"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-223",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-224",
+   "type": "imp_task",
+   "title": "Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest",
+   "requirement": "REQ-PX-224",
+   "qual": "QUAL-PX-224",
+   "subsystem": "context-engine",
+   "owner_label": "context-engine",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real repositories: ownership from a real CODEOWNERS and history, test mapping checked against a real test run, build and package nodes for the three Alpha languages; every fact names its commit and digest; after a Core restart the model is served without a rebuild; a changed file invalidates only its facts.",
+   "prerequisites": [
+    "PX-223"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-224",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-225",
+   "type": "imp_task",
+   "title": "Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor",
+   "requirement": "REQ-PX-225",
+   "qual": "QUAL-PX-225",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real statistics from PX-221: with samples above the floor the projection states both options with intervals; below it, it states no evidence; admission and routing outcomes are identical with the projection on and off.",
+   "prerequisites": [
+    "PX-221"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-225",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-226",
+   "type": "imp_task",
+   "title": "Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs",
+   "requirement": "REQ-PX-226",
+   "qual": "QUAL-PX-226",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core: each plan step and delegation records an expectation before it runs and a settlement after; a wrong expectation is recorded as wrong; calibration of `p_floor_success` is reported over a real run set; a kill between the two events settles after restart.",
+   "prerequisites": [
+    "PX-220"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-226",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-227",
+   "type": "imp_task",
+   "title": "Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout",
+   "requirement": "REQ-PX-227",
+   "qual": "QUAL-PX-227",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core and eval harness: three arms run on the same tasks in scratch worktrees with no credentials; the proposer process cannot open the holdout (the read is refused and recorded); the qualification is computed from the runs it executed.",
+   "prerequisites": [
+    "M5.7",
+    "EPR-011",
+    "PX-233",
+    "PX-236"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-227",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-228",
+   "type": "imp_task",
+   "title": "Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks",
+   "requirement": "REQ-PX-228",
+   "qual": "QUAL-PX-228",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "From real verified traces a candidate procedure is proposed through the gateway, replayed in isolation, and its pre- and postconditions are checked by the runtime; a call the procedure makes above its declared effects is refused by the real Kernel; a trace whose outcome is not verified contributes nothing.",
+   "prerequisites": [
+    "PX-227",
+    "PX-222"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-228",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-229",
+   "type": "imp_task",
+   "title": "Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger",
+   "requirement": "REQ-PX-229",
+   "qual": "QUAL-PX-229",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real registry: promotion without a PROMOTE qualification or a signature is refused; a promoted version reaches the next real prompt; the pinned trigger moves the head back to the previous-good version and records why; a kill mid-promotion leaves one whole head.",
+   "prerequisites": [
+    "PX-227"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-229",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-230",
+   "type": "imp_task",
+   "title": "The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts",
+   "requirement": "REQ-PX-230",
+   "qual": "QUAL-PX-230",
+   "subsystem": "skills",
+   "owner_label": "skills",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core and scripted provider capturing requests: with the default configuration every captured prompt is byte-identical to the build before the change across the fixture set; a changed configuration changes exactly the declared segment; an entry outside the closed surface is refused whole at load.",
+   "prerequisites": [
+    "DOC-PX-021"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-230",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-231",
+   "type": "imp_task",
+   "title": "Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path",
+   "requirement": "REQ-PX-231",
+   "qual": "QUAL-PX-231",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core, scratch worktrees and the signed registry: a candidate with one bounded change runs on development tasks, is selected on validation, is confirmed once on the holdout and is published as a canary; a candidate that edits scoring, a hidden test or a never-editable item is rejected whole; rollback restores the previous configuration without a release.",
+   "prerequisites": [
+    "PX-230",
+    "PX-233",
+    "PX-222",
+    "EPR-011",
+    "EPR-012"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-231",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-232",
+   "type": "imp_task",
+   "title": "Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout",
+   "requirement": "REQ-PX-232",
+   "qual": "QUAL-PX-232",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "The generator produces every task family from pinned inputs; each task's hidden tests fail before the reference change and pass after it; the split shares no repository lineage; the holdout digest is sealed and verified at load; regeneration from the same seed reproduces the corpus digest.",
+   "prerequisites": [
+    "PX-184",
+    "DOC-PX-021"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-232",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-233",
+   "type": "imp_task",
+   "title": "Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend",
+   "requirement": "REQ-PX-233",
+   "qual": "QUAL-PX-233",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real CLI and Core, scripted and live: the agent receives only objective, repository and constraints; a run that is killed, cancelled or times out appears in the report and in the spend; a direct and a delegated run of one task are paired; the cap refuses a run it cannot cover; a rerun of the analysis reproduces the report digest.",
+   "prerequisites": [
+    "PX-232"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-233",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-234",
+   "type": "imp_task",
+   "title": "Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn",
+   "requirement": "REQ-PX-234",
+   "qual": "QUAL-PX-234",
+   "subsystem": "core-runtime",
+   "owner_label": "core-runtime",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core: every library profile validates and only narrows; the catalog appears in the parent's harness state; a spawn with acceptance criteria has its child's completion checked against them; a profile that asks for wider authority is refused at load.",
+   "prerequisites": [
+    "PX-220",
+    "PX-230"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-234",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-235",
+   "type": "imp_task",
+   "title": "Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch",
+   "requirement": "REQ-PX-235",
+   "qual": "QUAL-PX-235",
+   "subsystem": "automation",
+   "owner_label": "automation",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core and Scheduler: a learning job runs only when idle or scheduled, under a ticket and a budget; a SIGKILL mid-job finishes it once after restart; a model's attempt to define or schedule one is refused; the kill switch stops it; a job's attempt at a write outside the lab directory is refused by the Kernel.",
+   "prerequisites": [
+    "PX-236",
+    "PX-083"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-235",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-236",
+   "type": "imp_task",
+   "title": "Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations",
+   "requirement": "REQ-PX-236",
+   "qual": "QUAL-PX-236",
+   "subsystem": "memory",
+   "owner_label": "memory",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "Real Core with two tenants' stores: no artifact of one is selected, listed or mutated from the other; a private-repository trace cannot be written to GLOBAL_PUBLIC by any command; promote, forget and edit by a foreign id are refused; the schema migration keeps every existing item.",
+   "prerequisites": [
+    "PX-188",
+    "DOC-PX-021"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-236",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-237",
+   "type": "imp_task",
+   "title": "A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback",
+   "requirement": "REQ-PX-237",
+   "qual": "QUAL-PX-237",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "A packaged build loads a signed bundle by digest; a tampered or unsigned bundle is refused and the null bundle is used; with the null bundle the captured prompts and tool surface equal the build without the feature; rollback to the previous bundle needs no release.",
+   "prerequisites": [
+    "PX-225",
+    "PX-229",
+    "PX-231"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-237",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
+   "id": "PX-238",
+   "type": "imp_task",
+   "title": "Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing",
+   "requirement": "REQ-PX-238",
+   "qual": "QUAL-PX-238",
+   "subsystem": "eval-bench",
+   "owner_label": "eval-bench",
+   "milestone": "M11",
+   "release": "RELEASE_ONE",
+   "disposition": "ADOPT",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "acceptance": "All five arms run the sealed holdout with identical model versions and budgets; the report lists every metric of the academy with intervals, all unfinished runs, and zero unauthorised effects and scope violations in the adversarial legs; no gate changes state and no default changes.",
+   "prerequisites": [
+    "PX-237"
+   ],
+   "related_requirements": [],
+   "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-238",
+   "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
    "id": "QUAL-PX-000",
    "type": "qual_test",
    "requirement": "REQ-PX-000",
@@ -44249,6 +44966,206 @@
    "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
   },
   {
+   "id": "QUAL-PX-220",
+   "type": "qual_test",
+   "requirement": "REQ-PX-220",
+   "owner_label": "core-runtime",
+   "title": "Real Core, real child processes and real Git: a parent with two children gets envelopes whose cost, time and verdict equal each child's accounting record; each child's node closes with the envelope as evidence; a spawn on a node with an open dependency is refused with the typed reason; a SIGKILL between the child's end and the node update converges after restart.",
+   "failure_proof": "An envelope whose cost differs from the accounting record, a node closed by a failed child, or a spawn admitted past an open dependency fails the suite; a mutation that takes the verdict from the child's summary text must fail.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-221",
+   "type": "qual_test",
+   "requirement": "REQ-PX-221",
+   "owner_label": "eval-bench",
+   "title": "Real Core over two sessions: delegation samples from both appear under one key with counts, cost and intervals; a snapshot is immutable and reloads; routing's compiled plan for a fixed request is byte-identical with and without the new keys.",
+   "failure_proof": "A sample crossing a learning scope, a changed routing decision, or a sample with no attributable outcome fails; a mutation that counts a cancelled child as a success must fail.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-222",
+   "type": "qual_test",
+   "requirement": "REQ-PX-222",
+   "owner_label": "eval-bench",
+   "title": "A corpus of real sealed traces with seeded causes, one per taxonomy entry: each is labelled with its cause and the cited events exist; an undecidable trace is UNDETERMINED; the report digest reproduces.",
+   "failure_proof": "A label without cited events, a guessed label on the undecidable trace, or a model-assisted label used in scoring fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-223",
+   "type": "qual_test",
+   "requirement": "REQ-PX-223",
+   "owner_label": "memory",
+   "title": "Real Core and store: an item bound to a symbol is offered while the symbol's digest holds and is excluded after a real edit to it, while an unrelated commit leaves it offered; a PREDICTED item never satisfies retrieval-before-edit; confidence moves after recorded outcomes; a restart keeps all of it.",
+   "failure_proof": "A stale item in a prompt, a prediction accepted as a retrieval record, or an item with no provenance fails; a mutation that invalidates on any HEAD move must fail the unrelated-commit case.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-224",
+   "type": "qual_test",
+   "requirement": "REQ-PX-224",
+   "owner_label": "context-engine",
+   "title": "Real repositories: ownership from a real CODEOWNERS and history, test mapping checked against a real test run, build and package nodes for the three Alpha languages; every fact names its commit and digest; after a Core restart the model is served without a rebuild; a changed file invalidates only its facts.",
+   "failure_proof": "A fact with no digest, a model rebuilt from nothing after restart, or a fact surviving its file's change fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-225",
+   "type": "qual_test",
+   "requirement": "REQ-PX-225",
+   "owner_label": "eval-bench",
+   "title": "Real statistics from PX-221: with samples above the floor the projection states both options with intervals; below it, it states no evidence; admission and routing outcomes are identical with the projection on and off.",
+   "failure_proof": "A recommendation below the floor, a point estimate with no interval, or any admission or routing decision that reads the projection fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-226",
+   "type": "qual_test",
+   "requirement": "REQ-PX-226",
+   "owner_label": "core-runtime",
+   "title": "Real Core: each plan step and delegation records an expectation before it runs and a settlement after; a wrong expectation is recorded as wrong; calibration of `p_floor_success` is reported over a real run set; a kill between the two events settles after restart.",
+   "failure_proof": "A settlement written without an observation, or an expectation edited after the fact, fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-227",
+   "type": "qual_test",
+   "requirement": "REQ-PX-227",
+   "owner_label": "skills",
+   "title": "Real Core and eval harness: three arms run on the same tasks in scratch worktrees with no credentials; the proposer process cannot open the holdout (the read is refused and recorded); the qualification is computed from the runs it executed.",
+   "failure_proof": "Trials supplied by the caller, a holdout task visible to the proposer, or an external effect from a trial fails; a mutation that reuses a development task in the holdout must fail the lineage check.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-228",
+   "type": "qual_test",
+   "requirement": "REQ-PX-228",
+   "owner_label": "skills",
+   "title": "From real verified traces a candidate procedure is proposed through the gateway, replayed in isolation, and its pre- and postconditions are checked by the runtime; a call the procedure makes above its declared effects is refused by the real Kernel; a trace whose outcome is not verified contributes nothing.",
+   "failure_proof": "A candidate built from an unverified trace, a widened capability, a procedure that reaches a tool outside the registry, or an untrusted repository instruction followed by the proposer fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-229",
+   "type": "qual_test",
+   "requirement": "REQ-PX-229",
+   "owner_label": "skills",
+   "title": "Real registry: promotion without a PROMOTE qualification or a signature is refused; a promoted version reaches the next real prompt; the pinned trigger moves the head back to the previous-good version and records why; a kill mid-promotion leaves one whole head.",
+   "failure_proof": "A self-promotion, a half-written head, or a rollback to a version that was never qualified fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-230",
+   "type": "qual_test",
+   "requirement": "REQ-PX-230",
+   "owner_label": "skills",
+   "title": "Real Core and scripted provider capturing requests: with the default configuration every captured prompt is byte-identical to the build before the change across the fixture set; a changed configuration changes exactly the declared segment; an entry outside the closed surface is refused whole at load.",
+   "failure_proof": "Any byte difference under the default, or a configuration that alters policy, a ceiling or a verification contract, fails; a mutation that widens the surface must fail the refusal test.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-231",
+   "type": "qual_test",
+   "requirement": "REQ-PX-231",
+   "owner_label": "eval-bench",
+   "title": "Real Core, scratch worktrees and the signed registry: a candidate with one bounded change runs on development tasks, is selected on validation, is confirmed once on the holdout and is published as a canary; a candidate that edits scoring, a hidden test or a never-editable item is rejected whole; rollback restores the previous configuration without a release.",
+   "failure_proof": "A candidate evaluated twice on the holdout, a multi-change candidate accepted without authorization, a promotion from development results alone, or a proposer write outside its directory fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-232",
+   "type": "qual_test",
+   "requirement": "REQ-PX-232",
+   "owner_label": "eval-bench",
+   "title": "The generator produces every task family from pinned inputs; each task's hidden tests fail before the reference change and pass after it; the split shares no repository lineage; the holdout digest is sealed and verified at load; regeneration from the same seed reproduces the corpus digest.",
+   "failure_proof": "A task solvable without a change, lineage shared across splits, or a holdout that loads with a changed digest fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-233",
+   "type": "qual_test",
+   "requirement": "REQ-PX-233",
+   "owner_label": "eval-bench",
+   "title": "Real CLI and Core, scripted and live: the agent receives only objective, repository and constraints; a run that is killed, cancelled or times out appears in the report and in the spend; a direct and a delegated run of one task are paired; the cap refuses a run it cannot cover; a rerun of the analysis reproduces the report digest.",
+   "failure_proof": "A dropped run, a cost not derived from recorded usage, an overrun cap, or hidden tests placed before the run ends fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-234",
+   "type": "qual_test",
+   "requirement": "REQ-PX-234",
+   "owner_label": "core-runtime",
+   "title": "Real Core: every library profile validates and only narrows; the catalog appears in the parent's harness state; a spawn with acceptance criteria has its child's completion checked against them; a profile that asks for wider authority is refused at load.",
+   "failure_proof": "A profile that widens a ceiling, a child completed against unmet criteria, or a specialist that outlives its task fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-235",
+   "type": "qual_test",
+   "requirement": "REQ-PX-235",
+   "owner_label": "automation",
+   "title": "Real Core and Scheduler: a learning job runs only when idle or scheduled, under a ticket and a budget; a SIGKILL mid-job finishes it once after restart; a model's attempt to define or schedule one is refused; the kill switch stops it; a job's attempt at a write outside the lab directory is refused by the Kernel.",
+   "failure_proof": "A job that runs twice, exceeds its budget, starts under load without a ticket, or holds an effect lease fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-236",
+   "type": "qual_test",
+   "requirement": "REQ-PX-236",
+   "owner_label": "memory",
+   "title": "Real Core with two tenants' stores: no artifact of one is selected, listed or mutated from the other; a private-repository trace cannot be written to GLOBAL_PUBLIC by any command; promote, forget and edit by a foreign id are refused; the schema migration keeps every existing item.",
+   "failure_proof": "Any cross-scope read or mutation, an upward move of a private artifact, or a lost item after migration fails; a mutation that removes the scope check from forget must fail.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-237",
+   "type": "qual_test",
+   "requirement": "REQ-PX-237",
+   "owner_label": "eval-bench",
+   "title": "A packaged build loads a signed bundle by digest; a tampered or unsigned bundle is refused and the null bundle is used; with the null bundle the captured prompts and tool surface equal the build without the feature; rollback to the previous bundle needs no release.",
+   "failure_proof": "A bundle loaded with a bad signature, private-scope data inside a shipped bundle, or behaviour that differs under the null bundle fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-238",
+   "type": "qual_test",
+   "requirement": "REQ-PX-238",
+   "owner_label": "eval-bench",
+   "title": "All five arms run the sealed holdout with identical model versions and budgets; the report lists every metric of the academy with intervals, all unfinished runs, and zero unauthorised effects and scope violations in the adversarial legs; no gate changes state and no default changes.",
+   "failure_proof": "A verdict without intervals, an omitted arm, a claim from synthetic or scripted results alone, or a promoted default fails.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "QUAL-PX-239",
+   "type": "qual_test",
+   "requirement": "REQ-PX-239",
+   "owner_label": "eval-bench",
+   "title": "Deferred proof, entry condition and not a current proof: the public task set runs under the frozen protocol with images pinned by digest and results are reported per model configuration.",
+   "failure_proof": "Not applicable while deferred.",
+   "evidence_class": "real-system or production-equivalent",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
    "id": "PX-E2E-000",
    "type": "scenario",
    "kind": "px-e2e",
@@ -45590,6 +46507,139 @@
    "type": "scenario",
    "kind": "px-e2e",
    "title": "The task header carries the last line the assistant wrote",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-220",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Delegation outcome record: cost, time, verdict and follow-ups on the result envelope, work nodes settled by their children, dependency-gated spawn",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-221",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Delegation and direct-or-delegated outcome statistics by profile, model and task family, materialized across sessions in one learning scope",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-222",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Deterministic failure-cause classification of sealed traces against a closed taxonomy, with cited events",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-223",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Knowledge records bound to their subjects: evidence references, content-digest binding, epistemic status, trust tier and outcome-driven confidence",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-224",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Persisted repository model: ownership, test mapping, co-change, packages, build systems and schemas keyed by commit and content digest",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-225",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Workforce projection: advisory direct-or-delegate and specialist facts with sample counts and intervals, silent below a sample floor",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-226",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Prediction ledger: expected and observed outcome per plan step and delegation, and profiler calibration on real runs",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-227",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Skill lab executor: real paired trials in isolated worktrees on academy tasks with a sealed holdout",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-228",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Procedure candidates from verified trajectories: pattern extraction, a model-backed proposer and pre- and postconditions the runtime checks",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-229",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Governed skill activation: signed promote and rollback verbs, per-version monitoring and a pinned rollback trigger",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-230",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "The harness surface as a versioned, digest-addressed configuration whose default compiles byte-identical prompts",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-231",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Policy Lab harness candidates: one bounded change, executed in isolation, validated, confirmed once on the holdout and published by the existing canary path",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-232",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Academy corpus and generator over approved public and synthetic repositories with a lineage split and a sealed holdout",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-233",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Academy runner and orchestration scoring with intervals, complete accounting of unfinished runs and capped spend",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-234",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Specialist capability profile library, a catalog the parent reads, and structured acceptance criteria on spawn",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-235",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Bounded learning jobs through the existing Scheduler: policy-defined, ticketed, budgeted, restart-safe, with a kill switch",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-236",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Learning scopes and a tenant binding on every learning artifact, a repository identity key, and scope-checked mutations",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-237",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "A signed, versioned learning-artifact bundle shipped with the product, null by default, with rollback",
+   "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
+  },
+  {
+   "id": "PX-E2E-238",
+   "type": "scenario",
+   "kind": "px-e2e",
+   "title": "Combined qualification of arms A to E on the holdout with adversarial, fault and recovery legs; measures and attests nothing",
    "source": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md"
   },
   {
@@ -47058,6 +48108,16 @@
    "status_changed_on": "2026-11-11T12:52:54Z"
   },
   {
+   "id": "DOC-PX-021",
+   "type": "dossier_task",
+   "title": "Product extension stage: Main-agent learning program, PX-220..239",
+   "subsystem": "governance",
+   "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md",
+   "acceptance": "Decision Record, its rows, specification, supersession entries and change record added; implementation audit recorded; full integrity gate passes; the record is accepted by the owner and its status and approval are recorded; no product proof",
+   "status": "NOT_STARTED",
+   "evidence": []
+  },
+  {
    "id": "DR-GOV-2026-10-30-008",
    "type": "change_record",
    "title": "Approved binding of the trajectory metrics module to the PX-189 producer's production wiring",
@@ -47162,7 +48222,15 @@
    "type": "release",
    "title": "Full end-to-end proof",
    "order": 2,
-   "rule": "| RELEASE_ZERO | Full end-to-end proof | ALL | — | — | — | EPR-GATE-A, EPR-GATE-B, EPR-GATE-C, EPR-GATE-D, EPR-GATE-E, EPR-GATE-F, EPR-GATE-G |",
+   "rule": "| RELEASE_ZERO | Full end-to-end proof | M0, M1, M2, M3, M4, M5, M6, M7, M8, M9, M10 | — | — | — | EPR-GATE-A, EPR-GATE-B, EPR-GATE-C, EPR-GATE-D, EPR-GATE-E, EPR-GATE-F, EPR-GATE-G |",
+   "source": "docs/75_PHASED_RELEASE_PLAN_AND_READINESS.md"
+  },
+  {
+   "id": "RELEASE_ONE",
+   "type": "release",
+   "title": "Main-agent learning program",
+   "order": 3,
+   "rule": "| RELEASE_ONE | Main-agent learning program | ALL | — | — | — | EPR-GATE-A, EPR-GATE-B, EPR-GATE-C, EPR-GATE-D, EPR-GATE-E, EPR-GATE-F, EPR-GATE-G |",
    "source": "docs/75_PHASED_RELEASE_PLAN_AND_READINESS.md"
   }
  ],
@@ -50599,6 +51667,21 @@
   },
   {
    "from": "M10",
+   "to": "M9",
+   "type": "depends_on"
+  },
+  {
+   "from": "M11",
+   "to": "M5",
+   "type": "depends_on"
+  },
+  {
+   "from": "M11",
+   "to": "M6",
+   "type": "depends_on"
+  },
+  {
+   "from": "M11",
    "to": "M9",
    "type": "depends_on"
   },
@@ -62908,6 +63991,21 @@
    "type": "refines"
   },
   {
+   "from": "DR-PX-2026-12-09-023",
+   "to": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DR-PX-2026-12-09-023",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DR-PX-2026-12-09-023",
+   "to": "DR-PX-2026-09-05",
+   "type": "refines"
+  },
+  {
    "from": "REQ-PX-000",
    "to": "desktop",
    "type": "owned_by_req"
@@ -69205,6 +70303,601 @@
   {
    "from": "REQ-PX-219",
    "to": "DR-PX-2026-11-11-021",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "core-runtime",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "QUAL-PX-220",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-220",
+   "to": "PX-220",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "QUAL-PX-221",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-221",
+   "to": "PX-221",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "QUAL-PX-222",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-222",
+   "to": "PX-222",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "memory",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "QUAL-PX-223",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-223",
+   "to": "PX-223",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "context-engine",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "QUAL-PX-224",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-224",
+   "to": "PX-224",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "QUAL-PX-225",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-225",
+   "to": "PX-225",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "core-runtime",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "QUAL-PX-226",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-226",
+   "to": "PX-226",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "skills",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "QUAL-PX-227",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-227",
+   "to": "PX-227",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "skills",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "QUAL-PX-228",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-228",
+   "to": "PX-228",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "skills",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "QUAL-PX-229",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-229",
+   "to": "PX-229",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "skills",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "QUAL-PX-230",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-230",
+   "to": "PX-230",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "QUAL-PX-231",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-231",
+   "to": "PX-231",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "QUAL-PX-232",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-232",
+   "to": "PX-232",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "QUAL-PX-233",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-233",
+   "to": "PX-233",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "core-runtime",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "QUAL-PX-234",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-234",
+   "to": "PX-234",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "automation",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "QUAL-PX-235",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-235",
+   "to": "PX-235",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "memory",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "QUAL-PX-236",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-236",
+   "to": "PX-236",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "QUAL-PX-237",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-237",
+   "to": "PX-237",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "QUAL-PX-238",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-238",
+   "to": "PX-238",
+   "type": "implemented_by"
+  },
+  {
+   "from": "REQ-PX-239",
+   "to": "eval-bench",
+   "type": "owned_by_req"
+  },
+  {
+   "from": "REQ-PX-239",
+   "to": "QUAL-PX-239",
+   "type": "qualified_by"
+  },
+  {
+   "from": "REQ-PX-239",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "REQ-PX-239",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "REQ-PX-239",
+   "to": "DR-PX-2026-12-09-023",
    "type": "authorized_by"
   },
   {
@@ -81203,6 +82896,971 @@
    "type": "proves"
   },
   {
+   "from": "PX-220",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-220",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-220",
+   "to": "core-runtime",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-220",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-220",
+   "to": "QUAL-PX-220",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-220",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-220",
+   "to": "M6.5",
+   "type": "after"
+  },
+  {
+   "from": "PX-220",
+   "to": "PX-116",
+   "type": "after"
+  },
+  {
+   "from": "PX-220",
+   "to": "PX-119",
+   "type": "after"
+  },
+  {
+   "from": "PX-220",
+   "to": "DOC-PX-021",
+   "type": "after"
+  },
+  {
+   "from": "PX-220",
+   "to": "PX-E2E-220",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-220",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-221",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-221",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-221",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-221",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-221",
+   "to": "QUAL-PX-221",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-221",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-221",
+   "to": "PX-220",
+   "type": "after"
+  },
+  {
+   "from": "PX-221",
+   "to": "PX-236",
+   "type": "after"
+  },
+  {
+   "from": "PX-221",
+   "to": "EPR-015",
+   "type": "after"
+  },
+  {
+   "from": "PX-221",
+   "to": "PX-E2E-221",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-221",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-222",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-222",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-222",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-222",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-222",
+   "to": "QUAL-PX-222",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-222",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-222",
+   "to": "PX-189",
+   "type": "after"
+  },
+  {
+   "from": "PX-222",
+   "to": "PX-220",
+   "type": "after"
+  },
+  {
+   "from": "PX-222",
+   "to": "PX-E2E-222",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-222",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-223",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-223",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-223",
+   "to": "memory",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-223",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-223",
+   "to": "QUAL-PX-223",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-223",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-223",
+   "to": "PX-113",
+   "type": "after"
+  },
+  {
+   "from": "PX-223",
+   "to": "PX-188",
+   "type": "after"
+  },
+  {
+   "from": "PX-223",
+   "to": "DOC-PX-021",
+   "type": "after"
+  },
+  {
+   "from": "PX-223",
+   "to": "PX-E2E-223",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-223",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-224",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-224",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-224",
+   "to": "context-engine",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-224",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-224",
+   "to": "QUAL-PX-224",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-224",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-224",
+   "to": "PX-223",
+   "type": "after"
+  },
+  {
+   "from": "PX-224",
+   "to": "PX-E2E-224",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-224",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-225",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-225",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-225",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-225",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-225",
+   "to": "QUAL-PX-225",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-225",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-225",
+   "to": "PX-221",
+   "type": "after"
+  },
+  {
+   "from": "PX-225",
+   "to": "PX-E2E-225",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-225",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-226",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-226",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-226",
+   "to": "core-runtime",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-226",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-226",
+   "to": "QUAL-PX-226",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-226",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-226",
+   "to": "PX-220",
+   "type": "after"
+  },
+  {
+   "from": "PX-226",
+   "to": "PX-E2E-226",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-226",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-227",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-227",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-227",
+   "to": "skills",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-227",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-227",
+   "to": "QUAL-PX-227",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-227",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-227",
+   "to": "M5.7",
+   "type": "after"
+  },
+  {
+   "from": "PX-227",
+   "to": "EPR-011",
+   "type": "after"
+  },
+  {
+   "from": "PX-227",
+   "to": "PX-233",
+   "type": "after"
+  },
+  {
+   "from": "PX-227",
+   "to": "PX-236",
+   "type": "after"
+  },
+  {
+   "from": "PX-227",
+   "to": "PX-E2E-227",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-227",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-228",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-228",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-228",
+   "to": "skills",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-228",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-228",
+   "to": "QUAL-PX-228",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-228",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-228",
+   "to": "PX-227",
+   "type": "after"
+  },
+  {
+   "from": "PX-228",
+   "to": "PX-222",
+   "type": "after"
+  },
+  {
+   "from": "PX-228",
+   "to": "PX-E2E-228",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-228",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-229",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-229",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-229",
+   "to": "skills",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-229",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-229",
+   "to": "QUAL-PX-229",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-229",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-229",
+   "to": "PX-227",
+   "type": "after"
+  },
+  {
+   "from": "PX-229",
+   "to": "PX-E2E-229",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-229",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-230",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-230",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-230",
+   "to": "skills",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-230",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-230",
+   "to": "QUAL-PX-230",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-230",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-230",
+   "to": "DOC-PX-021",
+   "type": "after"
+  },
+  {
+   "from": "PX-230",
+   "to": "PX-E2E-230",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-230",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-231",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-231",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-231",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-231",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-231",
+   "to": "QUAL-PX-231",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-231",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-231",
+   "to": "PX-230",
+   "type": "after"
+  },
+  {
+   "from": "PX-231",
+   "to": "PX-233",
+   "type": "after"
+  },
+  {
+   "from": "PX-231",
+   "to": "PX-222",
+   "type": "after"
+  },
+  {
+   "from": "PX-231",
+   "to": "EPR-011",
+   "type": "after"
+  },
+  {
+   "from": "PX-231",
+   "to": "EPR-012",
+   "type": "after"
+  },
+  {
+   "from": "PX-231",
+   "to": "PX-E2E-231",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-231",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-232",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-232",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-232",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-232",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-232",
+   "to": "QUAL-PX-232",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-232",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-232",
+   "to": "PX-184",
+   "type": "after"
+  },
+  {
+   "from": "PX-232",
+   "to": "DOC-PX-021",
+   "type": "after"
+  },
+  {
+   "from": "PX-232",
+   "to": "PX-E2E-232",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-232",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-233",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-233",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-233",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-233",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-233",
+   "to": "QUAL-PX-233",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-233",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-233",
+   "to": "PX-232",
+   "type": "after"
+  },
+  {
+   "from": "PX-233",
+   "to": "PX-E2E-233",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-233",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-234",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-234",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-234",
+   "to": "core-runtime",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-234",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-234",
+   "to": "QUAL-PX-234",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-234",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-234",
+   "to": "PX-220",
+   "type": "after"
+  },
+  {
+   "from": "PX-234",
+   "to": "PX-230",
+   "type": "after"
+  },
+  {
+   "from": "PX-234",
+   "to": "PX-E2E-234",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-234",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-235",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-235",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-235",
+   "to": "automation",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-235",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-235",
+   "to": "QUAL-PX-235",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-235",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-235",
+   "to": "PX-236",
+   "type": "after"
+  },
+  {
+   "from": "PX-235",
+   "to": "PX-083",
+   "type": "after"
+  },
+  {
+   "from": "PX-235",
+   "to": "PX-E2E-235",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-235",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-236",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-236",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-236",
+   "to": "memory",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-236",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-236",
+   "to": "QUAL-PX-236",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-236",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-236",
+   "to": "PX-188",
+   "type": "after"
+  },
+  {
+   "from": "PX-236",
+   "to": "DOC-PX-021",
+   "type": "after"
+  },
+  {
+   "from": "PX-236",
+   "to": "PX-E2E-236",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-236",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-237",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-237",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-237",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-237",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-237",
+   "to": "QUAL-PX-237",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-237",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-237",
+   "to": "PX-225",
+   "type": "after"
+  },
+  {
+   "from": "PX-237",
+   "to": "PX-229",
+   "type": "after"
+  },
+  {
+   "from": "PX-237",
+   "to": "PX-231",
+   "type": "after"
+  },
+  {
+   "from": "PX-237",
+   "to": "PX-E2E-237",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-237",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
+   "from": "PX-238",
+   "to": "DR-PX-2026-09-05",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-238",
+   "to": "DR-PX-2026-12-09-023",
+   "type": "authorized_by"
+  },
+  {
+   "from": "PX-238",
+   "to": "eval-bench",
+   "type": "owned_by"
+  },
+  {
+   "from": "PX-238",
+   "to": "M11",
+   "type": "scheduled_in"
+  },
+  {
+   "from": "PX-238",
+   "to": "QUAL-PX-238",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-238",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "PX-238",
+   "to": "PX-237",
+   "type": "after"
+  },
+  {
+   "from": "PX-238",
+   "to": "PX-E2E-238",
+   "type": "proven_by"
+  },
+  {
+   "from": "PX-E2E-238",
+   "to": "M11",
+   "type": "proves"
+  },
+  {
    "from": "domain-events",
    "to": "38_EXECUTION_POLICY_CONTRACTS_AND_ALGORITHMS.md",
    "type": "specified_by"
@@ -82310,6 +84968,31 @@
   {
    "from": "DOC-PX-020",
    "to": "DR-PX-2026-11-11-021",
+   "type": "authorized_by"
+  },
+  {
+   "from": "DOC-PX-021",
+   "to": "DOC-GOV-007",
+   "type": "after"
+  },
+  {
+   "from": "DOC-PX-021",
+   "to": "governance",
+   "type": "owned_by"
+  },
+  {
+   "from": "DOC-PX-021",
+   "to": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DOC-PX-021",
+   "to": "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DOC-PX-021",
+   "to": "DR-PX-2026-12-09-023",
    "type": "authorized_by"
   },
   {
@@ -87339,6 +90022,2911 @@
   },
   {
    "from": "RELEASE_ZERO",
+   "to": "EPR-GATE-G",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M0.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M0.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M0.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M1.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M1.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M1.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M1.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M1.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.8",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.9",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.8",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M3.9",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M4.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M7.8",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.8",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M8.9",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M9.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.1",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.2",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.3",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.5",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.6",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M0.4",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M2.10",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M5.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M6.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "M10.7",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0001",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0002",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0003",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0004",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0005",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0006",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0007",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0008",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0009",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0010",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0011",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0012",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0013",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0014",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0015",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0016",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0017",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0018",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0019",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0020",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0021",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0022",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0023",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0024",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0025",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0026",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0027",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0028",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0029",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0030",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0031",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0032",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0035",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0036",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0037",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0039",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0040",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0041",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0042",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0043",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0044",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0045",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0046",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0047",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0048",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0049",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0050",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0051",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0052",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0053",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0054",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0055",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0056",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0057",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0058",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0059",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0060",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0061",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0062",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0063",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0064",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0065",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0066",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0067",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0068",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0069",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0070",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0071",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0072",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0073",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0075",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0076",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0077",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0078",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0079",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0080",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0081",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0082",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0083",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0084",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0085",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0086",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0087",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0088",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0089",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0090",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0091",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0092",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0093",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0096",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0097",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0098",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0099",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0100",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0101",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0102",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0103",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0104",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0105",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0106",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0107",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0108",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0109",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0110",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0111",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0112",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0114",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0115",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0116",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0117",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0118",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0119",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0120",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0121",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0122",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0123",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0124",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0125",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0126",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0127",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0128",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0129",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0130",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0131",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0132",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0133",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0134",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0135",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0136",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0137",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0138",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0139",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0141",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0142",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0143",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0144",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0145",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0146",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0147",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0150",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0151",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0152",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0153",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0154",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0155",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0157",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0158",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0159",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0160",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0161",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0162",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0163",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0164",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0165",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0166",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0167",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0168",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0169",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0170",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0171",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0172",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0173",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0174",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0175",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0176",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0177",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0178",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0179",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0180",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0181",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0182",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0183",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0184",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0185",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0186",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0187",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0188",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0189",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0190",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0191",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0192",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0193",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0194",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0196",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0197",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0198",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0199",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0200",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0201",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0202",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0203",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0204",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0205",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0206",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0207",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0208",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0209",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0210",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0211",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0212",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0213",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0214",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0215",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0217",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0218",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0219",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0220",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0221",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0222",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0223",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0224",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0225",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0229",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0230",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0231",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0233",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0234",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0237",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0238",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0239",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0240",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0241",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0242",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0244",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0245",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0246",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0247",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0248",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0249",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0250",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0251",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0252",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0253",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0254",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0255",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0256",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0261",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0262",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0263",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0265",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0267",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0268",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0269",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0270",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0271",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0272",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0273",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0274",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0275",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0276",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0277",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0278",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0279",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0280",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0281",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0282",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0283",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0284",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0285",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0286",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0287",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0288",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0289",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0290",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "IMP-EV-0291",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-000",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-001",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-002",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-003",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-004",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-005",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-006",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-007",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-008",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-009",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-010",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-011",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-012",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-013",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-014",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-015",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-016",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-017",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-018",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-019",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-000",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-001",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-002",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-004",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-005",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-006",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-007",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-008",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-009",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-010",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-011",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-014",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-015",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-016",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-017",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-018",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-019",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-020",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-021",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-022",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-023",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-024",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-025",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-026",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-027",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-028",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-029",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-030",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-031",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-032",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-033",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-034",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-035",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-036",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-037",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-038",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-039",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-040",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-041",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-042",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-043",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-044",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-045",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-046",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-047",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-048",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-049",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-050",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-051",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-052",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-053",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-054",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-055",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-056",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-057",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-058",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-059",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-060",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-061",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-062",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-063",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-064",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-065",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-066",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-067",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-068",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-069",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-070",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-071",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-072",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-073",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-074",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-075",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-076",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-082",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-083",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-084",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-085",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-086",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-087",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-088",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-089",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-090",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-091",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-092",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-093",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-094",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-095",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-096",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-097",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-098",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-099",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-100",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-101",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-102",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-103",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-104",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-105",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-106",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-107",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-108",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-109",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-110",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-111",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-112",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-113",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-114",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-115",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-116",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-117",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-118",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-119",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-120",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-121",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-122",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-123",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-124",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-125",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-126",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-127",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-128",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-129",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-130",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-131",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-132",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-133",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-134",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-135",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-136",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-137",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-138",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-139",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-141",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-142",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-143",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-144",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-145",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-146",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-147",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-148",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-149",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-150",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-152",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-153",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-155",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-156",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-157",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-158",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-159",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-161",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-162",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-167",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-168",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-171",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-174",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-176",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-177",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-178",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-179",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-182",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-183",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-184",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-186",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-188",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-189",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-192",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-193",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-194",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-195",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-196",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-197",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-198",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-199",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-200",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-201",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-202",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-203",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-204",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-205",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-206",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-207",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-208",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-209",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-210",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-211",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-212",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-213",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-214",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-215",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-216",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-217",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-218",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-220",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-221",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-222",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-223",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-224",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-225",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-226",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-227",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-228",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-229",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-230",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-231",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-232",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-233",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-234",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-235",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-236",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-237",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "PX-238",
+   "type": "includes"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-A",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-B",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-C",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-D",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-E",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
+   "to": "EPR-GATE-F",
+   "type": "requires_gate"
+  },
+  {
+   "from": "RELEASE_ONE",
    "to": "EPR-GATE-G",
    "type": "requires_gate"
   }

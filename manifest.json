@@ -7,8 +7,8 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2605,
-    "docs_bytes": 2419619
+    "root_and_tooling": 2609,
+    "docs_bytes": 2489843
   },
   "sections": [
     {
@@ -60,7 +60,7 @@
       "section_title": "Authority and orientation",
       "title": "Modbit — AI-Agent Build Dossier V3.3 EPR v1.1",
       "bytes": 18551,
-      "sha256": "7a97e88d93f94cd25df65d49290a742c3b7c11663ac4c83279b2b9ec8fbe7f03"
+      "sha256": "8a802a0d1cd5f3cce38bcc2cb87838dce53e360c22af6fae6256e583a80cd47e"
     },
     {
       "path": "docs/01_START_HERE_FOR_BUILD_AGENTS.md",
@@ -77,8 +77,8 @@
       "section": "authority",
       "section_title": "Authority and orientation",
       "title": "Authority, Decision Register, and Conflict Resolution",
-      "bytes": 35323,
-      "sha256": "8a8ceab47472db8f8ce0c1f8cedffb216633cc6782136b0ef9ca83ad27007738"
+      "bytes": 37300,
+      "sha256": "dfb005b739a42de052688c38ab3f847766478e64bc7b901d08d4870fe8643249"
     },
     {
       "path": "docs/03_ARCHITECTURAL_CONFLICTS_AND_SUPERSESSIONS.md",
@@ -428,8 +428,8 @@
       "section": "requirements",
       "section_title": "Requirements, tasks and traceability",
       "title": "Implementation Roadmap and Verifiable Task Graph",
-      "bytes": 11262,
-      "sha256": "e20dec732c1935ff781fa7cedcd64822478e65e366128aee58bb6c83995cb0fb"
+      "bytes": 11980,
+      "sha256": "a0f72551d4511d5b0dd9b579d2c8273da23dd42a370f17b329bcf60aa5c2e59a"
     },
     {
       "path": "docs/44_REQUIREMENTS_TRACEABILITY_MATRIX.md",
@@ -599,8 +599,8 @@
       "section": "verification",
       "section_title": "Verification and testing",
       "title": "Product extension requirements, tasks and qualifications",
-      "bytes": 701541,
-      "sha256": "6eabd60b57999f33c7aec1cb4cb7a3b85527a3921fab6efe8e72c0ed7e4d355d"
+      "bytes": 764708,
+      "sha256": "0754c735a137255198fc6206bd81318d50039d567283f8a0a5d0393b6bb33f13"
     },
     {
       "path": "docs/63_AGENT_COMPETENCE_BENCHMARKS_AND_REGRESSION_SUITES.md",
@@ -716,8 +716,8 @@
       "section": "delivery",
       "section_title": "Delivery and operations",
       "title": "Phased release plan and readiness",
-      "bytes": 4467,
-      "sha256": "e6d02b3572c94923216846326d9a11d18d1ee1e7fad83ab0866ab820183854af"
+      "bytes": 5428,
+      "sha256": "8121eafa59e484cafb8d37fe992a22e71f87d5f95ce73771b6304740b0190b8a"
     },
     {
       "path": "docs/76_LANGUAGE_AND_PLATFORM_SUPPORT_MATRIX.md",
@@ -815,8 +815,8 @@
       "section": "governance",
       "section_title": "Agent process and governance",
       "title": "Task Card Template",
-      "bytes": 1524,
-      "sha256": "49cc87943da0b4795f707e1963860fc729f5a1ec8f505c609cbc7cff71d52278"
+      "bytes": 1538,
+      "sha256": "355f241db6593eeeb1892c1bf8cc13e1ffe1820d0a59132ea05d1213392ef7bd"
     },
     {
       "path": "docs/87_HANDOFF_AND_MANIFEST_PROTOCOL.md",
@@ -914,8 +914,8 @@
       "section": "governance",
       "section_title": "Agent process and governance",
       "title": "Dossier maintenance log",
-      "bytes": 154790,
-      "sha256": "bdd071e02d5404e4e607b4a6b808e6df4651da165e021bc7e3a77ca667ed4802"
+      "bytes": 157919,
+      "sha256": "a13ab7e5b81fd0340fdf940a47c666dfe8d443c00cc26b03c868814b84c9457c"
     },
     {
       "path": "docs/98_BUILD_MANIFEST.md",
@@ -923,8 +923,8 @@
       "section": "live-state",
       "section_title": "Live state",
       "title": "Build Manifest",
-      "bytes": 14961,
-      "sha256": "824d5b749252e6cba1de566c5e766cbfaefce23f4cda2fd64bc07398e251b102"
+      "bytes": 15219,
+      "sha256": "5d8f301290bd8a59fcebcc089961133b30b5121eafa25e8e3e072b75fd7d3254"
     }
   ],
   "root_and_tooling": [
@@ -945,8 +945,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 10634,
-      "sha256": "1befcf5fa3cee356c20b234f652e7585a9fde7eaa85781b9c822d8852117d473"
+      "bytes": 10648,
+      "sha256": "9cb632fa0a51c8f1654517a55d73da2ad9ae5b313bae1af404d6c325b106b028"
     },
     {
       "path": "SECURITY.md",
@@ -1139,9 +1139,14 @@
       "sha256": "dcea94b98e10037d521bb29f0c1bde33d2e09a1e327515bbf01b3a5edefacf4d"
     },
     {
+      "path": "docs/decisions/DR-PX-2026-12-09-023-main-agent-learning-program.md",
+      "bytes": 40056,
+      "sha256": "7d0c37ec04fea0aabb62d441c7197f0f14c9082e12421125ed7f265da457ce61"
+    },
+    {
       "path": "docs/decisions/README.md",
-      "bytes": 12092,
-      "sha256": "5c9f34b6434820c2f543e9b65288f498869e88e3bc9ef961a19b67a4680a6164"
+      "bytes": 12865,
+      "sha256": "44a5c986123f6a1d2c614c782afa3a3a4d0624f0b72bfbfbbc4648132e87eab8"
     },
     {
       "path": "evidence/dossier-epr-v1.1/baseline.json",
@@ -1627,6 +1632,21 @@
       "path": "evidence/dossier-px-020/validation.json",
       "bytes": 1400,
       "sha256": "dc1c7e70660cb76f0c395f80c2dfd7dabe62f93b50ed8b8d2a828fe44ab35fa1"
+    },
+    {
+      "path": "evidence/dossier-px-021/RECONCILIATION_REPORT.md",
+      "bytes": 23774,
+      "sha256": "9359c16ac1e6b253e31c6bf0e7045853aa568ef49aedb397df78f3ecb2b34183"
+    },
+    {
+      "path": "evidence/dossier-px-021/tests.log",
+      "bytes": 8011,
+      "sha256": "6a7f58e004a861c80932563270079564e186909f266bd1977b24443875f9cb94"
+    },
+    {
+      "path": "evidence/dossier-px-021/validation.json",
+      "bytes": 2380,
+      "sha256": "c3f310c032b727e96d8d98de5c3414343229764531852ff642b35525ce35138e"
     },
     {
       "path": "evidence/m0/IMP-EV-0208/TASK_CARD.md",
@@ -13890,18 +13910,18 @@
     },
     {
       "path": "graph/PROJECT_GRAPH.md",
-      "bytes": 47982,
-      "sha256": "067709f3992bfd574168f3311ac365d1db7222f893f52511bb27012001322476"
+      "bytes": 49321,
+      "sha256": "5e599d9e8779ea70945ae32fa2976b44920024d06f499d86784dfb0bcd0af0a5"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2662231,
-      "sha256": "8ea8504081213bc601e27fd50801bf8e9a663c2330e47b1bde20a6488a9d7997"
+      "bytes": 2792940,
+      "sha256": "326e336c656f484a25a35224e3fc6e937693bea2bc3287c508378472a764731d"
     },
     {
       "path": "tools/build_graph.py",
-      "bytes": 69551,
-      "sha256": "75bcc309c03df0b898705f3bf58a8c289431dc60cbaf52e1c38f4c5d41d06dd7"
+      "bytes": 70304,
+      "sha256": "f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70"
     },
     {
       "path": "tools/build_manifest.py",
@@ -13910,8 +13930,8 @@
     },
     {
       "path": "tools/check_dossier.py",
-      "bytes": 18887,
-      "sha256": "1bd2634078a0c20b34a565ccf0f6d9061e83bd0945b7bf719ac137611e3fcf35"
+      "bytes": 19564,
+      "sha256": "adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862"
     },
     {
       "path": "tools/ci_label.py",
@@ -13925,8 +13945,8 @@
     },
     {
       "path": "tools/dossier_px.py",
-      "bytes": 6931,
-      "sha256": "0a7dd5bd5872fb1d959c56fd017bd3916062d0f60d1bc51b9abceddc134202e2"
+      "bytes": 7729,
+      "sha256": "25295f9755a6a62885a92592cbb67e2af428239904c22c1d9839cb76b96f1c52"
     },
     {
       "path": "tools/example_runner.py",
@@ -13935,8 +13955,8 @@
     },
     {
       "path": "tools/graph.py",
-      "bytes": 46849,
-      "sha256": "2e589b6e0e8e7be89f7323a19ff21bf5394c27f424faf13c809832cf338ca8a1"
+      "bytes": 46878,
+      "sha256": "9ba4620cb77f5ed2982895df236f391510ed7b8ffd5be1bcf5a02712739c2851"
     },
     {
       "path": "tools/integration_gate.py",
@@ -13950,8 +13970,8 @@
     },
     {
       "path": "tools/test_dossier.py",
-      "bytes": 95339,
-      "sha256": "fcdb16a62c229bc4b51fd87d7c1db2f35d380998d24d252d1eb7139059ee1d72"
+      "bytes": 102286,
+      "sha256": "3376c2a6c745d564a37b397109aba0c78f404ca6babfa5e3dda9a6d3fe5a0481"
     }
   ],
   "renames_v3_to_v3_1": {

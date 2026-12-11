@@ -205,3 +205,13 @@ The owner's chat instruction of 2026-12-02 ("Accept it") accepted `decisions/DR-
 - **Where they show.** The desktop's failure block shows them with Copy, and `modbit task status` prints them.
 - **What does not change.** No protocol schema, persistence schema, main-process, policy or capability change; no class, code, retry flag or feature reads them.
 - **Tier.** The Core part is release-critical, re-tiering PX-060's request-id slice; the rest of PX-060 stays iteration tier.
+
+## The main-agent learning program (DR-PX-2026-12-09-023, accepted 2026-12-10)
+
+The owner's chat instruction of 2026-12-10 ("Accept as recommended") accepted `decisions/DR-PX-2026-12-09-023`, drafted on the owner's instruction of 2026-12-09 and put to them with the question whether to accept it with the recommended choices of its section 10.
+
+- **What changes.** Rows REQ-PX-220..239 join doc 62. PX-220..238 are tasks under the existing owners `core-runtime`, `eval-bench`, `memory`, `context-engine`, `skills` and `automation`; REQ-PX-239 is deferred. Learning changes four things only: orchestration parameters, symbolic knowledge, procedural skills and the harness configuration. Model weights are frozen.
+- **Where it lives.** A new milestone M11 (after M5, M6 and M9) and a fourth derived release RELEASE_ONE that nests RELEASE_ZERO and requires the same gates. RELEASE_ZERO keeps the work items it had and its goal; doc 75 and `tools/check_dossier.py` G8 hold that.
+- **What does not change.** The Policy Envelope, capability ceilings, approval and protected-effect rules, the secret broker and path policy, verification contracts, acceptance floors, gate and risk thresholds, reviewer isolation, EPR routing, benchmark scoring and the holdout are never editable by a candidate. No subsystem, canonical owner or pinned count of the sealed surface changes. MOD-JIT-001 and MOD-SKILL-001 stay EXPERIMENT.
+- **What is not authorised.** Live spending: the record's decision 2 carried no recommendation, so no provider, model or cap is approved by it. Cross-customer learning from private code. Any target: PX-021's own record sets them after arm A.
+- **Also accepted.** Academy inputs are synthetic fixtures and public repositories under MIT, Apache-2.0 or BSD licences, pinned by commit and not redistributed. A pinned trigger may roll a skill head, a harness configuration or the bundle back to its previous-good version without a person; promotion is never automatic.
