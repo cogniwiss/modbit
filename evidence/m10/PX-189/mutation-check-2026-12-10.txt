@@ -1,0 +1,45 @@
+=== BASELINE px_189_trace_outcome (the correction, after the mutation was reverted and the source touched)
+test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... ok
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.97s
+exit=0
+=== MUTATION own-definition: services/modbit-core/src/skills.rs as on main 4425c73d (the last VerificationRunRecorded of any stage decides, sealed the moment the run ends)
+
+running 2 tests
+
+test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... FAILED
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
+
+failures:
+
+---- px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was stdout ----
+
+thread 'px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was' (19360542) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:225:5:
+assertion `left == right` failed: the trace carries the record's verification status
+  left: "UNKNOWN"
+ right: "NO_CHECKS"
+
+---- px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided stdout ----
+
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (19360541) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:562:9:
+BLOCK: nothing is sealed while the review is pending: ["VERIFIED"]
+
+
+failures:
+    px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided
+    px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.00s
+
+error: test failed, to rerun pass `-p modbit-core --test px_189_trace_outcome`
+exit=101 (KILLED)
+=== RE-RUN surface_protocol wsk_ qual_px_182 qual_px_189 (the correction)
+test wsk_e2e_005_010_a_promoted_skill_reaches_the_model_without_the_wiki_and_recovery_needs_no_lab ... ok
+test qual_px_182_guidance_blocks_compile_for_the_tools_the_task_is_offered ... ok
+test qual_px_189_a_finished_run_becomes_a_sealed_redacted_trace_the_lab_proposes_from ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 206 filtered out; finished in 5.90s
+exit=0
+=== RE-RUN px_214_reviewer_findings (the correction)
+test px_214_the_reviewers_findings_one_by_one_with_fix_and_dismiss ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.01s
+exit=0
