@@ -78,7 +78,8 @@ jobs:
         # DR-PX-2026-10-21-015; its result is kept for comparison with the quiet re-run below.
         env:
           MODBIT_PERF_OUT: ${{ runner.temp }}/perf-in-suite
-        run: cargo test --workspace --locked
+        # --no-fail-fast: one run reports every failing test file, not the first.
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Record the PX-041 Core-share latency distribution (DR-PX-2026-10-21-015) - recorded on every runner, asserted only on the reference profile
         if: ${{ !cancelled() }}
         env:
