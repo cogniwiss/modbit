@@ -75,6 +75,7 @@ mod mcp;
 mod media_bridge;
 mod memory;
 mod memory_commands;
+mod memory_subjects;
 mod merge_tx;
 mod merge_when_ready;
 mod mode_proposals;

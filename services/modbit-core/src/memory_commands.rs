@@ -209,6 +209,7 @@ pub(crate) async fn promote(
         &ctx_of(core, task, actor).await,
         &id,
         revision,
+        task.workspace_root.as_deref(),
         Some(record),
     )
     .await
@@ -294,6 +295,7 @@ pub(crate) async fn edit(
         &id,
         &change,
         revision,
+        task.workspace_root.as_deref(),
         Some(record),
     )
     .await

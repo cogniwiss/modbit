@@ -1392,6 +1392,10 @@ fn project_memory(
             "DELETE FROM memory_items WHERE id = ?1 AND (tenant_id = ?2 OR tenant_id IS NULL)",
             params![id, tenant.as_bytes().as_slice()],
         )?;
+        tx.execute(
+            "DELETE FROM memory_subjects WHERE memory_id = ?1 AND tenant_id = ?2",
+            params![id, tenant.as_bytes().as_slice()],
+        )?;
         return Ok(());
     }
     let row: crate::MemoryRow = serde_json::from_value(payload["row"].clone())?;
@@ -1403,9 +1407,45 @@ fn project_memory(
     if foreign {
         return Ok(());
     }
+    // REQ-PX-223: the kind of claim, the trust tier and the subjects are
+    // read from the item itself; an item written before them has none
+    // stored and gets the status its source implies.
+    let doc: serde_json::Value = serde_json::from_str(&row.doc).unwrap_or_default();
+    let source = doc["source"].as_str().unwrap_or_default();
+    let epistemic = doc["epistemic"]
+        .as_str()
+        .and_then(modbit_domain::knowledge::EpistemicStatus::parse)
+        .unwrap_or_else(|| modbit_domain::knowledge::EpistemicStatus::of_source(source));
+    let trust = modbit_domain::knowledge::TrustTier::of(
+        source,
+        doc["validated"].as_bool().unwrap_or(false),
+        epistemic,
+    );
     tx.execute(
-        "INSERT OR REPLACE INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc, tenant_id, learning_scope) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "DELETE FROM memory_subjects WHERE memory_id = ?1",
+        params![row.id],
+    )?;
+    // A subject is looked up for an item that can still be offered.
+    if matches!(row.status.as_str(), "proposed" | "curated") {
+        for s in doc["subjects"].as_array().into_iter().flatten() {
+            let (Some(path), Some(digest)) = (s["path"].as_str(), s["digest"].as_str()) else {
+                continue;
+            };
+            tx.execute(
+                "INSERT OR REPLACE INTO memory_subjects (memory_id, tenant_id, path, symbol, digest) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    row.id,
+                    tenant.as_bytes().as_slice(),
+                    path,
+                    s["symbol"].as_str().unwrap_or_default(),
+                    digest,
+                ],
+            )?;
+        }
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc, tenant_id, learning_scope, epistemic, trust_tier) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             row.id,
             row.scope_key,
@@ -1419,6 +1459,8 @@ fn project_memory(
             row.doc,
             tenant.as_bytes().as_slice(),
             modbit_domain::learning::LearningScope::of_memory_scope_key(&row.scope_key).label(),
+            epistemic.label(),
+            trust.label(),
         ],
     )?;
     Ok(())
@@ -2647,6 +2689,7 @@ pub fn rebuild(tx: &Transaction<'_>, objects: &crate::ObjectStore) -> Result<u64
         "project_members",
         "projects",
         "memory_items",
+        "memory_subjects",
         "checkpoints",
         "compaction_epochs",
         "protocol_state",

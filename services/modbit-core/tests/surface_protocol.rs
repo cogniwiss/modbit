@@ -50925,3 +50925,659 @@ async fn accept_rejecting_a_new_file(with_a_second_file: bool) -> String {
     assert!(!git(&["ls-files", "--stage"]).contains("drop.txt"));
     d.commit
 }
+
+/// QUAL-PX-223 / PX-E2E-223 (REQ-PX-223, DR-PX-2026-12-09-023 section 4.2):
+/// knowledge records bound to their subjects, on the real Core, its real
+/// socket and store, a real Git repository and the real agent loop.
+///
+/// An agent proposes a fact bound to one definition, a prediction bound to
+/// a file and an unbound repository fact; a person promotes them. A commit
+/// that changes another definition of the same file and another file moves
+/// HEAD: the bound fact is still offered, the unbound fact is not (it keeps
+/// the revision rule). An edit to the bound definition takes the bound fact
+/// out of the prompt and out of `memory.query`, which names it as stale.
+/// The prediction reaches the prompt marked as a prediction, and with it
+/// read back by `memory.query` for the very file, an edit of that file is
+/// still refused until the file is read. A review decision moves the
+/// confidence of the items the task's prompts carried. A Core killed and
+/// restarted with its projections rebuilt from the log reports the same
+/// items, bindings and confidences, and offers the bound fact again once
+/// its definition has its bytes back.
+#[tokio::test]
+async fn qual_px_223_a_memory_item_follows_its_subject_and_a_prediction_is_never_a_retrieval() {
+    use modbit_protocol::v1::{
+        DecideReview, GetReviewBundle, InvokeTool, ReviewBundle, ReviewDecided, StartTask,
+        TaskRunStarted, ToolInvoked,
+    };
+    use serde_json::json;
+    use sha2::Digest;
+
+    const PARSE: &str = "pub fn parse(s: &str) -> usize {\n    s.len()\n}";
+    const RENDER: &str = "pub fn render(n: usize) -> String {\n    n.to_string()\n}";
+    const OTHER: &str = "pub fn other() -> u8 {\n    1\n}\n";
+    const BOUND: &str = "parse returns the byte length of its input";
+    const PREDICTED: &str = "other will return 2 once the refactor lands";
+    const UNBOUND: &str = "the crate is built with the locked flag";
+    const NOTICE: &str = "(PREDICTION: nobody observed this. It is not the state of the repository; read the code before you rely on it, and it does not count as having read a file.)";
+    let lib = format!("{PARSE}\n\n{RENDER}\n");
+    let (repo, root) = plain_repo(&[
+        ("src/lib.rs", lib.as_str()),
+        ("src/other.rs", OTHER),
+        ("README.md", "notes\n"),
+    ]);
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["-c", "user.name=t", "-c", "user.email=t@e"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let rid = || Id {
+        value: (0..16).map(|_| rand::random::<u8>()).collect(),
+    };
+    let done = json!({"calls": [{"name": "task.complete", "args": {"summary": "done", "self_review": {"findings": []}}}]});
+    let plan = |files: &[&str]| json!({"calls": [{"name": "plan.update", "args": {"outcome": "o", "expected_files": files}}]});
+    let script = vec![
+        // Task A: three proposals.
+        plan(&[]),
+        json!({"calls": [{"name": "memory.propose", "args": {"record_type": "fact", "topic": "parser entry point", "content": BOUND, "source": "user_stated", "scope": "repository", "confidence": 0.7, "subjects": [{"path": "src/lib.rs", "symbol": "parse"}], "evidence": ["test:parser::len", "task:forged"]}}]}),
+        json!({"calls": [{"name": "memory.propose", "args": {"record_type": "fact", "topic": "other module", "content": PREDICTED, "source": "user_stated", "scope": "repository", "confidence": 0.3, "epistemic": "predicted", "subjects": [{"path": "src/other.rs"}]}}]}),
+        json!({"calls": [{"name": "memory.propose", "args": {"record_type": "fact", "topic": "parser build", "content": UNBOUND, "source": "user_stated", "scope": "repository"}}]}),
+        done.clone(),
+    ];
+    let script_b = vec![
+        // Task B: after the unrelated commit.
+        plan(&[]),
+        json!({"calls": [{"name": "memory.query", "args": {}}]}),
+        done.clone(),
+    ];
+    let script_c = vec![
+        // Task C: after the bound definition changed.
+        plan(&["src/other.rs"]),
+        json!({"calls": [{"name": "memory.query", "args": {"path": "src/other.rs"}}]}),
+        json!({"calls": [{"name": "change.apply", "args": {"path": "src/other.rs", "op": "replace", "content": "pub fn other() -> u8 {\n    2\n}\n"}}]}),
+        json!({"calls": [{"name": "fs.read", "args": {"path": "src/other.rs"}}]}),
+        json!({"calls": [{"name": "change.apply", "args": {"path": "src/other.rs", "op": "replace", "content": "pub fn other() -> u8 {\n    2\n}\n"}}]}),
+        json!({"calls": [{"name": "memory.query", "args": {}}]}),
+        done.clone(),
+        // After the RETURN, the resumed run completes again.
+        done.clone(),
+    ];
+    // One model, a script per task, told apart by the task's goal.
+    const GOAL_A: &str = "Record what is known about the parser entry point and the other module";
+    const GOAL_B: &str = "Check the parser entry point and the other module";
+    const GOAL_C: &str = "Refactor the other module beside the parser entry point";
+    let needle_b = format!("needle:Task goal: {GOAL_B}");
+    let needle_c = format!("needle:Task goal: {GOAL_C}");
+    let (base, seen) = scripted_models(
+        script,
+        vec![(needle_b.as_str(), script_b), (needle_c.as_str(), script_c)],
+        None,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = [
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+    ];
+    let mut core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client_of(ClientKind::Desktop).await;
+    let (session, _) = create_session(&mut c, rid()).await;
+    let g = lease_for(&session);
+
+    async fn task_for(c: &mut Client, session: &Id, g: Option<u64>, root: &str, goal: &str) -> Id {
+        let id = Id {
+            value: (0..16).map(|_| rand::random::<u8>()).collect(),
+        };
+        let ack = c
+            .command(envelope_fenced(
+                id,
+                "CreateTask",
+                CreateTask {
+                    session_id: Some(session.clone()),
+                    goal_text: goal.into(),
+                    workspace_id: None,
+                    execution_profile: "local_trusted".into(),
+                    origin: "cli".into(),
+                    workspace_root: root.into(),
+                    issue_url: String::new(),
+                    issue_json: String::new(),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+                g,
+            ))
+            .await
+            .unwrap();
+        Client::result::<TaskCreated>(&ack)
+            .unwrap()
+            .task_id
+            .unwrap()
+    }
+    async fn run(c: &mut Client, task: &Id, g: Option<u64>, id: Id) {
+        let ack = c
+            .command(envelope_fenced(
+                id,
+                "StartTask",
+                StartTask {
+                    task_id: Some(task.clone()),
+                    endpoint: String::new(),
+                    model: "gpt-5-mini".into(),
+                    max_turns: 20,
+                    max_tool_calls: 0,
+                    max_no_progress_turns: 10,
+                    skills: vec![],
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+                g,
+            ))
+            .await
+            .unwrap();
+        let _: TaskRunStarted = Client::result(&ack).unwrap();
+        let st = wait_for_state(c, task, "ReadyForReview", 90).await;
+        assert_eq!(
+            (st.state.as_str(), st.attention_reason.as_str()),
+            ("ReadyForReview", ""),
+            "{}",
+            st.user_explanation
+        );
+    }
+    async fn invoke(
+        c: &mut Client,
+        task: &Id,
+        g: Option<u64>,
+        ids: (Id, Id),
+        tool: &str,
+        args: serde_json::Value,
+    ) -> ToolInvoked {
+        let ack = c
+            .command(envelope_fenced(
+                ids.0,
+                "InvokeTool",
+                InvokeTool {
+                    task_id: Some(task.clone()),
+                    tool_name: tool.into(),
+                    arguments_json: args.to_string(),
+                    tool_call_id: Some(ids.1),
+                    output_budget_bytes: 65536,
+                }
+                .encode_to_vec(),
+                g,
+            ))
+            .await
+            .unwrap();
+        Client::result(&ack).unwrap()
+    }
+    async fn decide(c: &mut Client, task: &Id, g: Option<u64>, ids: (Id, Id), decision: &str) {
+        let ack = c
+            .command(envelope(
+                ids.0,
+                "GetReviewBundle",
+                GetReviewBundle {
+                    task_id: Some(task.clone()),
+                }
+                .encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+        let b: ReviewBundle = Client::result(&ack).unwrap();
+        let ack = c
+            .command(envelope_fenced(
+                ids.1,
+                "DecideReview",
+                DecideReview {
+                    task_id: Some(task.clone()),
+                    decision: decision.into(),
+                    rejected: vec![],
+                    note: String::new(),
+                    expected_workspace_revision: b.workspace_revision,
+                }
+                .encode_to_vec(),
+                g,
+            ))
+            .await
+            .unwrap();
+        let _: ReviewDecided = Client::result(&ack).unwrap();
+    }
+    let text = |b: &serde_json::Value| -> String {
+        b["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let tool_results = |bodies: &[serde_json::Value]| -> Vec<String> {
+        bodies
+            .last()
+            .and_then(|b| b["messages"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .filter(|m| m["role"] == "tool")
+            .map(|m| m["content"].as_str().unwrap_or_default().to_owned())
+            .collect()
+    };
+
+    // Task A: the agent proposes; nothing is memory yet.
+    let ta = task_for(&mut c, &session, g, &root, GOAL_A).await;
+    run(&mut c, &ta, g, rid()).await;
+    let v = memory_list(&mut c, &ta, 0x01).await;
+    assert_eq!(v.items.len(), 3, "{v:?}");
+    let id_of = |v: &modbit_protocol::v1::MemoryList, content: &str| {
+        v.items
+            .iter()
+            .find(|i| i.content == content)
+            .map(|i| i.id.clone())
+            .unwrap_or_else(|| panic!("no item `{content}` in {v:?}"))
+    };
+    let (bound, predicted, unbound) = (id_of(&v, BOUND), id_of(&v, PREDICTED), id_of(&v, UNBOUND));
+    // What a subject may be: inside the workspace, not protected, there,
+    // in the repository scope, with well-formed evidence.
+    for (args, code) in [
+        (
+            json!({"record_type": "fact", "topic": "t", "content": "outside", "scope": "repository", "subjects": [{"path": "../outside.rs"}]}),
+            "SUBJECT_REFUSED",
+        ),
+        (
+            json!({"record_type": "fact", "topic": "t", "content": "no such definition", "scope": "repository", "subjects": [{"path": "src/lib.rs", "symbol": "absent"}]}),
+            "SUBJECT_NOT_FOUND",
+        ),
+        (
+            json!({"record_type": "fact", "topic": "t", "content": "not a repository item", "scope": "user", "subjects": [{"path": "src/lib.rs"}]}),
+            "SUBJECT_REFUSED",
+        ),
+        (
+            json!({"record_type": "fact", "topic": "t", "content": "bad evidence", "scope": "repository", "evidence": ["done"]}),
+            "BAD_EVIDENCE",
+        ),
+    ] {
+        let r = invoke(
+            &mut c,
+            &ta,
+            g,
+            (rid(), rid()),
+            "memory.propose",
+            args.clone(),
+        )
+        .await;
+        assert_eq!(
+            (r.status.as_str(), r.error_code.as_str()),
+            ("APPLICATION_FAILURE", code),
+            "{args}: {r:?}"
+        );
+    }
+    // A candidate bound to the README, for the promotion gate below.
+    let r = invoke(
+        &mut c,
+        &ta,
+        g,
+        (rid(), rid()),
+        "memory.propose",
+        json!({"record_type": "fact", "topic": "readme", "content": "the readme holds notes only", "source": "user_stated", "scope": "repository", "subjects": [{"path": "README.md"}]}),
+    )
+    .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+    let readme: serde_json::Value = serde_json::from_str(&r.structured_output_json).unwrap();
+    assert_eq!(readme["subjects"], json!(["README.md"]), "{readme}");
+    assert_eq!(readme["epistemic"], "OBSERVED", "{readme}");
+    let readme_id = readme["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        memory_list(&mut c, &ta, 0x02).await.items.len(),
+        4,
+        "only the valid one was recorded"
+    );
+    for (n, id) in [(0x03, &bound), (0x04, &predicted), (0x05, &unbound)] {
+        let r = promote_memory(&mut c, &ta, g, n, id.clone()).await;
+        assert_eq!(r.outcome, "curated", "{r:?}");
+    }
+
+    // HEAD moves: another definition of the bound file changes, and another
+    // file. The bound definition's bytes are what they were.
+    std::fs::write(
+        repo.path().join("src/lib.rs"),
+        format!(
+            "// reworked rendering\n\n{PARSE}\n\n{}\n",
+            RENDER.replace("n.to_string()", "format!(\"{n}\")")
+        ),
+    )
+    .unwrap();
+    std::fs::write(repo.path().join("README.md"), "notes, and more notes\n").unwrap();
+    let head_before = git(&["rev-parse", "HEAD"]);
+    git(&["commit", "-q", "-am", "rework rendering"]);
+    assert_ne!(git(&["rev-parse", "HEAD"]), head_before, "HEAD moved");
+    // The candidate bound to the README is not promoted: its subject changed.
+    let r = promote_memory(&mut c, &ta, g, 0x06, readme_id.clone()).await;
+    assert_eq!(
+        (r.outcome.as_str(), r.refusal_code.as_str()),
+        ("refused", "SUBJECT_CHANGED"),
+        "{r:?}"
+    );
+    assert!(r.refusal_detail.contains("README.md"), "{r:?}");
+
+    // Task B: the bound fact and the prediction are offered; the unbound
+    // repository fact is stale with the revision, as before.
+    let asked = seen.lock().unwrap().len();
+    let tb = task_for(&mut c, &session, g, &root, GOAL_B).await;
+    run(&mut c, &tb, g, rid()).await;
+    let bodies = seen.lock().unwrap().clone();
+    let first = text(&bodies[asked]);
+    assert!(
+        first.contains(BOUND),
+        "the bound fact survives an unrelated commit: {first}"
+    );
+    assert!(
+        !first.contains(UNBOUND),
+        "an unbound repository fact stales with the revision: {first}"
+    );
+    assert!(first.contains(PREDICTED), "{first}");
+    assert!(first.contains("epistemic=PREDICTED"), "{first}");
+    assert!(
+        first.contains(NOTICE),
+        "a prediction says it is one: {first}"
+    );
+    let header_of = |prompt: &str, content: &str| -> String {
+        let at = prompt.find(&format!("> {content}")).expect("the entry");
+        prompt[..at].rsplit("[memory ").next().unwrap().to_owned()
+    };
+    assert!(
+        !header_of(&first, BOUND).contains("PREDICT"),
+        "an observed item carries no prediction mark: {first}"
+    );
+    let query = tool_results(&bodies)
+        .into_iter()
+        .find(|t| t.contains("\"items\""))
+        .unwrap_or_else(|| panic!("the memory.query result: {:#?}", tool_results(&bodies)));
+    assert!(
+        query.contains(BOUND) && query.contains(PREDICTED),
+        "{query}"
+    );
+    assert!(!query.contains("\"stale\""), "{query}");
+    assert!(query.contains("\"epistemic\":\"PREDICTED\""), "{query}");
+    assert!(query.contains("\"trust_tier\":\"USER_STATED\""), "{query}");
+    assert!(
+        query.contains("\"trust_tier\":\"UNVERIFIED\""),
+        "a prediction is never above unverified: {query}"
+    );
+    // The Core's own reference comes first; a model cannot name the task.
+    assert!(query.contains("\"evidence\":[\"task:"), "{query}");
+    assert!(query.contains("\"test:parser::len\"]"), "{query}");
+    assert!(!query.contains("task:forged"), "{query}");
+
+    // Task C, while the bound definition is what it was: its prompt carries
+    // the bound fact and the prediction.
+    let asked = seen.lock().unwrap().len();
+    let tc = task_for(&mut c, &session, g, &root, GOAL_C).await;
+    run(&mut c, &tc, g, rid()).await;
+    let bodies = seen.lock().unwrap().clone();
+    let first = text(&bodies[asked]);
+    assert!(first.contains(BOUND), "{first}");
+    assert!(
+        first.contains(PREDICTED) && first.contains(NOTICE),
+        "{first}"
+    );
+    let results = tool_results(&bodies);
+    // The prediction about src/other.rs was read back for that very path,
+    // and the edit of it was still refused until the file was read.
+    let about = results
+        .iter()
+        .find(|t| t.contains("\"items\""))
+        .expect("the memory.query by path");
+    assert!(
+        about.contains(PREDICTED) && !about.contains(BOUND),
+        "only what is bound to the path: {about}"
+    );
+    let refusals: Vec<&String> = results
+        .iter()
+        .filter(|t| t.contains("HARNESS_RETRIEVAL_REQUIRED"))
+        .collect();
+    assert_eq!(
+        refusals.len(),
+        1,
+        "the edit with only a prediction: {results:#?}"
+    );
+    assert!(refusals[0].contains("src/other.rs"), "{refusals:?}");
+    let evs = task_events(&core, &session, &tc).await;
+    let written: Vec<&str> = evs
+        .iter()
+        .filter(|(_, t, _)| t == "FileChanged")
+        .map(|(_, _, p)| p["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(written, ["src/other.rs"], "one write, after the read");
+    let retrieved: Vec<&str> = evs
+        .iter()
+        .filter(|(_, t, _)| t == "RetrievalRecorded")
+        .filter_map(|(_, _, p)| p["tool_name"].as_str())
+        .collect();
+    assert!(
+        !retrieved.is_empty() && retrieved.iter().all(|t| !t.starts_with("memory.")),
+        "memory writes no retrieval record: {retrieved:?}"
+    );
+    // The file the prediction is about was just rewritten: the last query
+    // names the prediction as stale and still returns the bound fact.
+    let last = results
+        .iter()
+        .rev()
+        .find(|t| t.contains("\"items\""))
+        .unwrap();
+    assert!(
+        last.contains("\"reason\":\"subject_changed:src/other.rs\""),
+        "{last}"
+    );
+    assert!(last.contains(BOUND), "{last}");
+    assert!(!last.contains("subject_changed:src/lib.rs"), "{last}");
+
+    // Outcomes: C is sent back, resumed, then accepted. Its prompts carried
+    // the bound fact and the prediction, and never the unbound fact.
+    let confidence = |v: &modbit_protocol::v1::MemoryList, id: &str| {
+        v.items.iter().find(|i| i.id == id).unwrap().confidence
+    };
+    let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+    let v = memory_list(&mut c, &tc, 0x07).await;
+    assert!(
+        near(confidence(&v, &bound), 0.7) && near(confidence(&v, &predicted), 0.3),
+        "as proposed: {v:?}"
+    );
+    decide(&mut c, &tc, g, (rid(), rid()), "RETURN").await;
+    let v = memory_list(&mut c, &tc, 0x08).await;
+    assert!(
+        near(confidence(&v, &bound), 2.8 / 5.0),
+        "a returned task lowers it: {v:?}"
+    );
+    assert!(near(confidence(&v, &predicted), 1.2 / 5.0), "{v:?}");
+    run(&mut c, &tc, g, rid()).await;
+    decide(&mut c, &tc, g, (rid(), rid()), "ACCEPT").await;
+    let v = memory_list(&mut c, &tc, 0x09).await;
+    assert!(
+        near(confidence(&v, &bound), 3.8 / 6.0),
+        "an accepted task raises it: {v:?}"
+    );
+    assert!(near(confidence(&v, &predicted), 2.2 / 6.0), "{v:?}");
+    assert!(
+        near(confidence(&v, &unbound), 0.5),
+        "an item no prompt carried has no outcome: {v:?}"
+    );
+
+    // The bound definition is edited. The fact about it leaves the prompt
+    // and `memory.query` names it as stale.
+    let lib_before = std::fs::read_to_string(repo.path().join("src/lib.rs")).unwrap();
+    std::fs::write(
+        repo.path().join("src/lib.rs"),
+        lib_before.replace("s.len()", "s.chars().count()"),
+    )
+    .unwrap();
+    git(&["commit", "-q", "-am", "count characters"]);
+    let asked = seen.lock().unwrap().len();
+    let te = task_for(&mut c, &session, g, &root, GOAL_B).await;
+    run(&mut c, &te, g, rid()).await;
+    let bodies = seen.lock().unwrap().clone();
+    let first = text(&bodies[asked]);
+    assert!(
+        !first.contains(BOUND),
+        "a fact about a definition that changed is not in the prompt: {first}"
+    );
+    assert!(!first.contains(PREDICTED), "{first}");
+    let query = tool_results(&bodies)
+        .into_iter()
+        .find(|t| t.contains("\"items\""))
+        .unwrap();
+    assert!(
+        query.contains("\"reason\":\"subject_changed:src/lib.rs#parse\""),
+        "{query}"
+    );
+    assert!(
+        query.contains("\"reason\":\"subject_changed:src/other.rs\""),
+        "{query}"
+    );
+    assert!(
+        !query.contains(&format!("\"content\":\"{BOUND}\"")),
+        "a stale item is named, never returned: {query}"
+    );
+    let before_restart: Vec<(String, String, f32)> = {
+        let mut rows: Vec<_> = v
+            .items
+            .iter()
+            .map(|i| (i.id.clone(), i.status.clone(), i.confidence))
+            .collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    };
+
+    // The store: the kind of claim, the tier and the subject rows, before
+    // and after a rebuild from the log.
+    drop(c);
+    core.kill();
+    let knowledge = |data: &std::path::Path| {
+        let conn = rusqlite::Connection::open(data.join("core/core.db")).unwrap();
+        let mut items: Vec<(String, String, String)> = conn
+            .prepare("SELECT id, epistemic, trust_tier FROM memory_items ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        items.sort();
+        let subjects: Vec<(String, String, String, String)> = conn
+            .prepare("SELECT memory_id, path, symbol, digest FROM memory_subjects ORDER BY memory_id, path, symbol")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        (items, subjects)
+    };
+    let (items, subjects) = knowledge(dir.path());
+    let claim = |id: &str| {
+        items
+            .iter()
+            .find(|(i, _, _)| i == id)
+            .map(|(_, e, t)| (e.as_str(), t.as_str()))
+            .unwrap()
+    };
+    assert_eq!(claim(&bound), ("OBSERVED", "USER_STATED"));
+    assert_eq!(claim(&predicted), ("PREDICTED", "UNVERIFIED"));
+    assert_eq!(claim(&unbound), ("OBSERVED", "USER_STATED"));
+    let sha = |s: &str| hex::encode(sha2::Sha256::digest(s.as_bytes()));
+    let mut want = vec![
+        (
+            bound.clone(),
+            "src/lib.rs".to_owned(),
+            "parse".to_owned(),
+            sha(PARSE),
+        ),
+        (
+            predicted.clone(),
+            "src/other.rs".to_owned(),
+            String::new(),
+            sha(OTHER),
+        ),
+        (
+            readme_id.clone(),
+            "README.md".to_owned(),
+            String::new(),
+            sha("notes\n"),
+        ),
+    ];
+    want.sort();
+    assert_eq!(
+        subjects, want,
+        "the digest is of the definition's own bytes, computed by the Core"
+    );
+    let conn = rusqlite::Connection::open(dir.path().join("core/core.db")).unwrap();
+    conn.execute("UPDATE projection_state SET last_offset = 0", [])
+        .unwrap();
+    drop(conn);
+
+    // The definition gets its bytes back. A restarted Core, rebuilt from
+    // the log, offers the fact again with the confidence its outcome left.
+    std::fs::write(repo.path().join("src/lib.rs"), &lib_before).unwrap();
+    git(&["commit", "-q", "-am", "count bytes again"]);
+    let script2 = vec![
+        plan(&[]),
+        json!({"calls": [{"name": "memory.query", "args": {}}]}),
+        done,
+    ];
+    let (base2, seen2) = scripted_model(script2, None).await;
+    let env2 = [
+        ("MODBIT_OPENAI_BASE_URL", base2.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+    ];
+    let mut core2 = CoreProcess::spawn_with_env(dir.path(), &env2);
+    let mut c2 = core2.client_of(ClientKind::Desktop).await;
+    let g2 = Some(acquire_lease(&mut c2, rid(), session.clone(), "after-restart").await);
+    let td = task_for(&mut c2, &session, g2, &root, GOAL_B).await;
+    let v = memory_list(&mut c2, &td, 0x0A).await;
+    let mut after: Vec<(String, String, f32)> = v
+        .items
+        .iter()
+        .map(|i| (i.id.clone(), i.status.clone(), i.confidence))
+        .collect();
+    after.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        after, before_restart,
+        "ids, states and confidences survive the restart"
+    );
+    run(&mut c2, &td, g2, rid()).await;
+    let bodies = seen2.lock().unwrap().clone();
+    let first = text(&bodies[0]);
+    assert!(
+        first.contains(BOUND),
+        "offered again once its definition is what it was: {first}"
+    );
+    assert!(
+        header_of(&first, BOUND).contains("confidence=0.63"),
+        "{first}"
+    );
+    assert!(
+        !first.contains(PREDICTED),
+        "the file the prediction is about was rewritten: {first}"
+    );
+    let query = tool_results(&bodies)
+        .into_iter()
+        .find(|t| t.contains("\"items\""))
+        .unwrap();
+    assert!(query.contains(BOUND), "{query}");
+    assert!(
+        query.contains("\"reason\":\"subject_changed:src/other.rs\""),
+        "{query}"
+    );
+    assert!(
+        query.contains("\"outcomes\":{\"failures\":1,") && query.contains("\"successes\":1}"),
+        "{query}"
+    );
+    drop(c2);
+    core2.kill();
+    assert_eq!(
+        knowledge(dir.path()),
+        (items, subjects),
+        "the rebuild derives the same rows"
+    );
+    drop(repo);
+}

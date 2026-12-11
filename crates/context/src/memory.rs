@@ -55,6 +55,18 @@ pub struct MemoryCandidate {
     pub validated: bool,
     /// The repository revision it was last validated against.
     pub last_validation_revision: Option<String>,
+    /// The kind of claim (`OBSERVED`, `DERIVED`, `PREDICTED`; REQ-PX-223).
+    #[serde(default)]
+    pub epistemic: String,
+    /// The trust tier (`USER_STATED`, `VERIFIED`, `UNVERIFIED`, `EXTERNAL`).
+    #[serde(default)]
+    pub trust_tier: String,
+    /// What the item is bound to (`path` or `path#symbol`), all current.
+    #[serde(default)]
+    pub subjects: Vec<String>,
+    /// The evidence references the item rests on.
+    #[serde(default)]
+    pub evidence: Vec<String>,
     /// Ranking score from the selection.
     pub score: f32,
     /// Why it was selected.
@@ -82,6 +94,18 @@ pub struct MemoryProvenance {
     pub validated: bool,
     /// Revision it was last validated against.
     pub last_validation_revision: Option<String>,
+    /// The kind of claim (`OBSERVED`, `DERIVED`, `PREDICTED`; REQ-PX-223).
+    #[serde(default)]
+    pub epistemic: String,
+    /// The trust tier (`USER_STATED`, `VERIFIED`, `UNVERIFIED`, `EXTERNAL`).
+    #[serde(default)]
+    pub trust_tier: String,
+    /// What the item is bound to (`path` or `path#symbol`), all current.
+    #[serde(default)]
+    pub subjects: Vec<String>,
+    /// The evidence references the item rests on.
+    #[serde(default)]
+    pub evidence: Vec<String>,
 }
 
 /// One packed entry.
@@ -140,7 +164,7 @@ pub struct MemoryPack {
 /// item and its provenance, and the text. Kept in step with the compiler's
 /// rendering by being derived from the same strings (`render_header`).
 fn render_header(c: &MemoryCandidate) -> String {
-    format!(
+    let header = format!(
         "[memory {} scope={} type={} topic={:?} source={} author={} confidence={:.2} validated={}]",
         &c.memory_id[..c.memory_id.len().min(12)],
         c.scope,
@@ -150,8 +174,22 @@ fn render_header(c: &MemoryCandidate) -> String {
         c.author,
         c.confidence,
         c.validated,
-    )
+    );
+    // A prediction is rendered with a line that says so (REQ-PX-223); the
+    // estimate counts it.
+    if c.epistemic == PREDICTED {
+        format!("{header} epistemic={PREDICTED}\n{PREDICTION_NOTICE}")
+    } else {
+        header
+    }
 }
+
+/// The label of a prediction (`modbit_domain::knowledge::EpistemicStatus`).
+pub const PREDICTED: &str = "PREDICTED";
+
+/// The line every prediction carries in a prompt: it is not repository
+/// state.
+pub const PREDICTION_NOTICE: &str = "(PREDICTION: nobody observed this. It is not the state of the repository; read the code before you rely on it, and it does not count as having read a file.)";
 
 fn clip(text: &str, max_bytes: usize) -> (String, bool) {
     if text.len() <= max_bytes {
@@ -224,6 +262,10 @@ pub fn pack_memory(candidates: &[MemoryCandidate], token_budget: u32) -> MemoryP
                 expires_at_ms: c.expires_at_ms,
                 validated: c.validated,
                 last_validation_revision: c.last_validation_revision.clone(),
+                epistemic: c.epistemic.clone(),
+                trust_tier: c.trust_tier.clone(),
+                subjects: c.subjects.clone(),
+                evidence: c.evidence.clone(),
             },
             reasons: c.reasons.clone(),
             conflicts_with: c.conflicts_with.clone(),
