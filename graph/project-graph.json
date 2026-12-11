@@ -3,7 +3,7 @@
  "product": "Modbit",
  "edition": "V3.3 EPR v1.1",
  "authority_date": "2026-09-05",
- "generated_on": "2026-12-03",
+ "generated_on": "2026-12-10",
  "generator": "tools/build_graph.py",
  "status_vocabulary": [
   "NOT_STARTED",
@@ -40976,9 +40976,21 @@
     "run:40636280892",
     "artifact:evidence/m10/PX-189/ci-run-40636280892.json",
     "commit:398fd685",
-    "artifact:evidence/m10/PX-189/evidence.json"
+    "artifact:evidence/m10/PX-189/evidence.json",
+    "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided",
+    "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was",
+    "artifact:evidence/m10/PX-189/mutation-check-2026-12-10.txt"
    ],
-   "status_changed_on": "2026-10-28T09:36:30Z"
+   "notes": [
+    {
+     "at": "2026-12-09T21:12:49Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction 2026-12-10 (found reconciling for the proposed DR-PX-2026-12-09-023): the producer held its own definition of a verified run and sealed a candidate VERIFIED while its independent review was pending, leaving it so after a BLOCK. The trace's outcome and verification status now come from accounting::derive; a completed run whose request is open for review is held and sealed when the record settles. Real-Core tests and mutation check in evidence/m10/PX-189 (TASK_CARD correction section). Open: task_class, repository_revision and environment_revision are still unfilled; a held trace is lost on a Core restart; CI run and merge commit to be recorded at the seal."
+    }
+   ],
+   "owner_agent": "claude",
+   "status_changed_on": "2026-12-09T21:12:49Z"
   },
   {
    "id": "PX-192",

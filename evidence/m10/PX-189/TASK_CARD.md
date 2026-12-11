@@ -24,3 +24,32 @@
 ## Limitations
 
 - Harness steps (`plan.update`, `task.complete`) are not tool calls and are not trace steps. A run that suspends is not traced until it ends. Graph status cannot move until #156 lands on main (and #155 first).
+
+## Correction 2026-12-10: the trace's outcome is the accounting record's
+
+- Finding (reconciliation for the proposed DR-PX-2026-12-09-023): `trace_of_run` held its own definition of a verified run, the status of the last `VerificationRunRecorded` of any stage read the moment the run ended. A candidate whose completion verification passed and whose acceptance gate required an independent review was sealed `VERIFIED` while the review was pending and stayed `VERIFIED` after the reviewer returned it. The lab's maintainer counts a `VERIFIED` trace as support for a pattern.
+- Classification before: IMPLEMENTED-PARTIAL (evidence semantics). First missing link: the producer did not read `accounting::derive`, the one definition of verified success (EPR-010, docs/27 §11.3).
+- Evidence tier: release-critical (evidence semantics). Owner unchanged: `skills`; no second definition, store or scheduler.
+
+### Built
+
+- `services/modbit-core/src/skills.rs` `trace_of_run`: `outcome` is `VERIFIED` only for a `RunCompleted` whose request record says `verified_success` and `final_outcome == "pass"`; `verification_result` is the record's (`PASSED | FAILED | NO_CHECKS | NOT_RUN`). It also returns whether the request is still open for review.
+- `spawn_trace_producer`: a completed run whose request is open for review is held in memory (at most 64) and looked at again whenever the log moves; it is sealed when the record settles. Beyond the bound a run is sealed as it stands, which is not verified. The producer still only reads.
+
+### Proof (local, macOS arm64; real Core, real socket, real git repositories, real verification engine, real isolated review, real lab; scripted model)
+
+- `services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was`: a run that completes in a repository with no checks is sealed `FAILED` with the record's `NO_CHECKS`; a run whose completion check passed is sealed `VERIFIED` / `PASSED`; in both the trace agrees with `GetRequestOutcome`.
+- `…::px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided` (unix): a risky change makes the gate require an independent review; nothing is sealed while the reviewer is held; after `BLOCK` the one trace is `FAILED`, after `PASS` the one trace is `VERIFIED`; each agrees with the record.
+- Mutation check: `mutation-check-2026-12-10.txt` (the producer as it was on main fails both tests; the second with `nothing is sealed while the review is pending: ["VERIFIED"]`).
+- Re-run: `qual_px_189_…` in `surface_protocol`, `px_214_reviewer_findings`, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked`.
+
+### Not reproduced
+
+- The reading that a run with no verification run at all is sealed `VERIFIED` through the old `verified = true` default: `task.complete` always records a COMPLETION run (`UNKNOWN` when there is nothing to check), and in the reviewed scenario the reviewer's own run left no run-end event, so it never became a trace.
+
+### Remaining gaps
+
+- A trace held for a pending review is lost if the Core restarts before the review ends (the producer starts at the log's tip, as before). A review that never ends keeps its run held.
+- A decision by a person after the trace is sealed does not change the sealed trace.
+- `task_class` is still the constant `agent-run`; `repository_revision` and `environment_revision` are still empty (docs/26).
+- Scripted provider transport; no live-provider leg.

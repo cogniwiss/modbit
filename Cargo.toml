@@ -141,8 +141,8 @@ tokio = { version = "1.53.1", features = ["rt-multi-thread", "net", "io-util", "
 prost-build = "0.14.4"
 prost-types = "0.14.4"
 protox = "0.9.1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tempfile = "3.27.0"
 # Property/fuzz suites (M9.6, docs/52 "Security gates"): dev-only.
 proptest = "1.11"
