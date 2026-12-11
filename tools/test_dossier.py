@@ -843,7 +843,11 @@ class DossierTests(unittest.TestCase):
             pid = "PX-%d" % n
             self.assertEqual(nodes[pid]["milestone"], "M11", pid)
             self.assertEqual(nodes[pid]["release"], "RELEASE_ONE", pid)
-            self.assertEqual(nodes[pid]["status"], "NOT_STARTED", pid)
+            # rows whose delivery has begun walk the lifecycle; every other row is still as it was adopted
+            if n in (220, 223, 232, 236):
+                self.assertIn(nodes[pid]["status"], ("NOT_STARTED", "AUDITING", "IMPLEMENTING", "WIRED", "REAL_TESTING", "E2E_PROVEN", "COMPLETE", "BLOCKED"), pid)
+            else:
+                self.assertEqual(nodes[pid]["status"], "NOT_STARTED", pid)
             self.assertEqual(owners[pid], expected.get(n, "eval-bench"), pid)
             self.assertIn(owners[pid], subsystems, pid)
             self.assertIn((pid, dr), auth, pid)

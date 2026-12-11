@@ -42347,8 +42347,35 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-220",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "REAL_TESTING",
+   "evidence": [],
+   "notes": [
+    {
+     "at": "2026-12-11T09:38:36Z",
+     "from": "NOT_STARTED",
+     "to": "AUDITING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 30c78ef3"
+    },
+    {
+     "at": "2026-12-11T09:38:36Z",
+     "from": "AUDITING",
+     "to": "IMPLEMENTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 30c78ef3"
+    },
+    {
+     "at": "2026-12-11T09:38:36Z",
+     "from": "IMPLEMENTING",
+     "to": "WIRED",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 30c78ef3"
+    },
+    {
+     "at": "2026-12-11T09:38:36Z",
+     "from": "WIRED",
+     "to": "REAL_TESTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 30c78ef3"
+    }
+   ],
+   "status_changed_on": "2026-12-11T09:38:36Z"
   },
   {
    "id": "PX-221",
@@ -42418,8 +42445,35 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-223",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "REAL_TESTING",
+   "evidence": [],
+   "notes": [
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "NOT_STARTED",
+     "to": "AUDITING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as c1ba1403"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "AUDITING",
+     "to": "IMPLEMENTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as c1ba1403"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "IMPLEMENTING",
+     "to": "WIRED",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as c1ba1403"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "WIRED",
+     "to": "REAL_TESTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as c1ba1403"
+    }
+   ],
+   "status_changed_on": "2026-12-11T09:38:37Z"
   },
   {
    "id": "PX-224",
@@ -42625,8 +42679,35 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-232",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "REAL_TESTING",
+   "evidence": [],
+   "notes": [
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "NOT_STARTED",
+     "to": "AUDITING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 390af77a"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "AUDITING",
+     "to": "IMPLEMENTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 390af77a"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "IMPLEMENTING",
+     "to": "WIRED",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 390af77a"
+    },
+    {
+     "at": "2026-12-11T09:38:38Z",
+     "from": "WIRED",
+     "to": "REAL_TESTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as 390af77a"
+    }
+   ],
+   "status_changed_on": "2026-12-11T09:38:38Z"
   },
   {
    "id": "PX-233",
@@ -42716,8 +42797,35 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-236",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "REAL_TESTING",
+   "evidence": [],
+   "notes": [
+    {
+     "at": "2026-12-11T09:38:36Z",
+     "from": "NOT_STARTED",
+     "to": "AUDITING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as a6479ef4"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "AUDITING",
+     "to": "IMPLEMENTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as a6479ef4"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "IMPLEMENTING",
+     "to": "WIRED",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as a6479ef4"
+    },
+    {
+     "at": "2026-12-11T09:38:37Z",
+     "from": "WIRED",
+     "to": "REAL_TESTING",
+     "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as a6479ef4"
+    }
+   ],
+   "status_changed_on": "2026-12-11T09:38:37Z"
   },
   {
    "id": "PX-237",
@@ -48114,8 +48222,13 @@
    "subsystem": "governance",
    "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md",
    "acceptance": "Decision Record, its rows, specification, supersession entries and change record added; implementation audit recorded; full integrity gate passes; the record is accepted by the owner and its status and approval are recorded; no product proof",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "COMPLETE",
+   "evidence": [
+    "artifact:evidence/dossier-px-021/tests.log",
+    "artifact:evidence/dossier-px-021/validation.json",
+    "commit:56f36bd8"
+   ],
+   "status_changed_on": "2026-12-11T09:38:36Z"
   },
   {
    "id": "DR-GOV-2026-10-30-008",

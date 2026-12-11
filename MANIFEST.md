@@ -123,7 +123,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | 95 | `docs/95_EPR_V1_1_DOSSIER_TASK_AND_HANDOFF.md` | EPR v1.1 dossier task and handoff | governance | 10525 | `264069b600baf40d1e54d2f89be7e9804a8b77c0dbf3ddb0a9dca41111582413` |
 | 96 | `docs/96_DOSSIER_GOVERNANCE_MAINTENANCE_TASK_AND_HANDOFF.md` | Dossier governance maintenance task and handoff | governance | 9070 | `af650309e48dd7fd60dd6d286c460ed7c3128a2201964078c7f50aea385bfb8c` |
 | 97 | `docs/97_DOSSIER_MAINTENANCE_LOG.md` | Dossier maintenance log | governance | 157919 | `a13ab7e5b81fd0340fdf940a47c666dfe8d443c00cc26b03c868814b84c9457c` |
-| 98 | `docs/98_BUILD_MANIFEST.md` | Build Manifest | live-state | 15219 | `5d8f301290bd8a59fcebcc089961133b30b5121eafa25e8e3e072b75fd7d3254` |
+| 98 | `docs/98_BUILD_MANIFEST.md` | Build Manifest | live-state | 15219 | `87109a44fc94dbea4582e508349d4a094063ec67152a24d6cdc00c534cdd1934` |
 
 ## Root governing files and tooling
 
@@ -2735,8 +2735,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49321 | `5e599d9e8779ea70945ae32fa2976b44920024d06f499d86784dfb0bcd0af0a5` |
-| `graph/project-graph.json` | project driver graph with live status | 2792940 | `326e336c656f484a25a35224e3fc6e937693bea2bc3287c508378472a764731d` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `aae115dc5c3e5fe989e14e82b3a9299372346df6ff06b5d70aff32ec2b9ba29f` |
+| `graph/project-graph.json` | project driver graph with live status | 2798561 | `f68945e926de78a05f2cc5adc6e701b8676c1f6557cb4e9363fd8194651afa73` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 70304 | `f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |
@@ -2747,7 +2747,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `tools/graph.py` | query/update graph | 46878 | `9ba4620cb77f5ed2982895df236f391510ed7b8ffd5be1bcf5a02712739c2851` |
 | `tools/integration_gate.py` | source patch provenance | 18020 | `413fa4b02d659f391a6abd5740096f45fa9e09417bdaa6f478182a655c520b56` |
 | `tools/support_claims.py` | source patch provenance | 6653 | `0e208c363d38a5f0466bf60a5f3121a7ed60a34c9ad662118d7d1d46bb5bbc00` |
-| `tools/test_dossier.py` | copied-package integration and negative tests | 102286 | `3376c2a6c745d564a37b397109aba0c78f404ca6babfa5e3dda9a6d3fe5a0481` |
+| `tools/test_dossier.py` | copied-package integration and negative tests | 102621 | `1fe910f0268b598dc08c2026d6c92897d23c36b148b0163a8146691affada0e1` |
 
 ## Rename map (V3 flat numbering → V3.1 `docs/`)
 

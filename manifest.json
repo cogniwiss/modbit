@@ -924,7 +924,7 @@
       "section_title": "Live state",
       "title": "Build Manifest",
       "bytes": 15219,
-      "sha256": "5d8f301290bd8a59fcebcc089961133b30b5121eafa25e8e3e072b75fd7d3254"
+      "sha256": "87109a44fc94dbea4582e508349d4a094063ec67152a24d6cdc00c534cdd1934"
     }
   ],
   "root_and_tooling": [
@@ -13960,13 +13960,13 @@
     },
     {
       "path": "graph/PROJECT_GRAPH.md",
-      "bytes": 49321,
-      "sha256": "5e599d9e8779ea70945ae32fa2976b44920024d06f499d86784dfb0bcd0af0a5"
+      "bytes": 49423,
+      "sha256": "aae115dc5c3e5fe989e14e82b3a9299372346df6ff06b5d70aff32ec2b9ba29f"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2792940,
-      "sha256": "326e336c656f484a25a35224e3fc6e937693bea2bc3287c508378472a764731d"
+      "bytes": 2798561,
+      "sha256": "f68945e926de78a05f2cc5adc6e701b8676c1f6557cb4e9363fd8194651afa73"
     },
     {
       "path": "tools/build_graph.py",
@@ -14020,8 +14020,8 @@
     },
     {
       "path": "tools/test_dossier.py",
-      "bytes": 102286,
-      "sha256": "3376c2a6c745d564a37b397109aba0c78f404ca6babfa5e3dda9a6d3fe5a0481"
+      "bytes": 102621,
+      "sha256": "1fe910f0268b598dc08c2026d6c92897d23c36b148b0163a8146691affada0e1"
     }
   ],
   "renames_v3_to_v3_1": {
