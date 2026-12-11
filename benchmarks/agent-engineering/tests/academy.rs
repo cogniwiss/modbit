@@ -815,7 +815,16 @@ fn qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe() {
     let clone = tempfile::tempdir().unwrap();
     git(
         clone.path(),
-        &["clone", "-q", &repo.path().display().to_string(), "."],
+        // A checkout is held to the pinned bytes; Git for Windows would turn
+        // its line endings into others.
+        &[
+            "clone",
+            "-q",
+            "-c",
+            "core.autocrlf=false",
+            &repo.path().display().to_string(),
+            ".",
+        ],
     );
     assert_eq!(
         public::lineage_of(&spec, clone.path()).unwrap(),
