@@ -17,13 +17,15 @@ use crate::server::{Core, wire_id};
 
 type Failure = (String, String);
 
-fn ctx_of(core: &Core, task: &Task, actor: Actor) -> MemoryCtx {
+async fn ctx_of(core: &Core, task: &Task, actor: Actor) -> MemoryCtx {
+    let chain = memory::chain_of(&core.store, core.tenant_id, task, None).await;
     MemoryCtx {
         tenant: core.tenant_id,
         session: task.session_id,
         task: Some(task.task_id),
         actor,
         redactor: core.tools.redactor(),
+        scopes: chain.keys(),
     }
 }
 
@@ -155,7 +157,13 @@ pub(crate) async fn propose(
     if matches!(item.scope, Scope::Repository { .. }) {
         item.last_validation_revision = revision_of(task).await;
     }
-    let done = memory::propose(&core.store, &ctx_of(core, task, actor), item, Some(record)).await?;
+    let done = memory::propose(
+        &core.store,
+        &ctx_of(core, task, actor).await,
+        item,
+        Some(record),
+    )
+    .await?;
     let replayed = done.replayed;
     Ok((
         wire::MemoryProposed {
@@ -198,7 +206,7 @@ pub(crate) async fn promote(
     let revision = revision_of(task).await;
     let outcome = memory::promote(
         &core.store,
-        &ctx_of(core, task, actor),
+        &ctx_of(core, task, actor).await,
         &id,
         revision,
         Some(record),
@@ -282,7 +290,7 @@ pub(crate) async fn edit(
     let revision = revision_of(task).await;
     let done = memory::edit(
         &core.store,
-        &ctx_of(core, task, actor),
+        &ctx_of(core, task, actor).await,
         &id,
         &change,
         revision,
@@ -348,7 +356,7 @@ pub(crate) async fn share(
         .map_err(|e| ("BAD_PAYLOAD".to_owned(), e))?;
     let outcome = memory::share(
         &core.store,
-        &ctx_of(core, task, actor),
+        &ctx_of(core, task, actor).await,
         &id,
         scope,
         Some(record),
@@ -407,7 +415,7 @@ pub(crate) async fn forget(
     let id = resolve_id(core, task, &p.memory_id).await?;
     let done = memory::forget(
         &core.store,
-        &ctx_of(core, task, actor),
+        &ctx_of(core, task, actor).await,
         &id,
         p.supersede,
         Some(record),

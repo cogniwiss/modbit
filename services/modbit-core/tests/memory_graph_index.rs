@@ -2829,6 +2829,134 @@ async fn qual_px_157_each_prompt_that_injects_an_item_counts_once_and_a_restart_
     );
 }
 
+/// PX-188 correction: the list a task sees is its scope chain's, and so is
+/// what it may change. A memory item that lives in another repository's scope
+/// is not in this task's list, and naming it by its full id does not forget,
+/// supersede, edit, promote or share it; nothing is appended and the item's
+/// own repository still sees it as it was. Inside its scope every one of
+/// those still works. The real Core, its real socket and its real store.
+#[tokio::test]
+async fn px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id() {
+    let (_repo_a, root_a) = repo(&[("a.txt", "a\n")]);
+    let (_repo_b, root_b) = repo(&[("b.txt", "b\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    // Repository A: one curated convention and one proposal, both in A's
+    // repository scope.
+    let mut a = Seat::open(&core).await;
+    let ta = a.task(&root_a, "work in repository A").await;
+    let convention = "repository A keeps generated code under gen/";
+    let curated = a
+        .curate(&ta, "repository", "convention", "layout", convention)
+        .await;
+    let proposal = a
+        .propose(
+            &ta,
+            "repository",
+            "convention",
+            "naming",
+            "repository A names its fixtures after the case they cover",
+        )
+        .await
+        .memory_id;
+    let snapshot = |l: &MemoryList| {
+        let mut v: Vec<(String, String, String)> = l
+            .items
+            .iter()
+            .map(|i| (i.id.clone(), i.status.clone(), i.content.clone()))
+            .collect();
+        v.sort();
+        v
+    };
+    let before = snapshot(&a.list(&ta, |_| {}).await);
+    assert!(
+        before
+            .iter()
+            .any(|(i, st, c)| *i == curated && st == "curated" && c == convention)
+            && before
+                .iter()
+                .any(|(i, st, _)| *i == proposal && st == "proposed"),
+        "the premise: A sees its curated item and its proposal: {before:?}"
+    );
+    // Repository B, another session: neither item is in its scopes.
+    let mut b = Seat::open(&core).await;
+    let tb = b.task(&root_b, "work in repository B").await;
+    let seen_from_b = b.list(&tb, |_| {}).await;
+    assert!(
+        seen_from_b
+            .items
+            .iter()
+            .all(|i| i.id != curated && i.id != proposal),
+        "the premise: B's list does not hold A's items: {seen_from_b:?}"
+    );
+    let events_before = memory_events(data.path());
+    // By full id, from B: nothing changes.
+    let deleted = b.forget(&tb, &curated, false).await;
+    assert!(!deleted.changed, "forget from another scope: {deleted:?}");
+    let superseded = b.forget(&tb, &curated, true).await;
+    assert!(
+        !superseded.changed,
+        "supersede from another scope: {superseded:?}"
+    );
+    let edited = b
+        .edit(
+            &tb,
+            EditMemory {
+                task_id: Some(tb.clone()),
+                memory_id: curated.clone(),
+                content: Some("rewritten from repository B".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(
+        (edited.outcome.as_str(), edited.refusal_code.as_str()),
+        ("unknown", "UNKNOWN_MEMORY"),
+        "edit from another scope: {edited:?}"
+    );
+    let promoted = b.promote(&tb, &proposal).await;
+    assert_eq!(
+        (promoted.outcome.as_str(), promoted.refusal_code.as_str()),
+        ("unknown", "UNKNOWN_MEMORY"),
+        "promote from another scope: {promoted:?}"
+    );
+    let shared = b.share(&tb, &curated, "organization").await;
+    assert_eq!(
+        (shared.outcome.as_str(), shared.refusal_code.as_str()),
+        ("unknown", "UNKNOWN_MEMORY"),
+        "share from another scope: {shared:?}"
+    );
+    assert_eq!(
+        memory_events(data.path()),
+        events_before,
+        "nothing was appended"
+    );
+    assert_eq!(
+        snapshot(&a.list(&ta, |_| {}).await),
+        before,
+        "A's items are as they were"
+    );
+    // Inside its own scope each of them still works.
+    let promoted = a.promote(&ta, &proposal).await;
+    assert_eq!(promoted.outcome, "curated", "{promoted:?}");
+    let edited = a
+        .edit(
+            &ta,
+            EditMemory {
+                task_id: Some(ta.clone()),
+                memory_id: curated.clone(),
+                content: Some("repository A keeps generated code under generated/".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+    assert_eq!(edited.outcome, "edited", "{edited:?}");
+    let shared = a.share(&ta, &proposal, "organization").await;
+    assert_eq!(shared.outcome, "shared", "{shared:?}");
+    let forgotten = a.forget(&ta, &edited.new_memory_id, false).await;
+    assert!(forgotten.changed, "{forgotten:?}");
+}
+
 #[tokio::test]
 async fn qual_px_188_a_shared_memory_is_redacted_reaches_the_prompt_and_survives_a_restart() {
     let (_repo, root) = repo(&[("src/lib.rs", "pub fn f() {}\n")]);

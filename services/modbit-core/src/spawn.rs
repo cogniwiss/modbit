@@ -678,6 +678,34 @@ pub(crate) async fn spawn(
             );
             return Err(r);
         }
+        // 4c. REQ-PX-220: a child is not admitted onto a node whose
+        //     dependencies are still open. Its work would start from results
+        //     that do not exist yet; the refusal names them.
+        let open = open_dependencies(&store, parent, &req.spec);
+        if !open.is_empty() {
+            drop(store);
+            let r = refuse(
+                "WORK_DEPENDENCY_OPEN",
+                format!(
+                    "work node `{work_node}` depends on {} not yet done: {}; wait for or settle them, then spawn",
+                    if open.len() == 1 { "a node" } else { "nodes" },
+                    open.join(", ")
+                ),
+                "WORK_GRAPH",
+                vec![],
+            );
+            let (store, ev) = record_refusal(core, &r);
+            let mut store = store.lock().await;
+            let _ = append(
+                &mut store,
+                core,
+                lt,
+                AggregateType::Task,
+                *parent.task_id.as_bytes(),
+                vec![ev],
+            );
+            return Err(r);
+        }
     }
     // 5. Capacity: the child's own run ticket (REQ-EV-0272).
     let agent_id = AgentId::new();
@@ -1306,6 +1334,31 @@ fn apply_work_change(
     // whatever the spawn asked, and the record says why.
     let blocking = graph.blocks_parent(work_node);
     Ok((changed, ready, blocking))
+}
+
+/// REQ-PX-220: the dependencies a spawn names that are not `Done` on the
+/// parent's WorkGraph, as `id (STATUS)`, in the order given.
+fn open_dependencies(
+    store: &modbit_event_store::EventStore,
+    parent: &Task,
+    spec: &SubtaskSpec,
+) -> Vec<String> {
+    let nodes = store.work_nodes(&parent.task_id).unwrap_or_default();
+    spec.depends_on
+        .iter()
+        .filter_map(|d| {
+            let n = nodes.iter().find(|n| &n.id == d)?;
+            (n.status != WorkStatus::Done).then(|| {
+                format!(
+                    "{d} ({})",
+                    serde_json::to_value(n.status)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_owned))
+                        .unwrap_or_default()
+                )
+            })
+        })
+        .collect()
 }
 
 fn work_graph_error_text(e: &modbit_domain::agent::WorkGraphError) -> String {
@@ -2116,6 +2169,18 @@ pub(crate) fn record_result(
         capsule["branch"].as_str().unwrap_or_default().to_owned(),
         child.workspace_root.clone().unwrap_or_default(),
     );
+    // REQ-PX-220: what the delegation cost and whether it was verified, from
+    // the child's own accounting record - the same derivation every other
+    // reader of the record uses - and never from what the child said.
+    let outcome = delegation_outcome(store, core, child);
+    // The node of the parent's WorkGraph this child owns.
+    let work_nodes = store.work_nodes(&parent_task_id).unwrap_or_default();
+    let owned = work_nodes
+        .iter()
+        .find(|n| n.owner == Some(agent_id) && !n.status.is_terminal())
+        .or_else(|| work_nodes.iter().find(|n| n.owner == Some(agent_id)))
+        .cloned();
+    let work_node = owned.as_ref().map(|n| n.id.clone()).unwrap_or_default();
     let result = modbit_domain::agent::SubagentResult {
         agent_id,
         child_task_id: child.task_id,
@@ -2127,9 +2192,19 @@ pub(crate) fn record_result(
         artifacts: artifacts.clone(),
         evidence_refs: evidence_refs.clone(),
         unresolved_risks: unresolved.clone(),
-        proposed_follow_ups: vec![],
+        proposed_follow_ups: state.completion_follow_ups.clone(),
         branch: branch.clone(),
         worktree,
+        outcome: outcome.clone(),
+        work_node: work_node.clone(),
+        expected_artifacts: owned
+            .as_ref()
+            .map(|n| n.expected_artifacts.clone())
+            .unwrap_or_default(),
+        expected_verification: owned
+            .as_ref()
+            .map(|n| n.verification.clone())
+            .unwrap_or_default(),
         candidate_revision: state.candidate_revision.unwrap_or(0),
         // PX-075: a computer-use child's envelope carries its GUI report.
         computer: (capsule["profile"].as_str() == Some(crate::agent_profiles::COMPUTER_USE)).then(
@@ -2162,15 +2237,43 @@ pub(crate) fn record_result(
             agent_id,
             child_task_id: child.task_id,
             status: status.into(),
-            result_ref,
+            result_ref: result_ref.clone(),
             summary: result.summary.clone(),
             artifacts,
             evidence_refs,
             unresolved_risks: unresolved,
             branch,
+            outcome: outcome.clone(),
+            proposed_follow_ups: result.proposed_follow_ups.clone(),
+            work_node: work_node.clone(),
         },
         actor.clone(),
     )];
+    // REQ-PX-220: the child's terminal result settles the node it owns, in
+    // the same append as the envelope, so a restart finds both or neither.
+    if let Some(change) = owned
+        .as_ref()
+        .and_then(|n| settlement(n, status, outcome.as_ref(), &result_ref, end_reason))
+    {
+        let mut graph = modbit_domain::agent::WorkGraph {
+            nodes: work_nodes.clone(),
+        };
+        let plan_version = work_nodes.iter().map(|n| n.plan_version).max().unwrap_or(0);
+        // A node the graph will not close (a dependency reopened since the
+        // spawn) is left as it is: the envelope still carries the outcome.
+        if let Ok(changed) = graph.apply(parent.task_id, plan_version, &[change]) {
+            let ready = graph.ready().iter().map(|n| n.id.clone()).collect();
+            events.push(typed(
+                "WorkNodesChanged",
+                &TaskEvent::WorkNodesChanged {
+                    plan_version,
+                    changed,
+                    ready,
+                },
+                actor.clone(),
+            ));
+        }
+    }
     if let Some(from) = node_status {
         let from: AgentStatus =
             serde_json::from_value(serde_json::Value::String(from)).unwrap_or(AgentStatus::Running);
@@ -2203,6 +2306,85 @@ pub(crate) fn record_result(
         *parent.task_id.as_bytes(),
         events,
     );
+}
+
+/// REQ-PX-220: the delegation's measured outcome, from the child's own
+/// accounting record as it stands when its run has ended.
+fn delegation_outcome(
+    store: &modbit_event_store::EventStore,
+    core: &Core,
+    child: &Task,
+) -> Option<modbit_domain::agent::DelegationOutcome> {
+    let record = crate::accounting::derive(store, core.tenant_id, child.task_id, None)?;
+    let (r, c) = (&record.request, &record.cost);
+    Some(modbit_domain::agent::DelegationOutcome {
+        accounting_version: record.accounting_version.clone(),
+        currency: c.currency.clone(),
+        scale: c.scale,
+        cost_minor: c.total_minor,
+        subtree_minor: c.subtree_minor,
+        cost_complete: c.subtree_complete,
+        input_tokens: c.input_tokens,
+        output_tokens: c.output_tokens,
+        wall_clock_ms: c.wall_clock_ms,
+        verification: r.verification.clone(),
+        verified: r.verified_success && r.final_outcome == "pass",
+        first_pass: r.first_pass_success,
+        final_outcome: r.final_outcome.clone(),
+        review_pending: r.review_pending,
+        repair_turns: r.repair_turns,
+    })
+}
+
+/// REQ-PX-220: how a child's terminal result settles the work node it owns.
+/// `Done` only when the accounting record says the request was verified; a
+/// child that failed marks the node `Failed`; a child that completed without
+/// a verified outcome, or was cancelled, leaves it `Blocked` with the reason,
+/// for the parent to decide. A child that is waiting or parked settles
+/// nothing. The envelope is the node's evidence in every case.
+fn settlement(
+    node: &modbit_domain::agent::WorkNode,
+    status: &str,
+    outcome: Option<&modbit_domain::agent::DelegationOutcome>,
+    result_ref: &str,
+    end_reason: &str,
+) -> Option<WorkNodeChange> {
+    if node.status.is_terminal() {
+        return None;
+    }
+    let (to, blockers) = match status {
+        "COMPLETED"
+            if outcome.is_some_and(modbit_domain::agent::DelegationOutcome::settles_done) =>
+        {
+            (WorkStatus::Done, vec![])
+        }
+        "COMPLETED" => (
+            WorkStatus::Blocked,
+            vec![format!(
+                "the child completed without a verified outcome (verification {})",
+                outcome.map_or("NOT_RECORDED", |o| o.verification.as_str())
+            )],
+        ),
+        "FAILED" => (
+            WorkStatus::Failed,
+            vec![format!("the child failed: {end_reason}")],
+        ),
+        "CANCELLED" => (
+            WorkStatus::Blocked,
+            vec![format!("the child was cancelled: {end_reason}")],
+        ),
+        _ => return None,
+    };
+    Some(WorkNodeChange {
+        id: node.id.clone(),
+        title: None,
+        depends_on: None,
+        status: Some(to),
+        expected_artifacts: None,
+        verification: None,
+        evidence_refs: vec![format!("result:{result_ref}")],
+        blockers: Some(blockers),
+    })
 }
 
 /// What the parent's repository knows, from the Core's exact index, the

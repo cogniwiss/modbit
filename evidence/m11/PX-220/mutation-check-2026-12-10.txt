@@ -1,0 +1,41 @@
+PX-220 mutation check, 2026-12-10, macOS arm64, real modbit-core process (services/modbit-core/tests/px_220_delegation_outcome.rs)
+
+=== BASELINE (the change)
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.19s
+exit=0
+
+=== MUTATION verdict-from-status: settlement closes the node of any COMPLETED child that has an outcome, whatever its accounting record says
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... FAILED
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.45s
+thread 'qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned' (24428403) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:623:5:
+assertion `left == right` failed: an unverified child does not close its node: Object {
+exit=101 (KILLED)
+note: this mutation SURVIVED the first version of the suite. A child whose check fails, and a child in a repository with no check, never reach COMPLETED on the real Core (their completion is refused), so those cases cannot tell the two rules apart. The case that can is a child that ends COMPLETED while an independent review of its candidate is under way; the third test was added for it.
+
+=== MUTATION no-dependency-gate: a spawn is admitted onto a node whose dependency is open
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+
+failures:
+
+--
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (24335768) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:278:5:
+assertion `left == right` failed: [
+    "\"WorkNodesChanged\" {\"changed\":[{\"attempts\":1,\"blockers\":[],\"depends_on\":[],\"evidence_refs\":[],\"expected_artifacts\":[\"src/a/a.txt\"],\"id\":\"wa\",\"owner\":\"01a25ede-0617-79a2-9ae1-c7e501a57c69\",\"plan_version\":0,\"status\":\"ACTIVE\",\"task_id\":\"32323232-3232-3232-3232-323232323232\",\"title\":\"create src/a/a.txt\",\"verification\":\"the repository check passes\"}],\"eve
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.20s
+exit=101 (KILLED)
+=== MUTATION cost-not-from-total: the envelope's cost is not the record's total
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+
+failures:
+
+--
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (24354702) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:299:9:
+assertion `left == right` failed: wa: cost
+{"accounting_version":"request-accounting/1","cost_complete":true,"cost_minor":0,"currency":"USD","final_outcome":"pass","first_pass":true,"input_tokens":4589,"output_tokens":93,"repair_turns":0,"review_pending":false,"scale":2,"subtree_minor":238,"verification":"PASSED","verified":true,"wall_clock_ms":1639}
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.49s
+exit=101 (KILLED)
