@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tokio::sync::{Mutex, mpsc, watch};
 
+use crate::leftover::ProcessIdentity;
 use crate::seglog::{self, ReadOutcome, SegLog, TAG_PTY, TAG_STDERR, TAG_STDOUT};
 
 /// Largest output frame sent to a client (REQ-EV-0108).
@@ -146,6 +147,9 @@ struct Session {
     /// the root of the tree whose listening sockets `ListServices` reports
     /// (PX-132).
     pid: AtomicU32,
+    /// That process, as a later broker can recognize it: kept in the metadata
+    /// so one this broker dies without ending is ended by the next.
+    process: std::sync::Mutex<Option<ProcessIdentity>>,
 }
 
 /// What survives a broker restart beside the output log (M4.5).
@@ -171,6 +175,9 @@ struct SessionMeta {
     rows: u32,
     #[serde(default)]
     cols: u32,
+    /// The process the session started (absent before one is running).
+    #[serde(default)]
+    process: Option<ProcessIdentity>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -294,6 +301,7 @@ impl Session {
             pty: self.pty.load(Ordering::SeqCst),
             rows: self.rows.load(Ordering::SeqCst),
             cols: self.cols.load(Ordering::SeqCst),
+            process: self.process.lock().expect("process").clone(),
         };
         let tmp = self.meta_path.with_extension("json.tmp");
         if let Ok(bytes) = serde_json::to_vec(&meta)
@@ -301,6 +309,13 @@ impl Session {
         {
             let _ = std::fs::rename(&tmp, &self.meta_path);
         }
+    }
+
+    /// Record the process just started, durably.
+    async fn started(&self, pid: u32) {
+        self.pid.store(pid, Ordering::SeqCst);
+        *self.process.lock().expect("process") = ProcessIdentity::of(pid);
+        self.write_meta().await;
     }
 
     fn status(&self) -> &'static str {
@@ -449,6 +464,8 @@ impl Default for Limits {
 pub struct Config {
     pub data_dir: PathBuf,
     pub orphan_grace: Option<Duration>,
+    /// Notified when the Core this broker is tethered to is gone.
+    pub tether_lost: Arc<tokio::sync::Notify>,
     /// The content-addressed object store `output_ref`s are sealed into
     /// (the Core's own store when the Core starts the broker).
     pub object_dir: PathBuf,
@@ -478,8 +495,15 @@ impl Drop for ClientGuard {
 /// Rebuild the sessions a previous broker left on disk (M4.5, docs/54 fault
 /// 12): every session with a log and metadata comes back — replayable from
 /// its durable log by cursor; one that was still running when the previous
-/// broker died is LOST (its process is gone, its exit unknown).
-fn load_sessions(data_dir: &Path, object_dir: &Path, limits: &Limits) -> Vec<Arc<Session>> {
+/// broker died is LOST (its exit unknown). Its process may have outlived that
+/// broker; with no broker to read its output or cancel it, it is ended here,
+/// when this is the `only` broker on the directory.
+fn load_sessions(
+    data_dir: &Path,
+    object_dir: &Path,
+    limits: &Limits,
+    only: bool,
+) -> Vec<Arc<Session>> {
     let dir = data_dir.join("sessions");
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -522,6 +546,19 @@ fn load_sessions(data_dir: &Path, object_dir: &Path, limits: &Limits) -> Vec<Arc
                 sandbox_denied: x.sandbox_denied.as_ref().map(DeniedMeta::wire),
             },
             None => {
+                #[cfg(unix)]
+                if only
+                    && let Some(p) = &meta.process
+                    && p.is_running()
+                {
+                    eprintln!(
+                        "modbit-execd: session {}: ending process {} a previous broker left running",
+                        meta.id, p.pid
+                    );
+                    kill_group(p.pid);
+                }
+                #[cfg(not(unix))]
+                let _ = only;
                 // The process is gone with the previous broker: seal what the
                 // log holds so the OutputRef and the replay still work.
                 let (segments, _) = log.snapshot();
@@ -575,6 +612,7 @@ fn load_sessions(data_dir: &Path, object_dir: &Path, limits: &Limits) -> Vec<Arc
             lease: std::sync::Mutex::new(None),
             replay_window_bytes: limits.replay_window_bytes,
             pid: AtomicU32::new(0),
+            process: std::sync::Mutex::new(None),
         });
         out.push(session);
     }
@@ -599,13 +637,48 @@ fn write_owner_only(path: &Path, content: &str) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
-/// Run until the listener fails, Ctrl-C, or — with an orphan grace — until
+/// Hold the data directory for this broker's life; `false` when another live
+/// broker holds it (or the file system cannot say).
+fn hold_data_dir(data_dir: &Path) -> bool {
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(data_dir.join("execd.lock"))
+    else {
+        return false;
+    };
+    let held = file.try_lock().is_ok();
+    // Dropping the handle would release the lock.
+    std::mem::forget(file);
+    held
+}
+
+/// Ctrl-C, or the termination signal.
+async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+            .expect("SIGTERM handler");
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = term.recv() => {}
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+/// Run until the listener fails, a shutdown signal, the tethered Core is gone, or — with an orphan grace — until
 /// no Core has been connected for that long (docs/54 fault 11: a process
 /// outlives a client disconnect, but not forever without an owner).
 pub async fn run(config: Config) -> Result<()> {
     let Config {
         data_dir,
         orphan_grace,
+        tether_lost,
         object_dir,
         mut limits,
     } = config;
@@ -618,7 +691,8 @@ pub async fn run(config: Config) -> Result<()> {
         Endpoint::for_dir(&data_dir.join("execd"), &nonce).context("choosing endpoint")?;
     let mut sessions = HashMap::new();
     let mut by_request = HashMap::new();
-    for s in load_sessions(&data_dir, &object_dir, &limits) {
+    let only = hold_data_dir(&data_dir);
+    for s in load_sessions(&data_dir, &object_dir, &limits, only) {
         by_request.insert(s.request_id.clone(), s.id.clone());
         sessions.insert(s.id.clone(), s);
     }
@@ -654,7 +728,7 @@ pub async fn run(config: Config) -> Result<()> {
     if recovered > 0 {
         eprintln!("modbit-execd: recovered {recovered} durable session(s) from disk");
     }
-    let shutdown = tokio::signal::ctrl_c();
+    let shutdown = shutdown_signal();
     tokio::pin!(shutdown);
     let grace = async {
         let Some(grace) = orphan_grace else {
@@ -686,7 +760,8 @@ pub async fn run(config: Config) -> Result<()> {
                     }
                 });
             }
-            _ = &mut shutdown => break,
+            () = &mut shutdown => break,
+            () = tether_lost.notified() => break,
             () = &mut grace => {
                 eprintln!("modbit-execd: no Core connected for the orphan grace; stopping");
                 break;
@@ -1813,6 +1888,7 @@ impl Broker {
             lease: std::sync::Mutex::new(None),
             replay_window_bytes: self.limits.replay_window_bytes,
             pid: AtomicU32::new(0),
+            process: std::sync::Mutex::new(None),
         });
         session.write_meta().await;
         self.sessions
@@ -1891,7 +1967,7 @@ impl Broker {
         let mut child = cmd
             .spawn()
             .with_context(|| format!("spawning {:?}", req.argv))?;
-        s.pid.store(child.id().unwrap_or(0), Ordering::SeqCst);
+        s.started(child.id().unwrap_or(0)).await;
         // Confine the tree this command is about to start (WIN-04): on
         // Windows every descendant dies with the session, by an explicit
         // terminate or by the kernel when the job handle closes; on Unix the
@@ -2066,8 +2142,7 @@ impl Broker {
             .spawn_command(cmd)
             .map_err(|e| anyhow::anyhow!("spawn pty: {e}"))?;
         drop(pair.slave);
-        s.pid
-            .store(child.process_id().unwrap_or(0), Ordering::SeqCst);
+        s.started(child.process_id().unwrap_or(0)).await;
         // The ConPTY child's tree is confined exactly like a piped one:
         // a shell started under a PTY forks freely, and only the job ends
         // what it started on Windows (WIN-04; the Unix arm killpg's the

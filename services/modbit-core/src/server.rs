@@ -183,6 +183,7 @@ pub async fn run_as(
     data_dir: PathBuf,
     idle_exit_secs: Option<u64>,
     tenant: Option<TenantId>,
+    tether_lost: Arc<tokio::sync::Notify>,
 ) -> Result<()> {
     let tenant_id = tenant.unwrap_or_else(|| TenantId::from_bytes([0xA1; 16]));
     std::fs::create_dir_all(&data_dir)?;
@@ -464,12 +465,16 @@ pub async fn run_as(
                 }
             }
             _ = &mut shutdown => break,
+            () = tether_lost.notified() => break,
         }
     }
     listener.cleanup();
     // M9.4: every pooled external server is stopped with the Core, so a
     // stopping Core leaves no MCP child process behind.
-    core.tools.mcp.shutdown().await;
+    // A server still starting holds its entry, so the wait is bounded: what is
+    // left is killed as the runtime drops it.
+    let _ =
+        tokio::time::timeout(std::time::Duration::from_secs(1), core.tools.mcp.shutdown()).await;
     let _ = std::fs::remove_file(&ready_path);
     Ok(())
 }

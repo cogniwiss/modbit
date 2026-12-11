@@ -8,7 +8,7 @@
   "counts": {
     "docs": 97,
     "root_and_tooling": 2619,
-    "docs_bytes": 2489843
+    "docs_bytes": 2490280
   },
   "sections": [
     {
@@ -230,8 +230,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Terminal, Execution Router, and Sandbox Architecture",
-      "bytes": 30764,
-      "sha256": "7373d4480d7ff4165b57db3204cb2df9eb13d3df2050471f6838af1a67329f4f"
+      "bytes": 31201,
+      "sha256": "d293f396172ff507ed49f48f1bb963891e9f8da91b83541e192196afb1fffc47"
     },
     {
       "path": "docs/22_BROWSER_AND_COMPUTER_USE.md",

@@ -54,6 +54,17 @@ impl Execd {
 
 impl Drop for Execd {
     fn drop(&mut self) {
+        // A shutdown, not a kill: the broker ends its sessions' processes.
+        let _ = Command::new("kill")
+            .arg(self.child.id().to_string())
+            .status();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }

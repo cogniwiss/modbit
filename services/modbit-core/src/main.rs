@@ -201,6 +201,9 @@ fn offline_command() -> Option<ExitCode> {
 /// Stack of each runtime worker thread (see `main`).
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// How long a Core whose supervising client is gone may take to stop.
+const UNTETHERED_STOP_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
+
 fn main() -> ExitCode {
     // PX-148: before any thread, store or key. A protection that cannot be set
     // is said so, not skipped.
@@ -252,38 +255,27 @@ fn main() -> ExitCode {
     // Parent tether (docs/33 one Core per profile): a supervising client holds
     // our stdin; EOF means the client is gone and this Core must not outlive
     // it, or its singleton lock would refuse the client's next Core.
+    let tether_lost = std::sync::Arc::new(tokio::sync::Notify::new());
     if tether_stdin {
-        std::thread::spawn(|| {
+        let lost = std::sync::Arc::clone(&tether_lost);
+        std::thread::spawn(move || {
             use std::io::Read;
             let mut sink = [0u8; 64];
             let mut stdin = std::io::stdin();
             while matches!(stdin.read(&mut sink), Ok(n) if n > 0) {}
-            // Windows: the client's pipes are gone with it, and `eprintln!` panics on a dead stderr, which
-            // would end this thread without the exit. (Unix keeps `eprintln!`: there the orphaned Core is
-            // reclaimed by the next Core as a crashed one, `orphaned_tethered_core`.)
-            #[cfg(windows)]
-            {
-                use std::io::Write;
-                let _ = writeln!(
-                    std::io::stderr(),
-                    "modbit-core: supervising client closed its pipe; exiting"
-                );
-            }
-            #[cfg(not(windows))]
-            eprintln!("modbit-core: supervising client closed its pipe; exiting");
-            std::process::exit(0);
+            stop_untethered(&lost, "supervising client closed its pipe");
         });
         // Second tether, independent of pipes: when the supervising parent
         // dies this process is re-parented, and it must not hold the profile.
         #[cfg(unix)]
         {
             let parent = std::os::unix::process::parent_id();
+            let lost = std::sync::Arc::clone(&tether_lost);
             std::thread::spawn(move || {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     if std::os::unix::process::parent_id() != parent {
-                        eprintln!("modbit-core: supervising parent is gone; exiting");
-                        std::process::exit(0);
+                        stop_untethered(&lost, "supervising parent is gone");
                     }
                 }
             });
@@ -309,7 +301,12 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let code = match rt.block_on(server::run_as(data_dir, idle_exit_secs, tenant)) {
+    let code = match rt.block_on(server::run_as(
+        data_dir,
+        idle_exit_secs,
+        tenant,
+        tether_lost,
+    )) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("modbit-core: {e:#}");
@@ -321,4 +318,17 @@ fn main() -> ExitCode {
     // in flight is worth waiting for once the serve loop has ended.
     rt.shutdown_timeout(std::time::Duration::from_millis(500));
     code
+}
+
+/// The supervising client is gone: end the serve loop, which stops what this
+/// Core started (its MCP servers). The exit after the bound is for a Core that
+/// cannot end it, and must not hold the profile.
+fn stop_untethered(lost: &tokio::sync::Notify, why: &str) -> ! {
+    use std::io::Write;
+    lost.notify_one();
+    // The client's pipes may be gone with it, and `eprintln!` panics on a dead
+    // stderr, which would end this thread without the exit.
+    let _ = writeln!(std::io::stderr(), "modbit-core: {why}; exiting");
+    std::thread::sleep(UNTETHERED_STOP_BOUND);
+    std::process::exit(0);
 }
