@@ -256,7 +256,9 @@ jobs:
   desktop-e2e:
     name: desktop E2E — real Electron app against real modbit-core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # Windows runs the suite in about 75 minutes on a good day (69 on
+    # 2026-12-03) and was cut off, every test passing, at the 75-minute mark.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 75 }}
     strategy:
       fail-fast: false
       matrix:
