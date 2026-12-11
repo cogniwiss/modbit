@@ -2968,8 +2968,8 @@ fn projection(
     });
     tools.push(ToolProjection {
         name: COMPLETE_TOOL.into(),
-        description: "Propose completion with a self-review: summary, findings (unresolved ones block completion), verification evidence.".into(),
-        input_schema: serde_json::json!({"type":"object","properties":{"summary":{"type":"string"},"self_review":{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"resolved":{"type":"boolean"}},"required":["text","resolved"]}},"verification":{"type":"array","items":{"type":"string"}}},"required":["findings"]}},"required":["summary","self_review"]}),
+        description: "Propose completion with a self-review: summary, findings (unresolved ones block completion), verification evidence; follow_ups names work you propose but did not do.".into(),
+        input_schema: serde_json::json!({"type":"object","properties":{"summary":{"type":"string"},"follow_ups":{"type":"array","items":{"type":"string"}},"self_review":{"type":"object","properties":{"findings":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"resolved":{"type":"boolean"}},"required":["text","resolved"]}},"verification":{"type":"array","items":{"type":"string"}}},"required":["findings"]}},"required":["summary","self_review"]}),
     });
     tools.push(ToolProjection {
         name: REPAIR_TOOL.into(),
@@ -9558,6 +9558,11 @@ async fn unverified_visual_fallbacks(core: &Core, task_id: TaskId) -> Vec<String
     out
 }
 
+/// REQ-PX-220: the bound on follow-ups one completion may propose.
+const MAX_FOLLOW_UPS: usize = 8;
+/// REQ-PX-220: the bound on one proposed follow-up, characters.
+const MAX_FOLLOW_UP_CHARS: usize = 400;
+
 async fn handle_complete(
     core: &Core,
     task: &Task,
@@ -9733,6 +9738,20 @@ async fn handle_complete(
     };
     if verdict.is_ok() {
         state.completion_summary = v["summary"].as_str().map(str::to_owned);
+        // REQ-PX-220: what the agent proposes but did not do, bounded; a
+        // subagent's result envelope carries it to its parent.
+        state.completion_follow_ups = v["follow_ups"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .take(MAX_FOLLOW_UPS)
+                    .map(|s| s.chars().take(MAX_FOLLOW_UP_CHARS).collect())
+                    .collect()
+            })
+            .unwrap_or_default();
     }
     match verdict {
         Ok(()) => (
