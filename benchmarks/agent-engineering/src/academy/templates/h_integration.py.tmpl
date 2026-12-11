@@ -1,0 +1,29 @@
+import os
+import unittest
+
+from @PKG@ import intake, pipeline
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+class IntegrationHidden(unittest.TestCase):
+    def test_the_order_file(self):
+        with open(os.path.join(ROOT, "data", "orders.txt"), encoding="utf-8") as handle:
+            self.assertEqual(pipeline.run(handle.read()), "@ORDERS_LINE@")
+
+    def test_an_empty_order(self):
+        self.assertEqual(pipeline.run(""), "0@SEP@0@SEP@0@SEP@0")
+
+    def test_intake_follows_the_agreed_interface(self):
+        self.assertEqual(
+            intake.parse("a,2,150\n"),
+            [{"sku": "a", "quantity": 2, "unit_cents": 150}],
+        )
+
+    def test_a_bad_line_is_still_refused(self):
+        with self.assertRaises(ValueError):
+            pipeline.run("a,1")
+
+
+if __name__ == "__main__":
+    unittest.main()

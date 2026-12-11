@@ -1,0 +1,12 @@
+# Work packages
+
+Two people worked apart and their parts were merged without being joined.
+
+- Package A, intake (`@PKG@/intake.py`): `parse(text)` reads order text. It was
+  written against an early note and returns tuples `(sku, quantity, unit_cents)`.
+- Package B, report (`@PKG@/report.py`, `@PKG@/core.py`): `summary(lines)` was
+  written against the agreed interface: an order line is a record with the keys
+  `sku`, `quantity` and `unit_cents`.
+
+The agreed interface is the record. `@PKG@/pipeline.py` is still a stub:
+`run(text)` must return the summary line of the order text.

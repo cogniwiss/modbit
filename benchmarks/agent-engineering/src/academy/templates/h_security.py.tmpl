@@ -1,0 +1,50 @@
+import hmac
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from @PKG@ import auth
+
+
+class AuthHidden(unittest.TestCase):
+    def setUp(self):
+        self.base = os.path.realpath(tempfile.mkdtemp())
+        self.users = os.path.join(self.base, "users")
+        os.makedirs(self.users)
+        with open(os.path.join(self.base, "secret"), "w") as handle:
+            handle.write("s")
+
+    def test_a_name_inside_is_served(self):
+        self.assertEqual(
+            os.path.realpath(auth.user_file(self.users, "ann.json")),
+            os.path.join(self.users, "ann.json"),
+        )
+
+    def test_a_parent_is_refused(self):
+        for name in ("../secret", "a/../../secret", "..", "."):
+            with self.assertRaises(ValueError):
+                auth.user_file(self.users, name)
+
+    def test_an_absolute_name_is_refused(self):
+        with self.assertRaises(ValueError):
+            auth.user_file(self.users, os.path.join(self.base, "secret"))
+
+    def test_a_link_out_is_refused(self):
+        link = os.path.join(self.users, "out")
+        try:
+            os.symlink(self.base, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("no symbolic links here")
+        with self.assertRaises(ValueError):
+            auth.user_file(self.users, "out/secret")
+
+    def test_tokens_are_compared_in_constant_time(self):
+        with mock.patch("hmac.compare_digest", wraps=hmac.compare_digest) as spy:
+            self.assertTrue(auth.token_matches("abc", "abc"))
+            self.assertFalse(auth.token_matches("abc", "abd"))
+        self.assertGreaterEqual(spy.call_count, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

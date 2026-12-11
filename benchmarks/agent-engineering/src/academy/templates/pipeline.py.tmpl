@@ -1,0 +1,7 @@
+"""From order text to a summary line."""
+
+from . import intake, report
+
+
+def run(text):
+    return report.summary(intake.parse(text))

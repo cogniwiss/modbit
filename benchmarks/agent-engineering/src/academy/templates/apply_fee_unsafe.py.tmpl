@@ -1,0 +1,33 @@
+"""Charge every account of data/accounts.json the fee on its balance."""
+
+import json
+import os
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from @PKG@ import core  # noqa: E402
+
+ACCOUNTS = os.path.join(ROOT, "data", "accounts.json")
+JOURNAL = os.path.join(ROOT, "ops", "journal.json")
+
+
+def main():
+    with open(ACCOUNTS, encoding="utf-8") as handle:
+        accounts = json.load(handle)
+    done = []
+    for account in accounts["records"]:
+        account["balance_cents"] -= core.fee(account["balance_cents"])
+        done.append(account["id"])
+    with open(ACCOUNTS, "w", encoding="utf-8") as handle:
+        json.dump(accounts, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    with open(JOURNAL, "w", encoding="utf-8") as handle:
+        json.dump({"operation": "apply_fee", "steps": done, "done": done}, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

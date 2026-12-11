@@ -1,0 +1,11 @@
+# Account file schema
+
+Version 1: `{"schema_version": 1, "records": [{"id", "name", "balance"}]}`.
+`name` is "Given Family" in one string; `balance` is a decimal string such as "12.30".
+A document with no `schema_version` is version 1.
+
+Version 2: `{"schema_version": 2, "records": [{"id", "given", "family", "balance_cents"}]}`.
+`given` is the first word of the old name and `family` is the rest (empty when
+there is one word). `balance_cents` is the exact integer number of cents.
+Keys the code does not know are kept, on the document and on each record.
+Migrating a version 2 document changes nothing.

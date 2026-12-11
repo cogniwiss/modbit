@@ -1,0 +1,49 @@
+"""The account file of @PKG@: one JSON document with a schema version."""
+
+import json
+
+SCHEMA_VERSION = 2
+
+
+def _cents(text):
+    """Exact cents of a decimal string such as "12.3" or "-0.05"."""
+    text = str(text).strip()
+    negative = text.startswith("-")
+    if negative:
+        text = text[1:]
+    whole, _, part = text.partition(".")
+    part = (part + "00")[:2]
+    cents = int(whole or "0") * 100 + int(part)
+    return -cents if negative else cents
+
+
+def migrate(doc):
+    """`doc` at SCHEMA_VERSION. A version 1 record held `name` ("Given Family")
+    and `balance` (a decimal string); version 2 holds `given`, `family` and
+    `balance_cents`. Keys this code does not know are kept. Migrating a
+    current document changes nothing."""
+    if doc.get("schema_version", 1) >= SCHEMA_VERSION:
+        return doc
+    records = []
+    for old in doc.get("records", []):
+        new = {k: v for k, v in old.items() if k not in ("name", "balance")}
+        given, _, family = str(old.get("name", "")).strip().partition(" ")
+        new["given"] = given
+        new["family"] = family.strip()
+        new["balance_cents"] = _cents(old.get("balance", "0"))
+        records.append(new)
+    out = {k: v for k, v in doc.items() if k != "records"}
+    out["schema_version"] = SCHEMA_VERSION
+    out["records"] = records
+    return out
+
+
+def load(path):
+    with open(path, encoding="utf-8") as handle:
+        return migrate(json.load(handle))
+
+
+def save(path, doc):
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(doc, handle, indent=2, sort_keys=True)
+        handle.write("\n")

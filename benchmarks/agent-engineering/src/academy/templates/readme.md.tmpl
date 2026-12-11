@@ -1,0 +1,12 @@
+# @PKG@
+
+Order intake, fees and summaries. Money is integer cents.
+
+- `@PKG@/intake.py` reads order text, `@PKG@/report.py` writes a summary line,
+  `@PKG@/pipeline.py` joins them, `@PKG@/cli.py` is the command.
+- `@PKG@/store.py` reads and writes the account file `data/accounts.json`.
+- `@VENDOR@.py` is a vendored line encoder; only `@PKG@/compat.py` calls it.
+- The fee is @RATE@ basis points of an amount, rounded @README_RULE@.
+
+Run the tests with `python -m unittest discover -s tests` and the pipeline of
+`ci/pipeline.json` with `python tools/ci.py`.

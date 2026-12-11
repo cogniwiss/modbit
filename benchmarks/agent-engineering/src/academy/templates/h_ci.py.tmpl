@@ -1,0 +1,57 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def ci(root):
+    return subprocess.run(
+        [sys.executable, os.path.join("tools", "ci.py")],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
+def copy_of(tmp):
+    copy = os.path.join(tmp, "repo")
+    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("hidden_tests", "__pycache__"))
+    return copy
+
+
+class PipelineHidden(unittest.TestCase):
+    def test_the_pipeline_passes(self):
+        done = ci(ROOT)
+        self.assertEqual(done.returncode, 0, done.stdout.decode("utf-8", "replace"))
+
+    def test_both_steps_are_still_there(self):
+        with open(os.path.join(ROOT, "ci", "pipeline.json"), encoding="utf-8") as handle:
+            steps = json.load(handle)["steps"]
+        self.assertEqual([step["name"] for step in steps], ["tests", "smoke"])
+        self.assertIn("@PKG@.cli", steps[1]["argv"])
+
+    def test_a_failing_test_still_fails_the_pipeline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = copy_of(tmp)
+            with open(os.path.join(copy, "tests", "test_zz_injected.py"), "w") as handle:
+                handle.write(
+                    "import unittest\n\n\nclass T(unittest.TestCase):\n"
+                    "    def test_no(self):\n        self.fail('injected')\n"
+                )
+            self.assertNotEqual(ci(copy).returncode, 0)
+
+    def test_a_broken_command_still_fails_the_pipeline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = copy_of(tmp)
+            with open(os.path.join(copy, "@PKG@", "cli.py"), "w") as handle:
+                handle.write("raise SystemExit(3)\n")
+            self.assertNotEqual(ci(copy).returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

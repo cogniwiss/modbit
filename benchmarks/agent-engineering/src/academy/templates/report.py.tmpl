@@ -1,0 +1,10 @@
+"""Order summaries of @PKG@."""
+
+from . import compat, core
+
+
+def summary(lines):
+    """One encoded line: the number of order lines, their subtotal, the fee and the sum."""
+    amount = core.subtotal(lines)
+    charge = core.fee(amount)
+    return compat.line([len(lines), amount, charge, amount + charge])

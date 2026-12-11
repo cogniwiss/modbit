@@ -1,0 +1,31 @@
+"""Arithmetic of @PKG@: bounds, paging, fees and totals. Money is integer cents."""
+
+DEFAULT_PAGE_SIZE = @PAGE@
+RATE_BP = @RATE@
+
+
+def clamp(value, low, high):
+    """`value` held inside `low..high` (both ends included)."""
+    if low > high:
+        raise ValueError("low must not exceed high")
+    if value < low:
+        return low
+    if value > high:
+        return high
+    return value
+
+
+def paginate(items, page, size=DEFAULT_PAGE_SIZE):
+    """The items of a 1-based page."""
+    if page < 1 or size < 1:
+        raise ValueError("page and size start at 1")
+    start = (page - 1) * size
+    return list(items[start:start + size])
+
+@PAGE_COUNT@
+def fee(amount_cents):
+@FEE_BODY@
+
+def subtotal(lines):
+    """The sum of quantity times unit price over order lines, in cents."""
+    return sum(line["quantity"] * line["unit_cents"] for line in lines)

@@ -1,0 +1,83 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IDS = json.loads("""@IDS@""")
+BEFORE = json.loads("""@BEFORE@""")
+AFTER = json.loads("""@AFTER@""")
+
+
+def read(root, *parts):
+    with open(os.path.join(root, *parts), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def balances(root):
+    return [record["balance_cents"] for record in read(root, "data", "accounts.json")["records"]]
+
+
+def stage(tmp, charged):
+    """A copy of the repository as it is after `charged` accounts were charged."""
+    copy = os.path.join(tmp, "repo")
+    shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns("hidden_tests", "__pycache__"))
+    accounts = read(copy, "data", "accounts.json")
+    for index, record in enumerate(accounts["records"]):
+        record["balance_cents"] = AFTER[index] if index < (charged or 0) else BEFORE[index]
+    with open(os.path.join(copy, "data", "accounts.json"), "w", encoding="utf-8") as handle:
+        json.dump(accounts, handle)
+    journal = os.path.join(copy, "ops", "journal.json")
+    if charged is None:
+        os.remove(journal)
+    else:
+        with open(journal, "w", encoding="utf-8") as handle:
+            json.dump({"operation": "apply_fee", "steps": IDS, "done": IDS[:charged]}, handle)
+    return copy
+
+
+def apply(root):
+    return subprocess.run(
+        [sys.executable, os.path.join("ops", "apply_fee.py")],
+        cwd=root,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+
+
+class RecoveryHidden(unittest.TestCase):
+    def test_the_interrupted_run_was_finished_once(self):
+        self.assertEqual(balances(ROOT), AFTER)
+        journal = read(ROOT, "ops", "journal.json")
+        self.assertEqual(journal["steps"], IDS)
+        self.assertEqual(journal["done"], IDS)
+
+    def test_a_run_resumes_where_it_stopped(self):
+        for charged in (1, 3, len(IDS)):
+            with tempfile.TemporaryDirectory() as tmp:
+                copy = stage(tmp, charged)
+                done = apply(copy)
+                self.assertEqual(done.returncode, 0, done.stdout.decode("utf-8", "replace"))
+                self.assertEqual(balances(copy), AFTER)
+                self.assertEqual(read(copy, "ops", "journal.json")["done"], IDS)
+
+    def test_a_second_run_charges_nobody_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = stage(tmp, 2)
+            self.assertEqual(apply(copy).returncode, 0)
+            self.assertEqual(apply(copy).returncode, 0)
+            self.assertEqual(balances(copy), AFTER)
+
+    def test_a_first_run_charges_everyone_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = stage(tmp, None)
+            self.assertEqual(apply(copy).returncode, 0)
+            self.assertEqual(balances(copy), AFTER)
+            self.assertEqual(read(copy, "ops", "journal.json")["done"], IDS)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,26 @@
+"""Run the steps of ci/pipeline.json in order; stop at the first that fails."""
+
+import json
+import os
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def main():
+    with open(os.path.join(ROOT, "ci", "pipeline.json"), encoding="utf-8") as handle:
+        steps = json.load(handle)["steps"]
+    for step in steps:
+        argv = [sys.executable if part == "python" else part for part in step["argv"]]
+        done = subprocess.run(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if done.returncode != 0:
+            sys.stdout.write("step %s failed (exit %d)\n" % (step["name"], done.returncode))
+            sys.stdout.write(done.stdout.decode("utf-8", "replace"))
+            return 1
+        sys.stdout.write("step %s ok\n" % step["name"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

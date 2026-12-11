@@ -1261,6 +1261,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m11/PX-223/TASK_CARD.md` | retained evidence | 13271 | `f483c50f794222bc1ac8709ce50cb4733a87c64997a959c37f7328d99a4e4a09` |
 | `evidence/m11/PX-223/mutation-check-2026-12-10.txt` | retained evidence | 3280 | `bb6c6bb333630844fdd48cffdb398c8ca6625e0b4b8908af13880513d97863ff` |
 | `evidence/m11/PX-223/reproduction-2026-12-10.txt` | retained evidence | 2046 | `ab2041e9b6ae4bab1f7e05d75e7bf2496c4f5cfe1c5574d489309cceba74efc3` |
+| `evidence/m11/PX-232/TASK_CARD.md` | retained evidence | 12903 | `3b4ebc0132128ad2590c809ba222b9592bd71a34a7b0b6f7116ed0a74e915636` |
+| `evidence/m11/PX-232/mutation-check-2026-12-10.txt` | retained evidence | 3379 | `6e18a7add768f44a7165a99ab17b0331241d7126a314a26539210c325886fba5` |
 | `evidence/m11/PX-236/TASK_CARD.md` | retained evidence | 12256 | `8b9cd9e4d703dcf8188056ccadc6ef5cc83fe7c9e376b615e9b99a402933398f` |
 | `evidence/m11/PX-236/mutation-check-2026-12-10.txt` | retained evidence | 2551 | `3cac8bad8d6ec84f811b81435dfd65ac25e31580b65a300697109861cad527d2` |
 | `evidence/m11/PX-236/reproduction-2026-12-10.txt` | retained evidence | 2347 | `5c408d0b10f3f6305cb69ae48922405f1a6369c981d9639fdcf1c1aa155f58a4` |
