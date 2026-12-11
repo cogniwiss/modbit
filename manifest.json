@@ -2,12 +2,12 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-10",
+  "generated_on": "2026-12-11",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2604,
+    "root_and_tooling": 2605,
     "docs_bytes": 2419619
   },
   "sections": [
@@ -4300,8 +4300,8 @@
     },
     {
       "path": "evidence/m10/PX-189/TASK_CARD.md",
-      "bytes": 2831,
-      "sha256": "f85a1f428b189933cef03487c4397d6f83f491131b440308963fda80888bf6e2"
+      "bytes": 6320,
+      "sha256": "dccf562121aeb181796b3d82b33769f70a8ecc323e8af79d25eeab08a4e7b6d1"
     },
     {
       "path": "evidence/m10/PX-189/ci-run-40636280892.json",
@@ -4312,6 +4312,11 @@
       "path": "evidence/m10/PX-189/evidence.json",
       "bytes": 781,
       "sha256": "8426974a8e1ff2df4b610a1a52e7ddc3e891444fa1ebc388f1f18a15a6c63071"
+    },
+    {
+      "path": "evidence/m10/PX-189/mutation-check-2026-12-10.txt",
+      "bytes": 2529,
+      "sha256": "35f6b18748ca40a1acce72b1bdf2c6b35f2b58779847be287c5c769f7037174d"
     },
     {
       "path": "evidence/m10/PX-189/mutation-check.txt",
@@ -13886,12 +13891,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 47982,
-      "sha256": "be6f7bed652ec3118707a5890c6fda34ae3ae32ffb395316bf489d79ea793e5c"
+      "sha256": "067709f3992bfd574168f3311ac365d1db7222f893f52511bb27012001322476"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2661054,
-      "sha256": "ceabfafcbf2e45c5bc557a910a3d6fb6158b818e40f076ce152f4a99d3ac7f18"
+      "bytes": 2662231,
+      "sha256": "8ea8504081213bc601e27fd50801bf8e9a663c2330e47b1bde20a6488a9d7997"
     },
     {
       "path": "tools/build_graph.py",
