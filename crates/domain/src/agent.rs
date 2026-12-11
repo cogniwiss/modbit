@@ -312,6 +312,72 @@ pub struct SubagentResult {
     /// it stopped - what it observed, what blocked it and the best next step.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer: Option<serde_json::Value>,
+    /// What the delegation cost and whether it was verified, read from the
+    /// child's own accounting record when the envelope was written
+    /// (REQ-PX-220). `None` on an envelope written before the field existed
+    /// or when the child had no record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<DelegationOutcome>,
+    /// The work node of the parent's WorkGraph the child owned.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub work_node: String,
+    /// What the parent expected of the delegation when it spawned it: the
+    /// artifacts and the verification it named on the node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expected_artifacts: Vec<String>,
+    /// See `expected_artifacts`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub expected_verification: String,
+}
+
+/// The measured outcome of one delegation (REQ-PX-220): every field is
+/// copied from the child's accounting record (docs/27 section 11), never from
+/// what the child said about itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DelegationOutcome {
+    /// Rules version of the accounting record read.
+    pub accounting_version: String,
+    /// Currency of the cost.
+    pub currency: String,
+    /// Scale of the minor unit.
+    pub scale: u8,
+    /// The child's own cost (priced inference plus what is held for attempts
+    /// of unknown usage).
+    pub cost_minor: u64,
+    /// The child's cost and its own children's.
+    pub subtree_minor: u64,
+    /// Whether every attempt of the child's subtree is priced.
+    pub cost_complete: bool,
+    /// Input tokens of the child's own legs.
+    pub input_tokens: u64,
+    /// Output tokens of the child's own legs.
+    pub output_tokens: u64,
+    /// First to last event of the child's request when the envelope was
+    /// written, milliseconds.
+    pub wall_clock_ms: u64,
+    /// `PASSED` | `FAILED` | `NO_CHECKS` | `NOT_RUN`.
+    pub verification: String,
+    /// The record's verified success with a final outcome of `pass` and no
+    /// independent review still under way.
+    pub verified: bool,
+    /// Verified with no repair attempt, escalation or revision.
+    pub first_pass: bool,
+    /// `pass` | `fail` | `partial` | `cancelled` | `open`.
+    pub final_outcome: String,
+    /// An independent review of the child's candidate was under way.
+    pub review_pending: bool,
+    /// Repair attempts the child recorded.
+    pub repair_turns: u32,
+}
+
+impl DelegationOutcome {
+    /// Whether this outcome may close the work node the child owned: the
+    /// accounting record says the request was verified. A child's own
+    /// summary or status never does.
+    #[must_use]
+    pub fn settles_done(&self) -> bool {
+        self.verified && !self.review_pending
+    }
 }
 
 /// Whether two write scopes overlap: a path prefix or glob of one covers

@@ -1282,7 +1282,9 @@ const TRACE_TEXT_CHARS: usize = 2_000;
 /// Core is given a lab directory (`MODBIT_SKILL_LAB_DIR`). When a run ends
 /// it reads that run's records off the log — and only reads: it appends
 /// nothing — and seals one trace into the lab with every text passed through
-/// the one redactor. The lab proposes only; nothing it writes reaches a run,
+/// the one redactor. A completed run whose request still awaits its
+/// independent review is held (in memory, bounded) and sealed when the
+/// request's record settles. The lab proposes only; nothing it writes reaches a run,
 /// the registry, memory or policy.
 pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
     let Some(dir) = std::env::var_os("MODBIT_SKILL_LAB_DIR").map(PathBuf::from) else {
@@ -1297,15 +1299,18 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
             return;
         };
         let mut cursor = core.store.lock().await.last_offset().unwrap_or(0);
+        // Completed runs whose request was still open when they ended (an
+        // independent review pending): sealed once the record settles.
+        let mut open: Vec<(TaskId, modbit_domain::RunId, String)> = Vec::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            let ended: Vec<(TaskId, modbit_domain::RunId, String)> = {
+            let (mut due, moved): (Vec<(TaskId, modbit_domain::RunId, String)>, bool) = {
                 let store = core.store.lock().await;
                 let batch = store.read_all_after(cursor, 1_000).unwrap_or_default();
                 if let Some(last) = batch.last() {
                     cursor = last.offset;
                 }
-                batch
+                let ended = batch
                     .iter()
                     .filter(|e| {
                         matches!(
@@ -1320,31 +1325,49 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                             e.envelope.event_type.clone(),
                         ))
                     })
-                    .collect()
+                    .collect();
+                (ended, !batch.is_empty())
             };
-            for (task, run, end) in ended {
+            // The log moved: what was open may have settled.
+            if moved {
+                due.append(&mut open);
+            }
+            for (task, run, end) in due {
                 let trace = {
                     let store = core.store.lock().await;
                     trace_of_run(&core, &store, task, run, &end)
                 };
-                if let Some(t) = trace {
-                    let _ = lab.seal(&t, modbit_domain::Timestamp::now().0);
+                match trace {
+                    Some((_, true)) if open.len() < OPEN_TRACE_BOUND => {
+                        open.push((task, run, end));
+                    }
+                    // Beyond the bound it is sealed as it stands: not verified.
+                    Some((t, _)) => {
+                        let _ = lab.seal(&t, modbit_domain::Timestamp::now().0);
+                    }
+                    None => {}
                 }
             }
         }
     });
 }
 
+/// The most completed runs the producer holds while their request is open.
+const OPEN_TRACE_BOUND: usize = 64;
+
 /// One run as a lab trace: the compiled skill configuration, the memory its
 /// prompts carried, each tool call with its arguments and response, the
 /// capability snapshot, the verification outcome and the cost — redacted.
+/// With it, whether the run's request is still open (its review pending), in
+/// which case the trace is not yet the one to seal. `None` for a run that is
+/// not on the log.
 fn trace_of_run(
     core: &Core,
     store: &modbit_event_store::EventStore,
     task: TaskId,
     run: modbit_domain::RunId,
     end: &str,
-) -> Option<modbit_skills::evolution::EvolutionTrace> {
+) -> Option<(modbit_skills::evolution::EvolutionTrace, bool)> {
     use modbit_skills::evolution::{EvolutionTrace, TraceCost, TraceStep};
     let t = store.task(&task).ok()??;
     let redactor = core.tools.redactor();
@@ -1366,7 +1389,7 @@ fn trace_of_run(
     let mut steps: Vec<([u8; 16], TraceStep)> = Vec::new();
     let mut memory: BTreeSet<String> = BTreeSet::new();
     let (mut config, mut snapshot, mut model) = (String::new(), String::new(), String::new());
-    let (mut verification, mut verified) = ("NONE".to_owned(), true);
+    let mut verification = "NONE".to_owned();
     let mut cost = TraceCost::default();
     let (mut first, mut last) = (u64::MAX, 0u64);
     let (mut started, mut ended) = (i64::MAX, i64::MIN);
@@ -1431,7 +1454,6 @@ fn trace_of_run(
             }
             "VerificationRunRecorded" => {
                 verification = p["status"].as_str().unwrap_or_default().to_owned();
-                verified = verification == "PASSED";
             }
             _ => {}
         }
@@ -1470,7 +1492,22 @@ fn trace_of_run(
     used.sort();
     used.dedup();
     observations.extend(used);
-    Some(EvolutionTrace {
+    // Whether the run is a verified one is the accounting record's to say
+    // (EPR-010, docs/27 §11.3): the request passed — a candidate stands, its
+    // COMPLETION run passed with checks, neither the gate nor the independent
+    // reviewer turned it down at that revision, and no review is pending. A
+    // second definition here once sealed a candidate as VERIFIED the moment
+    // its run ended, and left it so when its reviewer returned it.
+    let record = crate::accounting::derive(store, core.tenant_id, task, None);
+    let request = record.as_ref().map(|r| &r.request);
+    let verified = request.is_some_and(|r| r.verified_success && r.final_outcome == "pass");
+    // A completed run whose request is open is not yet either: the caller
+    // holds it until the record settles.
+    let pending = end == "RunCompleted" && request.is_some_and(|r| r.review_pending);
+    if let Some(r) = request.filter(|r| !r.verification.is_empty()) {
+        verification.clone_from(&r.verification);
+    }
+    let trace = EvolutionTrace {
         task: task.to_string(),
         task_class: "agent-run".into(),
         repository_revision: String::new(),
@@ -1506,5 +1543,6 @@ fn trace_of_run(
             .as_deref()
             .map(crate::memory::repository_identity)
             .unwrap_or_default(),
-    })
+    };
+    Some((trace, pending))
 }

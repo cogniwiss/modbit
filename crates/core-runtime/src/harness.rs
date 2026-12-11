@@ -318,6 +318,10 @@ pub struct HarnessState {
     /// result envelope carries it to the parent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_summary: Option<String>,
+    /// REQ-PX-220: follow-ups proposed with the accepted completion, for
+    /// the result envelope of a subagent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub completion_follow_ups: Vec<String>,
     /// The quality boundary's last STAY on this run (REQ-EPR-006): the leg
     /// ended rejected and no continuation could activate, in the words the
     /// log holds. A resumed run consults the boundary again while this is
