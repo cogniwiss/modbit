@@ -20,6 +20,8 @@ pub mod epoch;
 pub mod event;
 pub mod failure;
 pub mod ids;
+pub mod knowledge;
+pub mod learning;
 pub mod lease;
 pub mod media;
 pub mod mode;

@@ -708,19 +708,30 @@ pub async fn decide(
     }
     let offset = {
         let mut store = core.store.lock().await;
+        // REQ-PX-223: the decision is the recorded outcome of the task, and
+        // each curated memory item its prompts carried takes it, in the
+        // transaction that records the decision.
+        let mut reqs = vec![AppendRequest {
+            tenant_id: core.tenant_id,
+            session_id: task.session_id,
+            task_id: Some(task.task_id),
+            run_id: None,
+            turn_id: None,
+            step_id: None,
+            aggregate_type: AggregateType::Task,
+            aggregate_id: *task.task_id.as_bytes(),
+            expected_sequence: None,
+            events,
+        }];
+        reqs.extend(crate::memory::outcome_requests(
+            &store,
+            core.tenant_id,
+            task.session_id,
+            task.task_id,
+            decision == "ACCEPT",
+        ));
         let stored = store
-            .append(AppendRequest {
-                tenant_id: core.tenant_id,
-                session_id: task.session_id,
-                task_id: Some(task.task_id),
-                run_id: None,
-                turn_id: None,
-                step_id: None,
-                aggregate_type: AggregateType::Task,
-                aggregate_id: *task.task_id.as_bytes(),
-                expected_sequence: None,
-                events,
-            })
+            .append_all(reqs, None)
             .map_err(|e| ("STORE".to_owned(), e.to_string()))?;
         let mut offset = stored.last().map(|e| e.offset).unwrap_or(0);
         // The gate's ACCEPT, with the human decision now on the log as its

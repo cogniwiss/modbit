@@ -710,3 +710,68 @@ fn a_proposer_model_is_a_trait_the_template_stands_in_for() {
     assert!(Proposer::propose(&lab, &base, "x", &Hydrated::default(), &Silent, 1).is_err());
     assert_eq!(TemplateProposer.config(), "template-proposer-1");
 }
+
+/// REQ-PX-236: a trace carries its tenant and learning scope. A tenant's
+/// trace is never sealed into the global public scope, under any of the
+/// ways one could be offered there; a private scope needs a tenant; a label
+/// that is no scope is refused; a trace that is no tenant's (public or
+/// synthetic training) may be global; and a tenant reads only its own.
+#[test]
+fn px_236_a_tenants_trace_is_never_sealed_into_the_global_public_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let lab = Lab::open(dir.path()).unwrap();
+    let bound = |tenant: &str, scope: &str, repository: &str| EvolutionTrace {
+        tenant: tenant.into(),
+        learning_scope: scope.into(),
+        repository: repository.into(),
+        ..trace("t1", "bug-repair", "VERIFIED", &["read-before-edit"], 100)
+    };
+    let refused = |t: &EvolutionTrace| match lab.seal(t, 1) {
+        Err(LabError::ScopeRefused { reason }) => reason,
+        other => panic!("{other:?}"),
+    };
+    for private in [
+        bound("tenant-a", "GLOBAL_PUBLIC", "git:0123"),
+        bound("tenant-a", "GLOBAL_PUBLIC", ""),
+        bound("", "GLOBAL_PUBLIC", "git:0123"),
+    ] {
+        assert!(refused(&private).contains("PRIVATE_TO_GLOBAL_REFUSED"));
+    }
+    assert!(refused(&bound("", "REPOSITORY", "git:0123")).contains("names no tenant"));
+    assert!(refused(&bound("tenant-a", "global_public", "")).contains("no learning scope"));
+    assert!(lab.traces().unwrap().is_empty(), "a refusal writes nothing");
+    let a = lab
+        .seal(&bound("tenant-a", "REPOSITORY", "git:0123"), 1)
+        .unwrap();
+    let b = lab
+        .seal(&bound("tenant-b", "REPOSITORY", "git:0123"), 1)
+        .unwrap();
+    let public = lab.seal(&bound("", "GLOBAL_PUBLIC", ""), 1).unwrap();
+    let old = lab
+        .seal(
+            &trace("t1", "bug-repair", "VERIFIED", &["read-before-edit"], 100),
+            1,
+        )
+        .unwrap();
+    assert_eq!(
+        [&a.trace_id, &b.trace_id, &public.trace_id, &old.trace_id]
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4,
+        "the binding is part of what a trace is"
+    );
+    let ids = |tenant: &str| -> Vec<String> {
+        lab.traces_of(tenant)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.trace_id)
+            .collect()
+    };
+    assert_eq!(ids("tenant-a"), std::slice::from_ref(&a.trace_id));
+    assert_eq!(ids("tenant-b"), std::slice::from_ref(&b.trace_id));
+    assert!(ids("").is_empty() && ids("tenant-c").is_empty());
+    // A trace written before the binding keeps the id it had.
+    let json = serde_json::to_string(&old.trace).unwrap();
+    assert!(!json.contains("tenant") && !json.contains("learning_scope"));
+}

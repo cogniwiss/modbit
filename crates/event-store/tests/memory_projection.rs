@@ -24,6 +24,12 @@ fn row(id: &str, status: &str, content: &str) -> MemoryRow {
     }
 }
 
+/// The tenant of these tests' events (an item belongs to the tenant whose
+/// event wrote it, REQ-PX-236).
+fn tenant() -> TenantId {
+    TenantId::from_bytes([0xA1; 16])
+}
+
 fn append(
     store: &mut EventStore,
     session: SessionId,
@@ -31,9 +37,22 @@ fn append(
     kind: &str,
     payload: serde_json::Value,
 ) {
+    append_as(store, tenant(), session, id, kind, payload);
+}
+
+fn append_as(
+    store: &mut EventStore,
+    tenant: TenantId,
+    session: SessionId,
+    id: &str,
+    kind: &str,
+    payload: serde_json::Value,
+) {
+    let tenant_of_event = tenant;
+    let tenant = move || tenant_of_event;
     store
         .append(AppendRequest {
-            tenant_id: TenantId::new(),
+            tenant_id: tenant(),
             session_id: session,
             task_id: None,
             run_id: None,
@@ -167,4 +186,99 @@ fn a_legacy_row_is_imported_once_and_is_then_a_pure_projection() {
     let rows = snapshot(&store);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].0, "legacy");
+}
+
+/// REQ-PX-236: a row is bound to the tenant whose event wrote it and carries
+/// its learning scope; a read names its tenant; an event of another tenant on
+/// the same item id neither replaces nor removes the row; a rebuild derives
+/// the same binding from the log.
+#[test]
+fn a_memory_row_is_bound_to_its_events_tenant_and_another_tenants_event_does_not_touch_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = EventStore::open(dir.path()).unwrap();
+    let other = TenantId::from_bytes([0xB2; 16]);
+    let s = SessionId::new();
+    let mut shared_key = row("a", "curated", "x");
+    shared_key.scope_key = "repository:git:0123".into();
+    append(
+        &mut store,
+        s,
+        "a",
+        "MemoryPromoted",
+        json!({"memory_id": "a", "row": shared_key}),
+    );
+    let mut theirs = row("b", "curated", "theirs");
+    theirs.scope_key = "repository:git:0123".into();
+    append_as(
+        &mut store,
+        other,
+        s,
+        "b",
+        "MemoryPromoted",
+        json!({"memory_id": "b", "row": theirs}),
+    );
+    let check = |store: &EventStore| {
+        let keys = ["repository:git:0123".to_owned()];
+        let ids = |t: TenantId| -> Vec<String> {
+            store
+                .memory_in_scopes_for(t, &keys)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.id)
+                .collect()
+        };
+        assert_eq!(ids(tenant()), ["a"]);
+        assert_eq!(ids(other), ["b"]);
+        assert!(store.memory_get_for(tenant(), "a").unwrap().is_some());
+        assert!(store.memory_get_for(other, "a").unwrap().is_none());
+        assert!(store.memory_get_for(tenant(), "b").unwrap().is_none());
+        assert_eq!(store.memory_all_for(other).unwrap().len(), 1);
+        assert_eq!(
+            store.memory_binding("a").unwrap(),
+            Some((Some(tenant()), "REPOSITORY".to_owned()))
+        );
+        assert_eq!(
+            store.memory_binding("b").unwrap(),
+            Some((Some(other), "REPOSITORY".to_owned()))
+        );
+        assert!(store.memory_binding("nope").unwrap().is_none());
+    };
+    check(&store);
+    // The other tenant's events on item `a`: a rewrite and a removal.
+    append_as(
+        &mut store,
+        other,
+        s,
+        "a",
+        "MemoryEdited",
+        json!({"memory_id": "a", "row": row("a", "curated", "rewritten by another tenant")}),
+    );
+    append_as(
+        &mut store,
+        other,
+        s,
+        "a",
+        "MemoryForgotten",
+        json!({"memory_id": "a", "removed": true, "mode": "delete"}),
+    );
+    check(&store);
+    let before = snapshot(&store);
+    assert!(before.iter().all(|(_, _, doc)| !doc.contains("rewritten")));
+    store.rebuild_projections().unwrap();
+    assert_eq!(snapshot(&store), before);
+    check(&store);
+    // A row that is on no log has no tenant: no tenant's read returns it.
+    store.memory_upsert(&row("direct", "curated", "z")).unwrap();
+    assert_eq!(
+        store.memory_binding("direct").unwrap(),
+        Some((None, String::new()))
+    );
+    assert!(store.memory_get_for(tenant(), "direct").unwrap().is_none());
+    assert!(
+        store
+            .memory_all_for(tenant())
+            .unwrap()
+            .iter()
+            .all(|r| r.id != "direct")
+    );
 }

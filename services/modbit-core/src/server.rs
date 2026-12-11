@@ -199,6 +199,15 @@ pub async fn run_as(
     if imported > 0 {
         eprintln!("modbit-core: {imported} legacy memory row(s) put on the log");
     }
+    // REQ-PX-236: repository memory written while its scope was a filesystem
+    // path is re-keyed, once, to the identity of the repository at that path.
+    match crate::memory::adopt_repository_identities(&mut store, tenant_id) {
+        Ok(0) => {}
+        Ok(n) => eprintln!(
+            "modbit-core: {n} repository memory item(s) re-keyed to a repository identity"
+        ),
+        Err(e) => eprintln!("modbit-core: repository memory was not re-keyed: {e}"),
+    }
     // docs/33: recovery completes before the endpoint is bound and CoreReady is announced.
     let recovery = store.recover_on_start().context("startup recovery")?;
     eprintln!(

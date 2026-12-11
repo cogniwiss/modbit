@@ -30,7 +30,14 @@ struct CoreProcess {
 
 impl CoreProcess {
     fn spawn(data_dir: &std::path::Path, env: &[(&str, &str)]) -> Self {
+        Self::spawn_as(data_dir, env, None)
+    }
+
+    /// A Core that serves `tenant` (`--tenant-id`); `None` is the local
+    /// profile's tenant.
+    fn spawn_as(data_dir: &std::path::Path, env: &[(&str, &str)], tenant: Option<&str>) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_modbit-core"))
+            .args(tenant.iter().flat_map(|t| ["--tenant-id", t]))
             .arg("--data-dir")
             .arg(data_dir)
             .envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())))
@@ -3394,4 +3401,857 @@ async fn qual_px_162_a_forgotten_memory_rebuilds_the_prefix_and_an_untrusted_fil
     core.kill();
     assert_eq!(count_events(data.path(), "InstructionUpdateNoted"), 0);
     assert_eq!(count_events(data.path(), "InstructionPrefixRebuilt"), 1);
+}
+
+// ------------------------------------------------------------ PX-236 tests
+
+/// The second tenant of the PX-236 tests.
+const TENANT_B: &str = "b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2";
+
+/// QUAL-PX-236: one store holds the memory of two tenants. The same person
+/// id, the same agent profile and the same repository, worked from the other
+/// tenant: none of the first tenant's items is listed or put in a prompt,
+/// and naming one by its full id does not forget, supersede, edit, promote
+/// or share it; nothing is appended. The first tenant then finds every item
+/// as it left it, and its prompt still carries the convention. The real
+/// Core, its real socket and its real store.
+#[tokio::test]
+async fn qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant() {
+    let (_repo, root) = repo(&[("src/lib.rs", "pub fn f() {}\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let (base, seen) = scripted_model(finish_script()).await;
+    let env = model_env(&base);
+    let mut core_a = CoreProcess::spawn(data.path(), &env);
+    let mut a = Seat::open(&core_a).await;
+    let session_a = a.session.clone();
+    let ta = a.task(&root, "work for tenant A").await;
+    let convention = "tenant A deploys only from the release branch";
+    let in_repo = a
+        .curate(&ta, "repository", "convention", "deploys", convention)
+        .await;
+    let in_user = a
+        .curate(
+            &ta,
+            "user",
+            "user_preference",
+            "reviews",
+            "tenant A's reviewer wants one commit per change",
+        )
+        .await;
+    let in_agent = a
+        .curate(
+            &ta,
+            "agent_profile",
+            "convention",
+            "style",
+            "tenant A's agent writes table-driven tests",
+        )
+        .await;
+    let proposal = a
+        .propose(
+            &ta,
+            "repository",
+            "convention",
+            "naming",
+            "tenant A names its fixtures after the case they cover",
+        )
+        .await
+        .memory_id;
+    let snapshot = |l: &MemoryList| {
+        let mut v: Vec<(String, String, String)> = l
+            .items
+            .iter()
+            .map(|i| (i.id.clone(), i.status.clone(), i.content.clone()))
+            .collect();
+        v.sort();
+        v
+    };
+    let before = snapshot(&a.list(&ta, |_| {}).await);
+    for id in [&in_repo, &in_user, &in_agent, &proposal] {
+        assert!(
+            before.iter().any(|(i, _, _)| i == id),
+            "the premise: tenant A lists {id}: {before:?}"
+        );
+    }
+    drop(a);
+    core_a.kill();
+    let events_before = memory_events(data.path());
+
+    // Tenant B on the same store: the same person id (the envelope's), the
+    // same agent profile, the same repository.
+    let mut core_b = CoreProcess::spawn_as(data.path(), &env, Some(TENANT_B));
+    let mut b = Seat::open(&core_b).await;
+    let tb = b.task(&root, "work for tenant B").await;
+    let listed = b.list(&tb, |_| {}).await;
+    assert!(
+        listed.items.is_empty(),
+        "tenant B lists nothing of tenant A: {listed:?}"
+    );
+    let asked = seen.lock().unwrap().len();
+    b.start(&tb).await;
+    let bodies = seen.lock().unwrap().clone();
+    assert!(bodies.len() > asked, "tenant B's task asked the model");
+    for body in &bodies[asked..] {
+        let text = request_text(body);
+        assert!(
+            !text.contains("tenant A"),
+            "tenant A's memory is in tenant B's prompt: {text}"
+        );
+    }
+    for id in [&in_repo, &in_user, &in_agent] {
+        let deleted = b.forget(&tb, id, false).await;
+        assert!(!deleted.changed, "forget across tenants: {deleted:?}");
+        let superseded = b.forget(&tb, id, true).await;
+        assert!(
+            !superseded.changed,
+            "supersede across tenants: {superseded:?}"
+        );
+        let edited = b
+            .edit(
+                &tb,
+                EditMemory {
+                    task_id: Some(tb.clone()),
+                    memory_id: id.to_string(),
+                    content: Some("rewritten by tenant B".into()),
+                    ..Default::default()
+                },
+            )
+            .await;
+        assert_eq!(
+            (edited.outcome.as_str(), edited.refusal_code.as_str()),
+            ("unknown", "UNKNOWN_MEMORY"),
+            "edit across tenants: {edited:?}"
+        );
+        let shared = b.share(&tb, id, "organization").await;
+        assert_eq!(
+            (shared.outcome.as_str(), shared.refusal_code.as_str()),
+            ("unknown", "UNKNOWN_MEMORY"),
+            "share across tenants: {shared:?}"
+        );
+    }
+    let promoted = b.promote(&tb, &proposal).await;
+    assert_eq!(
+        (promoted.outcome.as_str(), promoted.refusal_code.as_str()),
+        ("unknown", "UNKNOWN_MEMORY"),
+        "promote across tenants: {promoted:?}"
+    );
+    // What tenant B writes is its own, and it sees it.
+    let own = b
+        .curate(
+            &tb,
+            "repository",
+            "convention",
+            "deploys",
+            "tenant B deploys from main",
+        )
+        .await;
+    // The same words in the same scope key are tenant B's own item, not
+    // tenant A's: another id, and forgetting it leaves tenant A's alone.
+    let same_words = b
+        .curate(
+            &tb,
+            "user",
+            "user_preference",
+            "reviews",
+            "tenant A's reviewer wants one commit per change",
+        )
+        .await;
+    assert_ne!(same_words, in_user, "an id is bound to its tenant");
+    let listed = b.list(&tb, |_| {}).await;
+    let mut ids: Vec<&str> = listed.items.iter().map(|i| i.id.as_str()).collect();
+    ids.sort_unstable();
+    let mut want = [own.as_str(), same_words.as_str()];
+    want.sort_unstable();
+    assert_eq!(ids, want, "{listed:?}");
+    let forgotten = b.forget(&tb, &same_words, false).await;
+    assert!(forgotten.changed, "{forgotten:?}");
+    drop(b);
+    core_b.kill();
+    let events_after = memory_events(data.path());
+    assert_eq!(
+        events_after[..events_before.len()],
+        events_before[..],
+        "tenant A's history is as it was"
+    );
+    assert_eq!(
+        events_after.len(),
+        events_before.len() + 5,
+        "tenant B appended only its own two proposals, two promotions and one forgetting: {events_after:?}"
+    );
+    let a_aggregates: std::collections::BTreeSet<&String> =
+        events_before.iter().map(|(_, a)| a).collect();
+    assert!(
+        events_after[events_before.len()..]
+            .iter()
+            .all(|(_, a)| !a_aggregates.contains(a)),
+        "none of tenant B's events is on an item of tenant A"
+    );
+
+    // Tenant A again: every item as it left it, tenant B's not among them,
+    // and the convention still reaches its prompt.
+    let core_a = CoreProcess::spawn(data.path(), &env);
+    let mut a = Seat::rejoin(&core_a, session_a).await;
+    let ta2 = a.task(&root, "work for tenant A again").await;
+    assert_eq!(snapshot(&a.list(&ta2, |_| {}).await), before);
+    let asked = seen.lock().unwrap().len();
+    a.start(&ta2).await;
+    let bodies = seen.lock().unwrap().clone();
+    let first = request_text(&bodies[asked]);
+    assert!(first.contains(convention), "{first}");
+    assert!(!first.contains("tenant B"), "{first}");
+}
+
+/// Writes the PX-236 migration fixture: a store as the build before the
+/// tenant binding left it. Run once with that build
+/// (`MODBIT_PX236_FIXTURE_OUT=<dir> cargo test … -- --ignored`); the result
+/// is committed under `tests/fixtures/px236-store-v19`.
+#[tokio::test]
+#[ignore = "writes a fixture; run by hand with the build before PX-236"]
+async fn px_236_write_the_pre_migration_fixture() {
+    let Some(out) = std::env::var_os("MODBIT_PX236_FIXTURE_OUT") else {
+        return;
+    };
+    let (_repo, root) = repo(&[("src/lib.rs", "pub fn f() {}\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "write the fixture").await;
+    let mut ids = Vec::new();
+    for (scope, kind, topic, content) in [
+        (
+            "repository",
+            "convention",
+            "deploys",
+            "fixture: deploy only from the release branch",
+        ),
+        (
+            "user",
+            "user_preference",
+            "reviews",
+            "fixture: one commit per change",
+        ),
+        (
+            "agent_profile",
+            "convention",
+            "style",
+            "fixture: table-driven tests",
+        ),
+        (
+            "organization",
+            "convention",
+            "licence",
+            "fixture: every file carries the licence header",
+        ),
+    ] {
+        ids.push((
+            scope,
+            s.curate(&t, scope, kind, topic, content).await,
+            "curated",
+        ));
+    }
+    let proposed = s
+        .propose(
+            &t,
+            "repository",
+            "convention",
+            "naming",
+            "fixture: name fixtures after the case",
+        )
+        .await
+        .memory_id;
+    ids.push(("repository", proposed, "proposed"));
+    let gone = s
+        .curate(
+            &t,
+            "user",
+            "fact",
+            "old",
+            "fixture: a fact that was forgotten",
+        )
+        .await;
+    assert!(s.forget(&t, &gone, false).await.changed);
+    drop(s);
+    core.kill();
+    let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+    let _: (i64, i64, i64) = conn
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    conn.pragma_update(None, "journal_mode", "DELETE").unwrap();
+    drop(conn);
+    let out = std::path::PathBuf::from(out);
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::copy(data.path().join("core/core.db"), out.join("core.db")).unwrap();
+    let expected: Vec<serde_json::Value> = ids
+        .iter()
+        .map(|(scope, id, status)| json!({"scope": scope, "id": id, "status": status}))
+        .collect();
+    std::fs::write(
+        out.join("expected.json"),
+        serde_json::to_string_pretty(&json!({
+            "items": expected, "forgotten": gone, "repository_root": root,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fn count(p: &std::path::Path) -> (u64, u64) {
+        let mut n = (0, 0);
+        for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            let m = e.metadata().unwrap();
+            if m.is_dir() {
+                let c = count(&e.path());
+                n = (n.0 + c.0, n.1 + c.1);
+            } else {
+                n = (n.0 + 1, n.1 + m.len());
+            }
+        }
+        n
+    }
+    eprintln!(
+        "store tree: {:?}; listing:",
+        count(&data.path().join("core"))
+    );
+    for e in std::fs::read_dir(data.path().join("core"))
+        .unwrap()
+        .flatten()
+    {
+        eprintln!("  {:?} {}", e.file_name(), e.metadata().unwrap().len());
+    }
+}
+
+/// Each memory row's binding, read with a plain SQLite connection:
+/// `(id, tenant as hex, learning scope, scope key, status, content)`.
+fn memory_bindings(
+    data: &std::path::Path,
+) -> Vec<(String, String, String, String, String, String)> {
+    let conn = rusqlite::Connection::open_with_flags(
+        data.join("core/core.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut stmt = conn
+        .prepare("SELECT id, lower(hex(tenant_id)), learning_scope, scope_key, status, json_extract(doc, '$.content') FROM memory_items ORDER BY id")
+        .unwrap();
+    stmt.query_map([], |r| {
+        Ok((
+            r.get(0)?,
+            r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+        ))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+/// The local profile's tenant, as the store holds it.
+const TENANT_A_HEX: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+fn px236_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/px236-store-v19")
+}
+
+/// QUAL-PX-236, the migration: a store written by the build before the
+/// tenant binding (schema 19, committed as a fixture; its repository has
+/// since gone) is opened by this build. Every item is there with its id,
+/// its status and its words; each is bound to the tenant that wrote it and
+/// carries its learning scope; the repository items are keyed by an
+/// identity and no longer by a path; the forgotten item stays forgotten;
+/// the history before the migration is untouched. A rebuild from the log
+/// gives the same rows, the person's items are listed by a new session, and
+/// another tenant on the store sees none of it.
+#[tokio::test]
+async fn qual_px_236_a_store_from_before_the_migration_keeps_every_item_bound_to_its_tenant() {
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(px236_fixture().join("expected.json")).unwrap())
+            .unwrap();
+    let old_root = expected["repository_root"].as_str().unwrap().to_owned();
+    assert!(
+        !std::path::Path::new(&old_root).exists(),
+        "the fixture's repository is gone"
+    );
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(data.path().join("core")).unwrap();
+    std::fs::copy(
+        px236_fixture().join("core.db"),
+        data.path().join("core/core.db"),
+    )
+    .unwrap();
+    // The premise: the fixture is a schema-19 store with no tenant column.
+    let (version, columns, items_before): (i64, i64, i64) = {
+        let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+        (
+            conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name IN ('tenant_id', 'learning_scope')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+            conn.query_row("SELECT COUNT(*) FROM memory_items", [], |r| r.get(0))
+                .unwrap(),
+        )
+    };
+    assert_eq!((version, columns), (19, 0), "the premise");
+    let items = expected["items"].as_array().unwrap();
+    assert_eq!(items_before as usize, items.len(), "the premise");
+    let events_before = memory_events(data.path());
+    let rows_before = memory_rows(data.path());
+
+    let (base, _seen) = scripted_model(finish_script()).await;
+    let env = model_env(&base);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    let check = |when: &str| {
+        let bound = memory_bindings(data.path());
+        assert_eq!(bound.len(), items.len(), "{when}: {bound:?}");
+        for want in items {
+            let id = want["id"].as_str().unwrap();
+            let row = bound
+                .iter()
+                .find(|b| b.0 == id)
+                .unwrap_or_else(|| panic!("{when}: {id} is gone: {bound:?}"));
+            assert_eq!(row.1, TENANT_A_HEX, "{when}: {id} is bound to its tenant");
+            assert_eq!(row.4, want["status"].as_str().unwrap(), "{when}: {id}");
+            let before = rows_before.iter().find(|r| r.0 == id).unwrap();
+            let doc: serde_json::Value = serde_json::from_str(&before.2).unwrap();
+            assert_eq!(row.5, doc["content"].as_str().unwrap(), "{when}: {id}");
+            let scope = want["scope"].as_str().unwrap();
+            let learning = match scope {
+                "repository" => "REPOSITORY",
+                "agent_profile" => "AGENT",
+                "organization" => "TENANT",
+                _ => "WORKSPACE",
+            };
+            assert_eq!(row.2, learning, "{when}: {id}");
+            if scope == "repository" {
+                assert!(
+                    row.3.starts_with("repository:path:") && !row.3.contains('/'),
+                    "{when}: a repository that is gone is keyed by its path digest: {}",
+                    row.3
+                );
+            }
+        }
+        let forgotten = expected["forgotten"].as_str().unwrap();
+        assert!(bound.iter().all(|b| b.0 != forgotten), "{when}");
+        assert!(
+            bound.iter().all(|b| !b.3.contains(&old_root)),
+            "{when}: no scope key is a path: {bound:?}"
+        );
+    };
+    check("after the migration");
+    let events = memory_events(data.path());
+    assert_eq!(events[..events_before.len()], events_before[..]);
+    assert_eq!(
+        events[events_before.len()..]
+            .iter()
+            .map(|(t, _)| t.as_str())
+            .collect::<Vec<_>>(),
+        ["MemoryRescoped", "MemoryRescoped"],
+        "the two repository items were re-keyed, each by one event"
+    );
+    // A new session of the same person in another repository: the person's,
+    // the agent profile's and the organization's items are listed; the
+    // repository's are another repository's.
+    let (_repo, root) = repo(&[("a.txt", "a\n")]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "after the migration").await;
+    let listed = s.list(&t, |_| {}).await;
+    let mut got: Vec<&str> = listed.items.iter().map(|i| i.id.as_str()).collect();
+    got.sort_unstable();
+    let mut want: Vec<&str> = items
+        .iter()
+        .filter(|i| i["scope"] != "repository")
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    want.sort_unstable();
+    assert_eq!(got, want, "{listed:?}");
+    // A second start re-keys nothing more, and a rebuild from the log gives
+    // the same rows.
+    drop(s);
+    core.kill();
+    let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+    conn.execute("UPDATE projection_state SET last_offset = 0", [])
+        .unwrap();
+    drop(conn);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    check("after a rebuild from the log");
+    assert_eq!(
+        memory_events(data.path()),
+        events,
+        "nothing more was appended"
+    );
+    core.kill();
+    // Another tenant on this store sees none of it.
+    let core_b = CoreProcess::spawn_as(data.path(), &env, Some(TENANT_B));
+    let mut b = Seat::open(&core_b).await;
+    let tb = b.task(&root, "another tenant").await;
+    let listed = b.list(&tb, |_| {}).await;
+    assert!(listed.items.is_empty(), "{listed:?}");
+}
+
+/// QUAL-PX-236, the migration of a store older still: a row written before
+/// memory mutations were events (PX-113) is on no log. The rebuild that
+/// follows the schema migration keeps it, the Core puts it on the log under
+/// its tenant, and — its repository being there — re-keys it to that
+/// repository's identity, where a clone of the repository reads it.
+#[tokio::test]
+async fn qual_px_236_a_row_on_no_log_survives_the_migration_and_follows_its_repository() {
+    let (_repo, root) = repo(&[("a.txt", "a\n")]);
+    let clone = tempfile::tempdir().unwrap();
+    assert!(
+        Command::new("git")
+            .args(["clone", "-q", &root])
+            .arg(clone.path().join("c"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let cloned = clone
+        .path()
+        .join("c")
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(data.path().join("core")).unwrap();
+    std::fs::copy(
+        px236_fixture().join("core.db"),
+        data.path().join("core/core.db"),
+    )
+    .unwrap();
+    let item = serde_json::json!({
+        "id": "legacyrepo", "scope": {"scope": "repository", "id": root}, "record_type": "convention",
+        "topic": "old", "content": "a row from before memory was on the log", "source": "user_stated",
+        "author": "user:x", "confidence": 0.9, "created_at_ms": 1, "expires_at_ms": null,
+        "sensitivity": "normal", "supersedes": [], "conflicts": [], "last_validation_revision": null,
+        "validated": true, "status": "curated"
+    });
+    let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+    conn.execute(
+        "DELETE FROM schema_meta WHERE key = 'memory_log_adopted'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO memory_items (id, scope_key, record_type, topic, status, sensitivity, created_at_ms, expires_at_ms, updated_at_ms, doc) VALUES ('legacyrepo', ?1, 'convention', 'old', 'curated', 'normal', 1, NULL, 1, ?2)",
+        [format!("repository:{root}"), item.to_string()],
+    )
+    .unwrap();
+    let before: i64 = conn
+        .query_row("SELECT COUNT(*) FROM memory_items", [], |r| r.get(0))
+        .unwrap();
+    drop(conn);
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let bound = memory_bindings(data.path());
+    assert_eq!(bound.len() as i64, before, "no item was lost: {bound:?}");
+    let row = bound.iter().find(|b| b.0 == "legacyrepo").unwrap();
+    assert_eq!(
+        (row.1.as_str(), row.2.as_str()),
+        (TENANT_A_HEX, "REPOSITORY")
+    );
+    assert!(
+        row.3.starts_with("repository:git:") && !row.3.contains('/'),
+        "{row:?}"
+    );
+    let kinds: Vec<String> = memory_events(data.path())
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect();
+    assert!(
+        kinds.iter().any(|k| k == "MemoryImported")
+            && kinds.iter().filter(|k| *k == "MemoryRescoped").count() == 3,
+        "{kinds:?}"
+    );
+    // A clone of the repository is the same repository; another one is not.
+    let mut s = Seat::open(&core).await;
+    let in_clone = s.task(&cloned, "work in a clone").await;
+    let listed = s.list(&in_clone, |_| {}).await;
+    let found = listed
+        .items
+        .iter()
+        .find(|i| i.id == "legacyrepo")
+        .unwrap_or_else(|| panic!("{listed:?}"));
+    assert_eq!(found.scope, row.3);
+    assert!(
+        listed.scopes.iter().all(|k| !k.contains(&cloned)),
+        "{listed:?}"
+    );
+    let (_other, other_root) = repo(&[("b.txt", "b\n")]);
+    let elsewhere = s.task(&other_root, "work in another repository").await;
+    let listed = s.list(&elsewhere, |_| {}).await;
+    assert!(
+        listed.items.iter().all(|i| i.id != "legacyrepo"),
+        "{listed:?}"
+    );
+    let refused = s.forget(&elsewhere, "legacyrepo", false).await;
+    assert!(!refused.changed, "{refused:?}");
+    // What the clone writes, the original checkout reads.
+    let written = s
+        .curate(
+            &in_clone,
+            "repository",
+            "convention",
+            "new",
+            "written in the clone",
+        )
+        .await;
+    let at_origin = s.task(&root, "work in the first checkout").await;
+    let listed = s.list(&at_origin, |_| {}).await;
+    assert!(
+        listed.items.iter().any(|i| i.id == written)
+            && listed.items.iter().any(|i| i.id == "legacyrepo"),
+        "{listed:?}"
+    );
+}
+
+/// QUAL-PX-236, upward flow: no command and no tool writes memory into the
+/// global public scope. A proposal and a share that name it — under any
+/// spelling — are refused by name, the agent's `memory.propose` has no such
+/// scope to name, nothing is appended, and no row of the store is in that
+/// learning scope.
+#[tokio::test]
+async fn qual_px_236_no_command_or_tool_puts_memory_in_the_global_public_scope() {
+    let (_repo, root) = repo(&[("a.txt", "a\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "a private repository").await;
+    let private = s
+        .curate(
+            &t,
+            "repository",
+            "convention",
+            "layout",
+            "this private repository keeps generated code under gen/",
+        )
+        .await;
+    let own = s
+        .propose(
+            &t,
+            "user",
+            "user_preference",
+            "contact",
+            "prefers short reviews",
+        )
+        .await
+        .memory_id;
+    let events_before = memory_events(data.path());
+    for name in [
+        "global_public",
+        "GLOBAL_PUBLIC",
+        "global-public",
+        "public",
+        "global",
+    ] {
+        let proposed =
+            s.c.command(envelope(
+                fresh_id(),
+                "ProposeMemory",
+                ProposeMemory {
+                    task_id: Some(t.clone()),
+                    scope: name.into(),
+                    record_type: "convention".into(),
+                    topic: "layout".into(),
+                    content: "a trace of this private repository".into(),
+                    ..Default::default()
+                }
+                .encode_to_vec(),
+                s.g,
+            ))
+            .await;
+        assert!(
+            matches!(proposed, Err(ClientError::Rejected { ref code, .. }) if code == "PRIVATE_TO_GLOBAL_REFUSED"),
+            "propose into {name}: {proposed:?}"
+        );
+        for id in [&private, &own] {
+            let shared =
+                s.c.command(envelope(
+                    fresh_id(),
+                    "ShareMemory",
+                    ShareMemory {
+                        task_id: Some(t.clone()),
+                        memory_id: id.to_string(),
+                        scope: name.into(),
+                    }
+                    .encode_to_vec(),
+                    s.g,
+                ))
+                .await;
+            assert!(
+                matches!(shared, Err(ClientError::Rejected { ref code, .. }) if code == "PRIVATE_TO_GLOBAL_REFUSED"),
+                "share into {name}: {shared:?}"
+            );
+        }
+        let by_tool = s
+            .invoke(
+                &t,
+                "memory.propose",
+                json!({"record_type": "convention", "topic": "layout", "content": "a trace of this private repository", "scope": name}),
+            )
+            .await;
+        // The tool's argument schema names the scopes an agent may write
+        // to and this is not one of them, so the call ends at validation;
+        // the port behind it refuses the name too (the Core's unit test).
+        assert!(
+            by_tool.status == "INVALID_ARGUMENTS"
+                && by_tool.error_code == "SCHEMA_VIOLATION"
+                && by_tool.error_message.contains("/scope"),
+            "memory.propose into {name}: {by_tool:?}"
+        );
+    }
+    assert_eq!(
+        memory_events(data.path()),
+        events_before,
+        "nothing was appended"
+    );
+    let bound = memory_bindings(data.path());
+    assert_eq!(bound.len(), 2, "{bound:?}");
+    assert!(
+        bound
+            .iter()
+            .all(|b| b.1 == TENANT_A_HEX && ["REPOSITORY", "WORKSPACE"].contains(&b.2.as_str())),
+        "every row is private and bound: {bound:?}"
+    );
+}
+
+fn px223_fixture() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/px223-store-v20")
+}
+
+/// QUAL-PX-223, the migration: a store written by the build before
+/// knowledge records (schema 20, committed as a fixture, written by
+/// `px_236_write_the_pre_migration_fixture` with that build) is opened by
+/// this build. Every item is there with its id, its status and its stored
+/// document byte for byte; none gains a field it did not have; each gets
+/// the kind of claim and the trust tier its source implies beside its row;
+/// none has a subject; nothing is appended to the log. A rebuild from the
+/// log gives the same rows, a new session lists the person's items with the
+/// confidence they had, and the forgotten item stays forgotten.
+#[tokio::test]
+async fn qual_px_223_a_store_from_before_the_migration_keeps_every_item_as_it_was() {
+    let expected: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(px223_fixture().join("expected.json")).unwrap())
+            .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(data.path().join("core")).unwrap();
+    std::fs::copy(
+        px223_fixture().join("core.db"),
+        data.path().join("core/core.db"),
+    )
+    .unwrap();
+    let schema = |data: &std::path::Path| -> (i64, i64, i64) {
+        let conn = rusqlite::Connection::open(data.join("core/core.db")).unwrap();
+        (
+            conn.query_row("SELECT MAX(version) FROM schema_migrations", [], |r| r.get(0))
+                .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('memory_items') WHERE name IN ('epistemic', 'trust_tier')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+            conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'memory_subjects'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap(),
+        )
+    };
+    assert_eq!(schema(data.path()), (20, 0, 0), "the premise");
+    let items = expected["items"].as_array().unwrap();
+    let rows_before = memory_rows(data.path());
+    assert_eq!(rows_before.len(), items.len(), "the premise");
+    let events_before = memory_events(data.path());
+
+    let (base, _seen) = scripted_model(finish_script()).await;
+    let env = model_env(&base);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    let check = |when: &str| {
+        assert_eq!(schema(data.path()), (21, 2, 1), "{when}");
+        assert_eq!(
+            memory_rows(data.path()),
+            rows_before,
+            "{when}: every id, status and stored document is what it was"
+        );
+        let conn = rusqlite::Connection::open_with_flags(
+            data.path().join("core/core.db"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        for want in items {
+            let id = want["id"].as_str().unwrap();
+            let (status, epistemic, trust, doc): (String, String, String, String) = conn
+                .query_row(
+                    "SELECT status, epistemic, trust_tier, doc FROM memory_items WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap_or_else(|e| panic!("{when}: {id} is gone: {e}"));
+            assert_eq!(status, want["status"].as_str().unwrap(), "{when}: {id}");
+            let doc: serde_json::Value = serde_json::from_str(&doc).unwrap();
+            for key in ["epistemic", "evidence", "subjects", "outcomes"] {
+                assert!(doc.get(key).is_none(), "{when}: {id} gained `{key}`");
+            }
+            // The fixture's items were all stated by a person.
+            assert_eq!(doc["source"], "user_stated", "{when}: {id}");
+            assert_eq!(
+                (epistemic.as_str(), trust.as_str()),
+                ("OBSERVED", "USER_STATED"),
+                "{when}: {id}"
+            );
+        }
+        let subjects: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memory_subjects", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(subjects, 0, "{when}: no item is bound to a subject");
+        let forgotten = expected["forgotten"].as_str().unwrap();
+        assert!(rows_before.iter().all(|r| r.0 != forgotten), "{when}");
+        assert_eq!(
+            memory_events(data.path()),
+            events_before,
+            "{when}: the migration appends nothing"
+        );
+    };
+    check("after the migration");
+    // A new session of the same person: the person's, the agent profile's
+    // and the organization's items are listed, with the confidence they had.
+    let (_repo, root) = repo(&[("a.txt", "a\n")]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "after the migration").await;
+    let listed = s.list(&t, |_| {}).await;
+    let mut got: Vec<(String, f32)> = listed
+        .items
+        .iter()
+        .map(|i| (i.id.clone(), i.confidence))
+        .collect();
+    got.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut want: Vec<(String, f32)> = items
+        .iter()
+        .filter(|i| i["scope"] != "repository")
+        .map(|i| {
+            let id = i["id"].as_str().unwrap();
+            let doc: serde_json::Value =
+                serde_json::from_str(&rows_before.iter().find(|r| r.0 == id).unwrap().2).unwrap();
+            (id.to_owned(), doc["confidence"].as_f64().unwrap() as f32)
+        })
+        .collect();
+    want.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(got, want, "{listed:?}");
+    drop(s);
+    core.kill();
+    let conn = rusqlite::Connection::open(data.path().join("core/core.db")).unwrap();
+    conn.execute("UPDATE projection_state SET last_offset = 0", [])
+        .unwrap();
+    drop(conn);
+    let mut core = CoreProcess::spawn(data.path(), &env);
+    check("after a rebuild from the log");
+    core.kill();
 }

@@ -98,6 +98,13 @@ impl Scope {
         }
     }
 
+    /// The learning scope of memory in this scope (REQ-PX-236). Every memory
+    /// scope is private to its tenant: none is `GLOBAL_PUBLIC`.
+    #[must_use]
+    pub fn learning_scope(&self) -> modbit_domain::learning::LearningScope {
+        modbit_domain::learning::LearningScope::of_memory_scope_kind(self.kind())
+    }
+
     /// The canonical kind label for a name a person or tool may write
     /// (`agent` and `agent-profile` are `agent_profile`; case and `-` are
     /// forgiven). `None` for a name that is no scope — a caller refuses it
@@ -311,8 +318,68 @@ pub fn redact_personal(text: &str) -> String {
     out
 }
 
+fn source_label(source: Source) -> String {
+    serde_json::to_value(source)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
 fn is_local(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '.' | '_' | '+' | '-' | '%')
+}
+
+pub use modbit_domain::knowledge::{EpistemicStatus, TrustTier};
+
+/// What an item is about (REQ-PX-223): a file of the repository, or one
+/// definition in it, with the digest of that content when the item was
+/// bound. The item holds while every subject's content still has its
+/// digest; where the file sits in history does not matter.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Subject {
+    /// Root-relative path, `/`-separated.
+    pub path: String,
+    /// The definition inside the file (`name` or `Container::name`); `None`
+    /// binds the whole file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+    /// sha256 (hex) of the file's bytes, or of the definition's bytes.
+    pub digest: String,
+}
+
+impl Subject {
+    /// `path` or `path#symbol`.
+    #[must_use]
+    pub fn label(&self) -> String {
+        match &self.symbol {
+            Some(s) => format!("{}#{s}", self.path),
+            None => self.path.clone(),
+        }
+    }
+}
+
+/// The outcomes recorded against an item (REQ-PX-223): how often a task
+/// that carried it in its prompt was accepted or sent back, and the
+/// confidence the item had before the first of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Outcomes {
+    /// Tasks that carried the item and were accepted.
+    #[serde(default)]
+    pub successes: u32,
+    /// Tasks that carried the item and were sent back.
+    #[serde(default)]
+    pub failures: u32,
+    /// The confidence before any outcome (the prior the outcomes move).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prior: Option<f32>,
+}
+
+impl Outcomes {
+    /// No outcome recorded.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.successes == 0 && self.failures == 0 && self.prior.is_none()
+    }
 }
 
 /// One governed engineering-memory item (docs/19: every field an item
@@ -355,9 +422,72 @@ pub struct MemoryItem {
     pub validated: bool,
     /// The lifecycle state.
     pub status: Status,
+    /// The tenant the item's id is bound to (REQ-PX-236). An item written
+    /// before ids were bound has none, and its id stays what it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tenant: Option<String>,
+    /// The kind of claim the item makes (REQ-PX-223). An item written
+    /// before the status existed stores none and reads as its source
+    /// implies ([`MemoryItem::epistemic_status`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epistemic: Option<EpistemicStatus>,
+    /// Evidence references (`<kind>:<value>`): what the item rests on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evidence: Vec<String>,
+    /// What the item is about, bound by content digest. An item with
+    /// subjects is invalid once one of them changes, and is not tied to
+    /// the repository's revision.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subjects: Vec<Subject>,
+    /// The outcomes recorded against the item; `confidence` follows them.
+    #[serde(default, skip_serializing_if = "Outcomes::is_empty")]
+    pub outcomes: Outcomes,
 }
 
 impl MemoryItem {
+    /// The content-addressed id of an item: over the scope, record type,
+    /// topic and content, and — when the item is bound to one — the tenant,
+    /// so two tenants that write the same words in a scope key they share
+    /// (a person id, an agent profile, a repository) hold two items.
+    #[must_use]
+    pub fn content_id(
+        tenant: Option<&str>,
+        scope: &Scope,
+        record_type: RecordType,
+        topic: &str,
+        content: &str,
+    ) -> String {
+        let mut h = Sha256::new();
+        if let Some(t) = tenant {
+            h.update(b"tenant:");
+            h.update(t.as_bytes());
+            h.update([0]);
+        }
+        h.update(scope.key().as_bytes());
+        h.update([0]);
+        h.update(serde_json::to_vec(&record_type).unwrap_or_default());
+        h.update([0]);
+        h.update(topic.as_bytes());
+        h.update([0]);
+        h.update(content.as_bytes());
+        hex::encode(h.finalize())
+    }
+
+    /// The item bound to `tenant`: its id is re-derived with the tenant in
+    /// it ([`MemoryItem::content_id`]); nothing else changes.
+    #[must_use]
+    pub fn bound_to(mut self, tenant: &str) -> Self {
+        self.id = Self::content_id(
+            Some(tenant),
+            &self.scope,
+            self.record_type,
+            &self.topic,
+            &self.content,
+        );
+        self.tenant = Some(tenant.to_owned());
+        self
+    }
+
     /// A fresh proposal. Its id is content-addressed over the scope, record
     /// type, topic and content, so the same proposal made twice is one item
     /// (the store can dedup on id). A proposal is never validated and is
@@ -376,15 +506,7 @@ impl MemoryItem {
     ) -> Self {
         let topic = topic.into();
         let content = content.into();
-        let mut h = Sha256::new();
-        h.update(scope.key().as_bytes());
-        h.update([0]);
-        h.update(serde_json::to_vec(&record_type).unwrap_or_default());
-        h.update([0]);
-        h.update(topic.as_bytes());
-        h.update([0]);
-        h.update(content.as_bytes());
-        let id = hex::encode(h.finalize());
+        let id = Self::content_id(None, &scope, record_type, &topic, &content);
         MemoryItem {
             id,
             scope,
@@ -402,7 +524,53 @@ impl MemoryItem {
             last_validation_revision: None,
             validated: false,
             status: Status::Proposed,
+            tenant: None,
+            epistemic: None,
+            evidence: Vec::new(),
+            subjects: Vec::new(),
+            outcomes: Outcomes::default(),
         }
+    }
+
+    /// The kind of claim the item makes: the stored status, or the one its
+    /// source implies for an item written before the status existed.
+    #[must_use]
+    pub fn epistemic_status(&self) -> EpistemicStatus {
+        self.epistemic
+            .unwrap_or_else(|| EpistemicStatus::of_source(&source_label(self.source)))
+    }
+
+    /// How far the item is trusted: from its source, the validation
+    /// recorded on it and its status. Derived, never stored.
+    #[must_use]
+    pub fn trust_tier(&self) -> TrustTier {
+        TrustTier::of(
+            &source_label(self.source),
+            self.validated,
+            self.epistemic_status(),
+        )
+    }
+
+    /// The item after one recorded outcome: the count moves, and the
+    /// confidence is the prior moved by every outcome so far
+    /// ([`modbit_domain::knowledge::confidence_after`]). The id does not
+    /// change: an outcome is about the item, not a new item.
+    #[must_use]
+    pub fn with_outcome(&self, success: bool) -> Self {
+        let mut next = self.clone();
+        let prior = self.outcomes.prior.unwrap_or(self.confidence);
+        next.outcomes.prior = Some(prior);
+        if success {
+            next.outcomes.successes = next.outcomes.successes.saturating_add(1);
+        } else {
+            next.outcomes.failures = next.outcomes.failures.saturating_add(1);
+        }
+        next.confidence = modbit_domain::knowledge::confidence_after(
+            prior,
+            next.outcomes.successes,
+            next.outcomes.failures,
+        );
+        next
     }
 
     /// The item after a person's edit (PX-113). Only a proposal or a curated
@@ -443,6 +611,9 @@ impl MemoryItem {
             edit.confidence.unwrap_or(self.confidence),
             self.created_at_ms,
         );
+        if let Some(t) = &self.tenant {
+            next = next.bound_to(t);
+        }
         next.expires_at_ms = match edit.ttl_ms {
             Some(Some(ttl)) => Some(now_ms.saturating_add(ttl)),
             Some(None) => None,
@@ -454,6 +625,15 @@ impl MemoryItem {
         next.last_validation_revision = self.last_validation_revision.clone();
         next.validated = self.validated;
         next.status = self.status;
+        next.epistemic = self.epistemic;
+        next.evidence = self.evidence.clone();
+        next.subjects = self.subjects.clone();
+        // The outcomes are about the words that were in the prompt: an
+        // edit that keeps them and states no new confidence keeps the
+        // outcomes; anything else starts from the edited confidence.
+        if next.id == self.id && edit.confidence.is_none() {
+            next.outcomes = self.outcomes;
+        }
         if author.starts_with("user:") {
             next.source = Source::UserStated;
             next.validated = true;
@@ -490,9 +670,16 @@ impl MemoryItem {
             self.confidence,
             now_ms,
         );
+        if let Some(t) = &self.tenant {
+            out = out.bound_to(t);
+        }
         out.sensitivity = self.sensitivity;
         out.expires_at_ms = self.expires_at_ms;
         out.last_validation_revision = self.last_validation_revision.clone();
+        // What kind of claim it is travels with it. Its subjects do not:
+        // they are paths of one repository, and a broader scope is not one.
+        out.epistemic = self.epistemic;
+        out.evidence = self.evidence.clone();
         Some(out)
     }
 
@@ -557,6 +744,10 @@ pub struct PromotionContext {
     pub current_repository_revision: Option<String>,
     /// Now (ms), to reject an already-expired proposal.
     pub now_ms: i64,
+    /// For an item with subjects (REQ-PX-223): `Some(None)` when every
+    /// subject's content still has its digest, `Some(Some(label))` naming
+    /// the first that changed, `None` when nothing compared them.
+    pub subject_check: Option<Option<String>>,
 }
 
 /// Why a promotion was refused (docs/19 "Promotion rules"). Each is a
@@ -588,6 +779,13 @@ pub enum PromotionRefusal {
     },
     /// Sensitive memory needs a policy-permitted scope.
     SensitiveScopeNotPermitted,
+    /// The item is bound to subjects and one of them changed since it was
+    /// bound, or nothing could compare them (REQ-PX-223).
+    SubjectChanged {
+        /// The subject that changed (`path` or `path#symbol`); `None` when
+        /// the subjects could not be compared.
+        subject: Option<String>,
+    },
     /// The proposal is already expired.
     Expired,
     /// The content is empty.
@@ -633,9 +831,23 @@ pub fn promotion_check(item: &MemoryItem, ctx: &PromotionContext) -> Result<(), 
             source: item.source,
         });
     }
-    // Repository facts bind to the revision; a scan must carry the current
-    // one (docs/19: they stale).
-    if matches!(item.scope, Scope::Repository { .. }) || item.source == Source::RepositoryScan {
+    // REQ-PX-223: an item bound to subjects is current while their content
+    // is, wherever the repository's revision has moved to.
+    if !item.subjects.is_empty() {
+        match &ctx.subject_check {
+            Some(None) => {}
+            Some(Some(which)) => {
+                return Err(PromotionRefusal::SubjectChanged {
+                    subject: Some(which.clone()),
+                });
+            }
+            None => return Err(PromotionRefusal::SubjectChanged { subject: None }),
+        }
+    } else if matches!(item.scope, Scope::Repository { .. })
+        || item.source == Source::RepositoryScan
+    {
+        // Repository facts bind to the revision; a scan must carry the
+        // current one (docs/19: they stale).
         match (
             &item.last_validation_revision,
             &ctx.current_repository_revision,
@@ -784,6 +996,11 @@ pub struct SelectionInput<'a> {
     /// Which score orders the candidates (PX-186); recorded with the
     /// selection.
     pub ranking: Ranking,
+    /// The subject check (REQ-PX-223): for each item with subjects whose
+    /// content was compared with the workspace, `None` when every digest
+    /// holds or the label of the first subject that changed. An item with
+    /// subjects that is absent here was not checked and is not offered.
+    pub subject_check: Option<&'a BTreeMap<String, Option<String>>>,
 }
 
 /// The score a selection orders its candidates by (PX-186). A ranking is
@@ -878,7 +1095,8 @@ pub struct Selected<'a> {
 pub struct Excluded {
     /// The item.
     pub id: String,
-    /// `sensitive` | `stale_revision` | `shadowed_by:<id>` | `irrelevant`.
+    /// `sensitive` | `stale_revision` | `subject_changed:<path[#symbol]>` |
+    /// `subject_unchecked` | `shadowed_by:<id>` | `irrelevant`.
     pub reason: String,
 }
 
@@ -947,7 +1165,28 @@ impl MemoryStore {
                 });
                 continue;
             }
-            let binds_revision = matches!(item.scope, Scope::Repository { .. })
+            // REQ-PX-223: an item bound to subjects is judged by their
+            // content, and only by it: it holds while every digest holds,
+            // whatever the repository's revision is, and it is not offered
+            // once one changed or when nothing compared them.
+            let bound = !item.subjects.is_empty();
+            if bound {
+                let verdict = input.subject_check.and_then(|c| c.get(&item.id));
+                let reason = match verdict {
+                    Some(None) => None,
+                    Some(Some(which)) => Some(format!("subject_changed:{which}")),
+                    None => Some("subject_unchecked".to_owned()),
+                };
+                if let Some(reason) = reason {
+                    excluded.push(Excluded {
+                        id: item.id.clone(),
+                        reason,
+                    });
+                    continue;
+                }
+            }
+            let binds_revision = !bound
+                && matches!(item.scope, Scope::Repository { .. })
                 && (item.record_type == RecordType::Fact || item.source == Source::RepositoryScan);
             if binds_revision
                 && let Some(current) = input.current_revision
@@ -1767,5 +2006,186 @@ mod tests {
             reversed.upsert(it);
         }
         assert_eq!(first, order(&reversed));
+    }
+
+    fn bound(topic: &str, subjects: &[(&str, Option<&str>, &str)]) -> MemoryItem {
+        let mut it = MemoryItem::propose(
+            Scope::Repository { id: "r".into() },
+            RecordType::Fact,
+            topic,
+            "the parser entry point returns a tree",
+            Source::UserStated,
+            "user:a",
+            0.5,
+            1,
+        );
+        it.subjects = subjects
+            .iter()
+            .map(|(p, s, d)| Subject {
+                path: (*p).into(),
+                symbol: s.map(str::to_owned),
+                digest: (*d).into(),
+            })
+            .collect();
+        it.last_validation_revision = Some("r1".into());
+        it
+    }
+
+    #[test]
+    fn px_223_a_bound_item_follows_its_subjects_and_not_the_revision() {
+        let keys = vec!["repository:r".to_owned()];
+        let it = bound("parser", &[("src/p.rs", Some("parse"), "d1")]);
+        let id = it.id.clone();
+        let mut store = MemoryStore::new();
+        store.upsert(it);
+        store.promote(&id);
+        let select = |check: Option<&BTreeMap<String, Option<String>>>, rev: &str| {
+            let sel = store.select(&SelectionInput {
+                scope_keys: &keys,
+                goal: "parser",
+                hints: &[],
+                now_ms: 10,
+                current_revision: Some(rev),
+                ranking: Ranking::default(),
+                subject_check: check,
+            });
+            (
+                sel.selected
+                    .iter()
+                    .map(|s| s.item.id.clone())
+                    .collect::<Vec<_>>(),
+                sel.excluded
+                    .iter()
+                    .map(|e| e.reason.clone())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        // The digests hold: offered at the bound revision and at any other.
+        let holds = BTreeMap::from([(id.clone(), None)]);
+        assert_eq!(select(Some(&holds), "r1").0, vec![id.clone()]);
+        assert_eq!(select(Some(&holds), "r2").0, vec![id.clone()]);
+        // A subject changed: not offered, and the reason names it, even at
+        // the revision the item was bound at.
+        let changed = BTreeMap::from([(id.clone(), Some("src/p.rs#parse".to_owned()))]);
+        let (sel, why) = select(Some(&changed), "r1");
+        assert!(sel.is_empty());
+        assert_eq!(why, vec!["subject_changed:src/p.rs#parse".to_owned()]);
+        // Nothing compared the subjects: not offered.
+        let (sel, why) = select(None, "r1");
+        assert!(sel.is_empty());
+        assert_eq!(why, vec!["subject_unchecked".to_owned()]);
+        let (sel, why) = select(Some(&BTreeMap::new()), "r1");
+        assert!(sel.is_empty());
+        assert_eq!(why, vec!["subject_unchecked".to_owned()]);
+    }
+
+    #[test]
+    fn px_223_an_unbound_repository_fact_still_stales_with_the_revision() {
+        let keys = vec!["repository:r".to_owned()];
+        let it = bound("parser", &[]);
+        let id = it.id.clone();
+        let mut store = MemoryStore::new();
+        store.upsert(it);
+        store.promote(&id);
+        let sel = store.select(&SelectionInput {
+            scope_keys: &keys,
+            goal: "parser",
+            hints: &[],
+            now_ms: 10,
+            current_revision: Some("r2"),
+            ranking: Ranking::default(),
+            subject_check: Some(&BTreeMap::new()),
+        });
+        assert!(sel.selected.is_empty());
+        assert_eq!(sel.excluded[0].reason, "stale_revision");
+    }
+
+    #[test]
+    fn px_223_promotion_of_a_bound_item_needs_current_subjects_not_the_revision() {
+        let it = bound("parser", &[("src/p.rs", None, "d1")]);
+        let ctx = |check: Option<Option<String>>| PromotionContext {
+            scope_permits_sensitive: false,
+            current_repository_revision: Some("r9".into()),
+            now_ms: 10,
+            subject_check: check,
+        };
+        assert_eq!(promotion_check(&it, &ctx(Some(None))), Ok(()));
+        assert_eq!(
+            promotion_check(&it, &ctx(Some(Some("src/p.rs".into())))),
+            Err(PromotionRefusal::SubjectChanged {
+                subject: Some("src/p.rs".into())
+            })
+        );
+        assert_eq!(
+            promotion_check(&it, &ctx(None)),
+            Err(PromotionRefusal::SubjectChanged { subject: None })
+        );
+        // The unbound item keeps the revision rule.
+        let unbound = bound("parser", &[]);
+        assert!(matches!(
+            promotion_check(&unbound, &ctx(Some(None))),
+            Err(PromotionRefusal::RepositoryRevisionStale { .. })
+        ));
+    }
+
+    #[test]
+    fn px_223_outcomes_move_the_confidence_and_keep_the_id() {
+        let it = bound("parser", &[]);
+        let up = it.with_outcome(true);
+        let down = it.with_outcome(false);
+        assert_eq!(up.id, it.id);
+        assert!(up.confidence > it.confidence && down.confidence < it.confidence);
+        assert_eq!(up.outcomes.prior, Some(0.5));
+        let mixed = up.with_outcome(false);
+        assert_eq!((mixed.outcomes.successes, mixed.outcomes.failures), (1, 1));
+        assert!((mixed.confidence - 0.5).abs() < 1e-6);
+        // A person's edit that states a confidence starts over; one that
+        // only changes the time to live keeps the outcomes.
+        let kept = up
+            .edited(
+                &MemoryEdit {
+                    ttl_ms: Some(Some(1000)),
+                    ..MemoryEdit::default()
+                },
+                "user:a",
+                20,
+            )
+            .unwrap();
+        assert_eq!(kept.outcomes, up.outcomes);
+        let restated = up
+            .edited(
+                &MemoryEdit {
+                    confidence: Some(0.9),
+                    ..MemoryEdit::default()
+                },
+                "user:a",
+                20,
+            )
+            .unwrap();
+        assert!(restated.outcomes.is_empty());
+        assert!((restated.confidence - 0.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn px_223_an_item_written_before_the_fields_reads_unchanged_and_writes_no_new_key() {
+        let it = bound("parser", &[]);
+        let doc = serde_json::to_string(&it).unwrap();
+        for key in ["epistemic", "evidence", "subjects", "outcomes"] {
+            assert!(
+                !doc.contains(key),
+                "{key} written for an item that has none"
+            );
+        }
+        let back: MemoryItem = serde_json::from_str(&doc).unwrap();
+        assert_eq!(back, it);
+        assert_eq!(back.epistemic_status(), EpistemicStatus::Observed);
+        assert_eq!(back.trust_tier(), TrustTier::UserStated);
+        let mut agent = it.clone();
+        agent.source = Source::AgentObserved;
+        assert_eq!(agent.epistemic_status(), EpistemicStatus::Derived);
+        assert_eq!(agent.trust_tier(), TrustTier::Unverified);
+        agent.epistemic = Some(EpistemicStatus::Predicted);
+        agent.validated = true;
+        assert_eq!(agent.trust_tier(), TrustTier::Unverified);
     }
 }

@@ -34,7 +34,8 @@ use modbit_event_store::{
 };
 use modbit_memory::{
     EditRefusal, MemoryEdit, MemoryItem, MemoryStore, PromotionContext, PromotionRefusal, Ranking,
-    RecordType, Scope, Selection, SelectionInput, Sensitivity, Source, Status, promotion_check,
+    RecordType, Scope, Selection, SelectionInput, Sensitivity, Source, Status, Subject,
+    promotion_check,
 };
 use modbit_prompt_compiler::MemoryFragment;
 use modbit_tools::registry::BoxFuture;
@@ -78,12 +79,17 @@ pub const MEMORY_LEDGER_SESSION: [u8; 16] = [0x4D; 16];
 pub struct ScopeChain {
     /// The scopes, narrowest first.
     pub scopes: Vec<Scope>,
+    /// The tenant every read and write through this chain is bound to
+    /// (REQ-PX-236): a scope key two tenants share reads only this one's
+    /// items.
+    pub tenant: TenantId,
 }
 
 impl ScopeChain {
     /// Build the chain from the task's identity. The repository scope is the
-    /// canonical workspace root (a stable per-repo key); a task with no root
-    /// has no repository scope, and one with no run, user, space or agent
+    /// repository's identity ([`repository_identity`] of the workspace root,
+    /// REQ-PX-236), not where a checkout of it is; a task with no root has
+    /// no repository scope, and one with no run, user, space or agent
     /// profile has none of those.
     #[must_use]
     pub fn for_task(
@@ -112,7 +118,7 @@ impl ScopeChain {
         }
         if let Some(root) = workspace_root {
             scopes.push(Scope::Repository {
-                id: root.to_owned(),
+                id: repository_identity(root),
             });
         }
         if let Some(s) = space.filter(|s| !s.is_empty()) {
@@ -122,7 +128,7 @@ impl ScopeChain {
             id: tenant.to_string(),
         });
         debug_assert!(scopes.windows(2).all(|w| w[0].rank() <= w[1].rank()));
-        ScopeChain { scopes }
+        ScopeChain { scopes, tenant }
     }
 
     /// The scope keys of the chain.
@@ -137,6 +143,12 @@ impl ScopeChain {
     /// have (`repository` with no workspace), is refused — never quietly
     /// replaced by another scope.
     pub fn resolve(&self, named: Option<&str>) -> Result<Scope, String> {
+        // REQ-PX-236: what a task learns is private to its tenant. The
+        // global public scope holds public and synthetic training material
+        // only, and no command or tool writes into it.
+        if named.is_some_and(modbit_domain::learning::LearningScope::names_global_public) {
+            return Err(GLOBAL_PUBLIC_REFUSAL.to_owned());
+        }
         let want = match named {
             None => "session",
             Some(n) => Scope::canonical_kind(n).ok_or_else(|| {
@@ -151,6 +163,135 @@ impl ScopeChain {
             .cloned()
             .ok_or_else(|| format!("the memory scope `{want}` is not available to this task"))
     }
+}
+
+/// What a caller is told when it names the global public learning scope for
+/// memory (REQ-PX-236). The text starts with the refusal's code.
+pub const GLOBAL_PUBLIC_REFUSAL: &str = "PRIVATE_TO_GLOBAL_REFUSED: memory is private to its tenant; the global public scope holds public and synthetic training material only and nothing is moved into it";
+
+/// The refusal a scope that did not resolve is answered with: the global
+/// public scope by its own code, anything else by the caller's.
+#[must_use]
+pub fn scope_refusal(code: &str, detail: String) -> (String, String) {
+    match detail.strip_prefix("PRIVATE_TO_GLOBAL_REFUSED: ") {
+        Some(rest) => ("PRIVATE_TO_GLOBAL_REFUSED".to_owned(), rest.to_owned()),
+        None => (code.to_owned(), detail),
+    }
+}
+
+/// The identity of the repository checked out at `root` (REQ-PX-236): the
+/// key of its repository memory scope. For a Git repository it is a digest
+/// of the root commits of `HEAD` (`git:<32 hex>`), so every checkout, clone
+/// and worktree of one repository is the same repository and a directory
+/// that merely sits at the same path is not. A directory with no commit to
+/// name it — not a repository, or one with no commit yet — is named by a
+/// digest of its canonical path (`path:<32 hex>`). Never a filesystem path.
+///
+/// A Git identity is remembered for the life of the process (a repository's
+/// root commits do not change); a path identity is derived each time, so a
+/// directory that becomes a repository gets its Git identity.
+#[must_use]
+pub fn repository_identity(root: &str) -> String {
+    use sha2::{Digest, Sha256};
+    static KNOWN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(id) = known.lock().ok().and_then(|k| k.get(root).cloned()) {
+        return id;
+    }
+    let roots = modbit_git::output(
+        std::path::Path::new(root),
+        &["rev-list", "--max-parents=0", "HEAD"],
+    )
+    .ok()
+    .filter(|o| o.status.success())
+    .map(|o| {
+        let mut v: Vec<String> = String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .map(|l| l.trim().to_owned())
+            .filter(|l| !l.is_empty())
+            .collect();
+        v.sort();
+        v
+    })
+    .filter(|v| !v.is_empty());
+    match roots {
+        Some(v) => {
+            let id = format!("git:{}", &hex::encode(Sha256::digest(v.join("\n")))[..32]);
+            if let Ok(mut k) = known.lock() {
+                k.insert(root.to_owned(), id.clone());
+            }
+            id
+        }
+        None => {
+            let canonical = std::path::Path::new(root)
+                .canonicalize()
+                .map(|p| crate::worktrees::plain_path(&p))
+                .unwrap_or_else(|_| root.trim_start_matches(r"\\?\").to_owned());
+            format!("path:{}", &hex::encode(Sha256::digest(canonical))[..32])
+        }
+    }
+}
+
+/// Whether a repository scope id is an identity ([`repository_identity`])
+/// and not a path written before REQ-PX-236.
+fn is_repository_identity(id: &str) -> bool {
+    let hex32 = |h: &str| h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit());
+    id.strip_prefix("git:").is_some_and(hex32) || id.strip_prefix("path:").is_some_and(hex32)
+}
+
+/// Re-key the repository memory written before REQ-PX-236, once: each item
+/// of `tenant` whose repository scope is still a filesystem path is moved,
+/// by a `MemoryRescoped` event on its own aggregate, to the identity of the
+/// repository at that path. The item keeps its id, its content, its status
+/// and its history; only its scope changes. A path that is gone is named by
+/// its path digest, so the item is kept and no other repository reads it.
+/// Returns how many items moved.
+pub fn adopt_repository_identities(
+    store: &mut EventStore,
+    tenant: TenantId,
+) -> Result<usize, String> {
+    let rows = store.memory_all_for(tenant).map_err(|e| e.to_string())?;
+    let mut moved = 0;
+    for row in rows {
+        let Some(mut item) = item_of(&row) else {
+            continue;
+        };
+        let Scope::Repository { id: old } = &item.scope else {
+            continue;
+        };
+        if is_repository_identity(old) {
+            continue;
+        }
+        let from = item.scope.key();
+        item.scope = Scope::Repository {
+            id: repository_identity(old),
+        };
+        let new_row = row_of(&item);
+        let ev = memory_event(
+            "MemoryRescoped",
+            &item.id,
+            Some(&new_row),
+            json!({"from": from, "scope": item.scope.key(), "cause": "repository-identity"}),
+            &Actor::Core("memory-repository-identity".into()),
+        );
+        store
+            .append(AppendRequest {
+                tenant_id: tenant,
+                session_id: SessionId::from_bytes(MEMORY_LEDGER_SESSION),
+                task_id: None,
+                run_id: None,
+                turn_id: None,
+                step_id: None,
+                aggregate_type: AggregateType::Memory,
+                aggregate_id: memory_aggregate_id(&item.id),
+                expected_sequence: None,
+                events: vec![ev],
+            })
+            .map_err(|e| e.to_string())?;
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 /// The agent profile of the agent that works a task: the profile named in a
@@ -269,19 +410,29 @@ pub fn screen(
         item.confidence,
         item.created_at_ms,
     );
+    // Redaction rewrites the words and nothing else: the item is still
+    // its tenant's (REQ-PX-236: the id is re-derived with the tenant over
+    // the redacted words), and it keeps what it rests on and is about.
+    if let Some(t) = &item.tenant {
+        out = out.bound_to(t);
+    }
     out.expires_at_ms = item.expires_at_ms;
     out.sensitivity = item.sensitivity;
     out.last_validation_revision = item.last_validation_revision;
+    out.epistemic = item.epistemic;
+    out.evidence = item.evidence;
+    out.subjects = item.subjects;
     Ok(out)
 }
 
 /// How often and when an item was put into a prompt (PX-157): one count per
 /// turn that injected it, read from its `MemoryUsed` events, so a restart
 /// and a replay give the same numbers.
-pub fn usage(store: &EventStore, memory_id: &str) -> (u64, i64) {
-    let events = store
+pub fn usage(store: &EventStore, tenant: TenantId, memory_id: &str) -> (u64, i64) {
+    let mut events = store
         .read_aggregate_of_types(&memory_aggregate_id(memory_id), &["MemoryUsed"], 0)
         .unwrap_or_default();
+    events.retain(|e| e.envelope.tenant_id == tenant);
     let mut turns = std::collections::HashSet::new();
     let mut last = 0;
     for e in &events {
@@ -318,6 +469,89 @@ pub fn used_events(
             )
         })
         .collect()
+}
+
+/// The outcome of a reviewed task, recorded against each curated item its
+/// prompts carried (REQ-PX-223): one `MemoryOutcomeRecorded` per item, on
+/// the item's own aggregate, whose row carries the moved confidence
+/// ([`MemoryItem::with_outcome`]). The caller appends these in the same
+/// transaction as the review decision, and `decision` — the task and the
+/// ordinal of that decision on it — names the outcome, so one decision is
+/// one outcome per item whatever is retried or restarted. An item that was
+/// forgotten or superseded since gets none: there is nothing left to
+/// offer. What is recorded is that the item was in the prompt of a task a
+/// person accepted or sent back, not that it caused either.
+pub fn outcome_requests(
+    store: &EventStore,
+    tenant: TenantId,
+    session: SessionId,
+    task: TaskId,
+    accepted: bool,
+) -> Vec<AppendRequest> {
+    let used = store
+        .read_session_of_types(&session, &["MemoryUsed"], 0)
+        .unwrap_or_default();
+    let mut ids: Vec<String> = Vec::new();
+    for e in &used {
+        if e.envelope.task_id != Some(task) || e.envelope.tenant_id != tenant {
+            continue;
+        }
+        if let Some(id) = store
+            .payload(&e.envelope)
+            .ok()
+            .and_then(|p| p["memory_id"].as_str().map(str::to_owned))
+            && !ids.contains(&id)
+        {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let ordinal = store
+        .read_aggregate_of_types(task.as_bytes(), &["ReviewDecisionRecorded"], 0)
+        .map_or(0, |e| e.len())
+        + 1;
+    let decision = format!("{task}:{ordinal}");
+    let actor = Actor::Core("memory-outcome".into());
+    let mut reqs = Vec::new();
+    for id in ids {
+        let Ok(Some(item)) = load(store, tenant, &id) else {
+            continue;
+        };
+        if item.status != Status::Curated {
+            continue;
+        }
+        let next = item.with_outcome(accepted);
+        let row = row_of(&next);
+        reqs.push(AppendRequest {
+            tenant_id: tenant,
+            session_id: session,
+            task_id: Some(task),
+            run_id: None,
+            turn_id: None,
+            step_id: None,
+            aggregate_type: AggregateType::Memory,
+            aggregate_id: memory_aggregate_id(&id),
+            expected_sequence: None,
+            events: vec![memory_event(
+                "MemoryOutcomeRecorded",
+                &id,
+                Some(&row),
+                json!({
+                    "task_id": task.to_string(),
+                    "decision": decision,
+                    "outcome": if accepted { "accepted" } else { "returned" },
+                    "confidence_before": item.confidence,
+                    "confidence_after": next.confidence,
+                    "successes": next.outcomes.successes,
+                    "failures": next.outcomes.failures,
+                }),
+                &actor,
+            )],
+        });
+    }
+    reqs
 }
 
 /// The git HEAD of `root`, if it is a repository with a commit.
@@ -363,9 +597,41 @@ fn item_of(row: &MemoryRow) -> Option<MemoryItem> {
     serde_json::from_str(&row.doc).ok()
 }
 
+/// Whether a bound item's subjects still have their digests in
+/// `workspace_root` (REQ-PX-223), in the shape the promotion gate reads:
+/// `Some(None)` when they hold (or the item has none), the first that
+/// changed, or `None` when there is no workspace to compare with.
+fn subject_verdict(item: &MemoryItem, workspace_root: Option<&str>) -> Option<Option<String>> {
+    if item.subjects.is_empty() {
+        return Some(None);
+    }
+    workspace_root.map(|root| crate::memory_subjects::first_changed(root, &item.subjects))
+}
+
+/// The most evidence references one item carries.
+const MAX_EVIDENCE: usize = 16;
+
 /// The public view of an item (no internal-only fields beyond what the
 /// product shows).
 pub fn view(item: &MemoryItem) -> Value {
+    let mut v = view_base(item);
+    // REQ-PX-223: the kind of claim and the trust tier of every item; what
+    // it rests on, what it is about and its outcomes where it has any.
+    v["epistemic"] = json!(item.epistemic_status());
+    v["trust_tier"] = json!(item.trust_tier());
+    if !item.evidence.is_empty() {
+        v["evidence"] = json!(item.evidence);
+    }
+    if !item.subjects.is_empty() {
+        v["subjects"] = json!(item.subjects);
+    }
+    if !item.outcomes.is_empty() {
+        v["outcomes"] = json!(item.outcomes);
+    }
+    v
+}
+
+fn view_base(item: &MemoryItem) -> Value {
     json!({
         "id": item.id,
         "scope": item.scope.key(),
@@ -471,17 +737,19 @@ fn replayed(
     }
 }
 
-fn load(store: &EventStore, id: &str) -> Result<Option<MemoryItem>, String> {
+/// The item `id` names, where it belongs to `tenant` (REQ-PX-236).
+fn load(store: &EventStore, tenant: TenantId, id: &str) -> Result<Option<MemoryItem>, String> {
     Ok(store
-        .memory_get(id)
+        .memory_get_for(tenant, id)
         .map_err(|e| e.to_string())?
         .and_then(|r| item_of(&r)))
 }
 
-/// The item `id` names where the acting task may change it: in one of the
-/// scopes of its chain. Anything else is no item at all to the caller.
+/// The item `id` names where the acting task may change it: its tenant's,
+/// and in one of the scopes of its chain. Anything else is no item at all
+/// to the caller.
 fn load_in(store: &EventStore, ctx: &MemoryCtx, id: &str) -> Result<Option<MemoryItem>, String> {
-    Ok(load(store, id)?.filter(|item| ctx.scopes.contains(&item.scope.key())))
+    Ok(load(store, ctx.tenant, id)?.filter(|item| ctx.scopes.contains(&item.scope.key())))
 }
 
 /// The ids an unambiguous prefix of at least eight characters names, among
@@ -527,7 +795,8 @@ pub async fn list_scoped(
     let keys = chain.keys();
     let rows = {
         let st = store.lock().await;
-        st.memory_in_scopes(&keys).map_err(|e| e.to_string())?
+        st.memory_in_scopes_for(chain.tenant, &keys)
+            .map_err(|e| e.to_string())?
     };
     let only = if filter.memory_id.is_empty() {
         None
@@ -572,7 +841,7 @@ pub async fn list_scoped(
     {
         let st = store.lock().await;
         for v in &mut views {
-            let (uses, last) = usage(&st, v["id"].as_str().unwrap_or_default());
+            let (uses, last) = usage(&st, chain.tenant, v["id"].as_str().unwrap_or_default());
             v["uses"] = json!(uses);
             v["last_used_at_ms"] = json!(last);
         }
@@ -585,12 +854,15 @@ pub async fn list_scoped(
 /// session, detail)`.
 pub async fn history_of(
     store: &Arc<Mutex<EventStore>>,
+    tenant: TenantId,
     memory_id: &str,
 ) -> Result<Vec<(u64, String, String, i64, String, String)>, String> {
     let st = store.lock().await;
-    let events = st
+    let mut events = st
         .read_aggregate(&memory_aggregate_id(memory_id), 0, 1000)
         .map_err(|e| e.to_string())?;
+    // REQ-PX-236: an item's history is its tenant's.
+    events.retain(|e| e.envelope.tenant_id == tenant);
     let mut out = Vec::new();
     for e in &events {
         let p = st.payload(&e.envelope).unwrap_or_default();
@@ -609,6 +881,14 @@ pub async fn history_of(
                 p["cause"].as_str().unwrap_or_default()
             ),
             "MemoryForgotten" => p["mode"].as_str().unwrap_or_default().to_owned(),
+            "MemoryOutcomeRecorded" => format!(
+                "{} by task {}: confidence {:.2} -> {:.2}",
+                p["outcome"].as_str().unwrap_or_default(),
+                p["task_id"].as_str().unwrap_or_default(),
+                p["confidence_before"].as_f64().unwrap_or_default(),
+                p["confidence_after"].as_f64().unwrap_or_default()
+            ),
+            "MemoryRebound" => format!("subjects {}", p["subjects"]),
             _ => String::new(),
         };
         out.push((
@@ -659,12 +939,19 @@ pub async fn propose(
             "a memory item's topic is at most {MAX_TOPIC_CHARS} characters and its content at most {MAX_CONTENT_BYTES} bytes"
         )));
     }
-    let mut item = screen(item, &ctx.redactor)?;
+    // REQ-PX-236: the item's id is bound to the tenant, so the same words
+    // in a scope key two tenants share are two items.
+    let mut item = screen(item.bound_to(&ctx.tenant.to_string()), &ctx.redactor)?;
     item.status = Status::Proposed;
     let mut st = store.lock().await;
     if let Some(events) = replayed(&st, command.as_ref()).map_err(store_err)? {
+        let id = events
+            .first()
+            .and_then(|e| st.payload(&e.envelope).ok())
+            .and_then(|p| p["memory_id"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| item.id.clone());
         return Ok(Proposed {
-            id: item.id.clone(),
+            id,
             status: Status::Proposed,
             scope: item.scope.key(),
             existed: false,
@@ -672,7 +959,63 @@ pub async fn propose(
             replayed: true,
         });
     }
-    if let Some(existing) = load(&st, &item.id).map_err(store_err)? {
+    // The same proposal made twice is one item: by id, and — for an item
+    // whose id was derived before ids were bound to a tenant or before its
+    // repository was named by identity — by what it says.
+    let existing = match load(&st, ctx.tenant, &item.id).map_err(store_err)? {
+        Some(e) => Some(e),
+        None => st
+            .memory_in_scopes_for(ctx.tenant, &[item.scope.key()])
+            .map_err(|e| store_err(e.to_string()))?
+            .iter()
+            .filter_map(item_of)
+            .find(|e| {
+                matches!(e.status, Status::Proposed | Status::Curated)
+                    && e.record_type == item.record_type
+                    && e.topic == item.topic
+                    && e.content == item.content
+            }),
+    };
+    if let Some(existing) = existing {
+        // REQ-PX-223: proposing the same words again with subjects binds
+        // the candidate to their content as it is now. Only a candidate:
+        // a curated item is re-bound by a person's edit, never by a
+        // proposal.
+        if existing.status == Status::Proposed
+            && !item.subjects.is_empty()
+            && existing.subjects != item.subjects
+        {
+            let mut rebound = existing.clone();
+            rebound.subjects = item.subjects.clone();
+            for e in &item.evidence {
+                if !rebound.evidence.contains(e) {
+                    rebound.evidence.push(e.clone());
+                }
+            }
+            rebound.last_validation_revision = item
+                .last_validation_revision
+                .clone()
+                .or(rebound.last_validation_revision);
+            let row = row_of(&rebound);
+            let ev = memory_event(
+                "MemoryRebound",
+                &rebound.id,
+                Some(&row),
+                json!({"subjects": rebound.subjects}),
+                &ctx.actor,
+            );
+            let (events, replayed) =
+                commit(&mut st, command, vec![request(ctx, &rebound.id, vec![ev])])
+                    .map_err(store_err)?;
+            return Ok(Proposed {
+                id: rebound.id,
+                status: rebound.status,
+                scope: rebound.scope.key(),
+                existed: true,
+                offset: events.last().map_or(0, |e| e.offset),
+                replayed,
+            });
+        }
         return Ok(Proposed {
             id: existing.id,
             status: existing.status,
@@ -732,6 +1075,7 @@ pub async fn promote(
     ctx: &MemoryCtx,
     id: &str,
     current_repository_revision: Option<String>,
+    workspace_root: Option<&str>,
     command: Option<CommandRecord>,
 ) -> Result<Promoted, String> {
     let mut st = store.lock().await;
@@ -761,12 +1105,15 @@ pub async fn promote(
         scope_permits_sensitive: item.scope.permits_sensitive(),
         current_repository_revision,
         now_ms: Timestamp::now().0,
+        // REQ-PX-223: a bound item is promoted while its subjects are what
+        // they were when it was bound.
+        subject_check: subject_verdict(&item, workspace_root),
     };
     if let Err(refusal) = promotion_check(&item, &pctx) {
         return Ok(Promoted::Refused(refusal));
     }
     let rows = st
-        .memory_in_scopes(&[item.scope.key()])
+        .memory_in_scopes_for(ctx.tenant, &[item.scope.key()])
         .map_err(|e| e.to_string())?;
     let mut mem = MemoryStore::new();
     for r in &rows {
@@ -976,11 +1323,11 @@ pub async fn share(
     let Some(shared) = item.shared_as(target, &author, Timestamp::now().0) else {
         return refused("SHARE_NOT_WIDER", "a share goes to a broader scope");
     };
-    let shared = match screen(shared, &ctx.redactor) {
+    let shared = match screen(shared.bound_to(&ctx.tenant.to_string()), &ctx.redactor) {
         Ok(s) => s,
         Err((code, detail)) => return refused(&code, &detail),
     };
-    if load(&st, &shared.id)?.is_some() {
+    if load(&st, ctx.tenant, &shared.id)?.is_some() {
         return Ok(Shared::Done {
             id: shared.id.clone(),
             scope: shared.scope.key(),
@@ -1047,6 +1394,7 @@ pub async fn edit(
     id: &str,
     change: &MemoryEdit,
     current_repository_revision: Option<String>,
+    workspace_root: Option<&str>,
     command: Option<CommandRecord>,
 ) -> Result<Edited, String> {
     let mut st = store.lock().await;
@@ -1093,6 +1441,9 @@ pub async fn edit(
     };
     let now = Timestamp::now().0;
     let mut next = match old.edited(change, &author, now) {
+        // REQ-PX-236: an edit that makes a new item of one written before
+        // ids were bound to a tenant binds the new one.
+        Ok(n) if n.id != old.id && n.tenant.is_none() => n.bound_to(&ctx.tenant.to_string()),
         Ok(n) => n,
         Err(EditRefusal::NotEditable { status }) => {
             return Ok(Edited::Refused {
@@ -1122,6 +1473,22 @@ pub async fn edit(
     {
         next.last_validation_revision = Some(rev.clone());
     }
+    // REQ-PX-223: what a person edits is what that person states now, so
+    // an edit binds the item's subjects to their content as it is. A
+    // subject that is no longer there refuses the edit and names itself.
+    if !next.subjects.is_empty()
+        && let Some(root) = workspace_root
+    {
+        let wanted: Vec<(String, Option<String>)> = next
+            .subjects
+            .iter()
+            .map(|s| (s.path.clone(), s.symbol.clone()))
+            .collect();
+        match crate::memory_subjects::bind(root, &wanted) {
+            Ok(bound) => next.subjects = bound,
+            Err((code, detail)) => return Ok(Edited::Refused { code, detail }),
+        }
+    }
     if old.status == Status::Curated {
         let mut as_proposed = next.clone();
         as_proposed.status = Status::Proposed;
@@ -1129,6 +1496,7 @@ pub async fn edit(
             scope_permits_sensitive: next.scope.permits_sensitive(),
             current_repository_revision,
             now_ms: now,
+            subject_check: subject_verdict(&next, workspace_root),
         };
         if let Err(refusal) = promotion_check(&as_proposed, &pctx) {
             let v = serde_json::to_value(&refusal).unwrap_or_default();
@@ -1142,7 +1510,7 @@ pub async fn edit(
     // The edited item must not collide with a different live item already on
     // record under that content (a person made the same statement twice).
     if !in_place
-        && let Some(existing) = load(&st, &next.id)?
+        && let Some(existing) = load(&st, ctx.tenant, &next.id)?
         && matches!(existing.status, Status::Proposed | Status::Curated)
     {
         return Ok(Edited::Refused {
@@ -1265,6 +1633,10 @@ impl PromptMemory {
                 "created_at_ms": e.provenance.created_at_ms,
                 "expires_at_ms": e.provenance.expires_at_ms,
                 "last_validation_revision": e.provenance.last_validation_revision,
+                "epistemic": e.provenance.epistemic,
+                "trust_tier": e.provenance.trust_tier,
+                "subjects": e.provenance.subjects,
+                "evidence": e.provenance.evidence,
             })).collect::<Vec<_>>(),
             "excluded": self.excluded.iter().map(|(id, why)| json!({"memory_id": id, "reason": why})).collect::<Vec<_>>(),
         })
@@ -1288,13 +1660,15 @@ pub async fn select_for_prompt(
     let keys = chain.keys();
     let rows = {
         let st = store.lock().await;
-        st.memory_in_scopes(&keys).unwrap_or_default()
+        st.memory_in_scopes_for(chain.tenant, &keys)
+            .unwrap_or_default()
     };
     let mut mem = MemoryStore::new();
     let mut needs_revision = false;
     for r in &rows {
         if let Some(item) = item_of(r) {
             needs_revision |= item.status == Status::Curated
+                && item.subjects.is_empty()
                 && matches!(item.scope, Scope::Repository { .. })
                 && (item.record_type == RecordType::Fact || item.source == Source::RepositoryScan);
             mem.upsert(item);
@@ -1311,6 +1685,9 @@ pub async fn select_for_prompt(
         _ => None,
     };
     let now = Timestamp::now().0;
+    // REQ-PX-223: an item bound to subjects is offered while their content
+    // in this task's workspace still has the digests it was bound at.
+    let subject_check = crate::memory_subjects::check(workspace_root, mem.all()).await;
     let selection: Selection<'_> = mem.select(&SelectionInput {
         scope_keys: &keys,
         goal,
@@ -1318,6 +1695,7 @@ pub async fn select_for_prompt(
         now_ms: now,
         current_revision: revision.as_deref(),
         ranking,
+        subject_check: subject_check.as_ref(),
     });
     let mut excluded: Vec<(String, String)> = selection
         .excluded
@@ -1348,6 +1726,10 @@ pub async fn select_for_prompt(
             expires_at_ms: item.expires_at_ms,
             validated: item.validated,
             last_validation_revision: item.last_validation_revision.clone(),
+            epistemic: item.epistemic_status().label().to_owned(),
+            trust_tier: item.trust_tier().label().to_owned(),
+            subjects: item.subjects.iter().map(Subject::label).collect(),
+            evidence: item.evidence.clone(),
             score: s.score,
             reasons: s.reasons.clone(),
             conflicts_with: s.conflicts_with.clone(),
@@ -1370,6 +1752,7 @@ pub async fn select_for_prompt(
             expires_at_ms: e.provenance.expires_at_ms,
             text: e.text.clone(),
             conflicts_with: e.conflicts_with.clone(),
+            epistemic: e.provenance.epistemic.clone(),
         })
         .collect();
     excluded.sort();
@@ -1425,7 +1808,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             let keys = self.chain.keys();
             let rows = {
                 let st = self.store.lock().await;
-                st.memory_in_scopes(&keys)
+                st.memory_in_scopes_for(self.chain.tenant, &keys)
                     .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))?
             };
             let mut store = MemoryStore::new();
@@ -1455,6 +1838,33 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                 .clamp(1, 200) as usize;
             // With `text`, the items that share words with it, best first;
             // without, every curated item in scope, newest first.
+            // REQ-PX-223: an item bound to subjects is returned while
+            // their content in this workspace has the digests it was bound
+            // at; one that changed is named in `stale`, never returned.
+            let subject_check =
+                crate::memory_subjects::check(self.workspace_root.as_deref(), store.all()).await;
+            let stale_reason = |i: &MemoryItem| -> Option<String> {
+                if i.subjects.is_empty() {
+                    return None;
+                }
+                match subject_check.as_ref().and_then(|c| c.get(&i.id)) {
+                    Some(None) => None,
+                    Some(Some(which)) => Some(format!("subject_changed:{which}")),
+                    None => Some("subject_unchecked".to_owned()),
+                }
+            };
+            // `path`: only the items bound to a subject in that file.
+            let about: Option<Vec<String>> = match args.get("path").and_then(Value::as_str) {
+                Some(p) => {
+                    let path = p.trim().trim_start_matches("./").replace('\\', "/");
+                    let st = self.store.lock().await;
+                    Some(
+                        st.memory_about_path(self.chain.tenant, &path)
+                            .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))?,
+                    )
+                }
+                None => None,
+            };
             let relevant: Option<Vec<String>> = text.map(|t| {
                 store
                     .select(&SelectionInput {
@@ -1464,6 +1874,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                         now_ms: now,
                         current_revision: None,
                         ranking: configured_ranking(),
+                        subject_check: subject_check.as_ref(),
                     })
                     .selected
                     .iter()
@@ -1481,16 +1892,30 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                         .is_none_or(|t| i.topic.trim().to_lowercase() == *t)
                 })
                 .collect();
+            if let Some(ids) = &about {
+                items.retain(|i| ids.contains(&i.id));
+            }
+            let stale: Vec<Value> = items
+                .iter()
+                .filter_map(|i| {
+                    stale_reason(i).map(|why| json!({"id": i.id, "topic": i.topic, "reason": why}))
+                })
+                .collect();
+            items.retain(|i| stale_reason(i).is_none());
             if let Some(order) = &relevant {
                 items.retain(|i| order.contains(&i.id));
                 items.sort_by_key(|i| order.iter().position(|id| id == &i.id));
             }
             let items: Vec<Value> = items.into_iter().take(limit).map(view).collect();
-            Ok(json!({
+            let mut out = json!({
                 "items": items,
                 "scopes": keys,
                 "conflicts": store.conflicts(now),
-            }))
+            });
+            if !stale.is_empty() {
+                out["stale"] = json!(stale);
+            }
+            Ok(out)
         })
     }
 
@@ -1530,7 +1955,7 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             let scope = self
                 .chain
                 .resolve(args.get("scope").and_then(Value::as_str))
-                .map_err(|e| ("BAD_ARGUMENT".to_owned(), e))?;
+                .map_err(|e| scope_refusal("BAD_ARGUMENT", e))?;
             let now = Timestamp::now().0;
             let mut item = MemoryItem::propose(
                 scope,
@@ -1557,6 +1982,84 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
             {
                 item.last_validation_revision = git_head(root.clone()).await;
             }
+            // REQ-PX-223: the kind of claim, as stated or as the source
+            // implies; what it rests on; and what it is about.
+            if let Some(e) = args.get("epistemic").and_then(Value::as_str) {
+                let Some(status) = modbit_memory::EpistemicStatus::parse(e) else {
+                    return bad("epistemic is one of observed, derived, predicted");
+                };
+                item.epistemic = Some(status);
+            } else {
+                item.epistemic = Some(item.epistemic_status());
+            }
+            let mut evidence: Vec<String> = Vec::new();
+            for e in args
+                .get("evidence")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let Some(r) = e
+                    .as_str()
+                    .filter(|r| modbit_domain::knowledge::is_evidence_reference(r))
+                else {
+                    return Err((
+                        "BAD_EVIDENCE".to_owned(),
+                        format!(
+                            "an evidence reference is `<kind>:<value>` with a kind of {}: {e}",
+                            modbit_domain::knowledge::EVIDENCE_KINDS.join(", ")
+                        ),
+                    ));
+                };
+                if !evidence.iter().any(|x| x == r) {
+                    evidence.push(r.to_owned());
+                }
+            }
+            // The Core's own reference: the task that recorded it. A model
+            // cannot leave it out or name another task.
+            evidence.retain(|r| !r.starts_with("task:"));
+            if let Some(task) = self.ctx.task {
+                evidence.insert(0, format!("task:{task}"));
+            }
+            if evidence.len() > MAX_EVIDENCE {
+                return bad("an item carries at most 16 evidence references");
+            }
+            item.evidence = evidence;
+            let wanted: Vec<(String, Option<String>)> = args
+                .get("subjects")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some((
+                        s.get("path")?.as_str()?.to_owned(),
+                        s.get("symbol").and_then(Value::as_str).map(str::to_owned),
+                    ))
+                })
+                .collect();
+            if !wanted.is_empty() {
+                // A subject is a path of a repository: the item is that
+                // repository's, and the Core computes every digest.
+                if !matches!(item.scope, Scope::Repository { .. }) {
+                    return Err((
+                        "SUBJECT_REFUSED".to_owned(),
+                        "an item bound to subjects is in the `repository` scope".to_owned(),
+                    ));
+                }
+                let Some(root) = self.workspace_root.clone() else {
+                    return Err((
+                        "SUBJECT_REFUSED".to_owned(),
+                        "this task has no workspace to bind a subject in".to_owned(),
+                    ));
+                };
+                item.subjects = tokio::task::spawn_blocking(move || {
+                    crate::memory_subjects::bind(&root, &wanted)
+                })
+                .await
+                .map_err(|e| ("MEMORY_STORE".to_owned(), e.to_string()))??;
+            }
+            let bound: Vec<String> = item.subjects.iter().map(Subject::label).collect();
+            let epistemic = item.epistemic_status();
             // A proposal is a candidate on the log (status `Proposed`); it is
             // never promoted here.
             let done = propose(&self.store, &self.ctx, item, None).await?;
@@ -1565,6 +2068,8 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                 "status": label(done.status),
                 "scope": done.scope,
                 "existed": done.existed,
+                "epistemic": epistemic,
+                "subjects": bound,
                 "promotion": "separate",
                 "note": if done.existed {
                     "this exact item is already on record; nothing changed"
@@ -1606,15 +2111,31 @@ mod tests {
                 "organization"
             ]
         );
-        assert!(keys.iter().any(|k| k == "repository:/repo"));
+        assert!(
+            keys.iter()
+                .any(|k| *k == format!("repository:{}", repository_identity("/repo")))
+        );
         assert!(keys.iter().any(|k| k == "agent_profile:primary"));
         assert!(keys.iter().any(|k| k == "space:space1"));
         assert!(keys.last().unwrap().starts_with("organization:"));
         // A named scope resolves to this task's scope of that kind.
         assert_eq!(
             chain.resolve(Some("repository")).unwrap().key(),
-            "repository:/repo"
+            format!("repository:{}", repository_identity("/repo"))
         );
+        // The repository is named by an identity, never by its path, and
+        // the global public scope is refused by name.
+        assert!(repository_identity("/repo").starts_with("path:"));
+        assert!(is_repository_identity(&repository_identity("/repo")));
+        assert!(!is_repository_identity("/repo") && !is_repository_identity("C:\\repo"));
+        for name in ["global_public", "GLOBAL-PUBLIC", "public", "global"] {
+            assert_eq!(
+                scope_refusal("BAD_PAYLOAD", chain.resolve(Some(name)).unwrap_err()).0,
+                "PRIVATE_TO_GLOBAL_REFUSED",
+                "{name}"
+            );
+        }
+        assert!(chain.scopes.iter().all(|s| s.learning_scope().is_private()));
         assert_eq!(
             chain.resolve(Some("agent")).unwrap().key(),
             "agent_profile:primary"
@@ -1723,6 +2244,149 @@ mod tests {
         }
     }
 
+    /// REQ-PX-236 / REQ-PX-223: redaction rewrites the words of a proposal
+    /// and nothing else. The redacted item is still bound to its tenant —
+    /// two tenants that propose the same secret-bearing words hold two
+    /// items — and it keeps what it rests on and what it is about.
+    #[tokio::test]
+    async fn a_redacted_proposal_keeps_its_tenant_and_its_knowledge_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
+        let (a, b) = (TenantId::new(), TenantId::new());
+        let scope = Scope::AgentProfile {
+            id: "builder".into(),
+        };
+        let held = "hunter2-hunter2-hunter2";
+        let item = || {
+            let mut it = MemoryItem::propose(
+                scope.clone(),
+                RecordType::Fact,
+                "deploy",
+                format!("the deploy step exports TOKEN={held} before it runs"),
+                Source::AgentObserved,
+                "agent:a1",
+                0.5,
+                1,
+            );
+            it.epistemic = Some(modbit_memory::EpistemicStatus::Predicted);
+            it.evidence = vec!["test:deploy_step".into()];
+            it.subjects = vec![Subject {
+                path: "deploy.sh".into(),
+                symbol: None,
+                digest: "d".repeat(64),
+            }];
+            it
+        };
+        let mut ids = Vec::new();
+        for tenant in [a, b] {
+            let mut ctx = ctx_for(
+                Actor::Agent("a1".into()),
+                SessionId::new(),
+                tenant,
+                std::slice::from_ref(&scope),
+            );
+            ctx.redactor = modbit_secrets::Redactor::new(vec![held.to_owned()]);
+            let done = propose(&store, &ctx, item(), None).await.unwrap();
+            assert!(!done.existed, "tenant {tenant} was told the item exists");
+            ids.push(done.id);
+        }
+        assert_ne!(ids[0], ids[1], "two tenants share one redacted item");
+        let st = store.lock().await;
+        for (tenant, id) in [(a, &ids[0]), (b, &ids[1])] {
+            let got = load(&st, tenant, id).unwrap().expect("the tenant's item");
+            assert!(!got.content.contains(held));
+            assert_eq!(got.tenant.as_deref(), Some(tenant.to_string().as_str()));
+            assert_eq!(
+                got.epistemic,
+                Some(modbit_memory::EpistemicStatus::Predicted)
+            );
+            assert_eq!(got.evidence, vec!["test:deploy_step".to_owned()]);
+            assert_eq!(got.subjects.len(), 1);
+        }
+    }
+
+    /// REQ-PX-223: a decision on a task is an outcome for the curated items
+    /// that task's prompts carried, and for no other task's or tenant's.
+    #[tokio::test]
+    async fn an_outcome_goes_to_the_items_the_decided_task_carried_and_no_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Mutex::new(EventStore::open(dir.path()).unwrap()));
+        let (tenant, session) = (TenantId::new(), SessionId::new());
+        let user = modbit_domain::UserId::new();
+        let scope = Scope::User {
+            id: user.to_string(),
+        };
+        let ctx = ctx_for(
+            Actor::User(user),
+            session,
+            tenant,
+            std::slice::from_ref(&scope),
+        );
+        let mut ids = Vec::new();
+        for (topic, promote_it) in [("one", true), ("two", true), ("three", false)] {
+            let item = MemoryItem::propose(
+                scope.clone(),
+                RecordType::Convention,
+                topic,
+                format!("convention {topic}"),
+                Source::UserStated,
+                format!("user:{user}"),
+                0.5,
+                1,
+            );
+            let id = propose(&store, &ctx, item, None).await.unwrap().id;
+            if promote_it {
+                promote(&store, &ctx, &id, None, None, None).await.unwrap();
+            }
+            ids.push(id);
+        }
+        let (mine, other) = (TaskId::new(), TaskId::new());
+        let actor = Actor::Core("test".into());
+        {
+            let mut st = store.lock().await;
+            // `mine` carried the first item (twice) and the proposal;
+            // `other` carried the second.
+            for (task, carried) in [
+                (mine, vec![ids[0].clone(), ids[2].clone()]),
+                (mine, vec![ids[0].clone()]),
+                (other, vec![ids[1].clone()]),
+            ] {
+                for (aggregate_type, aggregate_id, events) in
+                    used_events(&carried, "turn", "pack", &actor)
+                {
+                    st.append(AppendRequest {
+                        tenant_id: tenant,
+                        session_id: session,
+                        task_id: Some(task),
+                        run_id: None,
+                        turn_id: None,
+                        step_id: None,
+                        aggregate_type,
+                        aggregate_id,
+                        expected_sequence: None,
+                        events,
+                    })
+                    .unwrap();
+                }
+            }
+            let reqs = outcome_requests(&st, tenant, session, mine, true);
+            assert_eq!(reqs.len(), 1, "one curated item was carried by this task");
+            assert_eq!(reqs[0].aggregate_id, memory_aggregate_id(&ids[0]));
+            st.append_all(reqs, None).unwrap();
+            let conf = |id: &str| load(&st, tenant, id).unwrap().unwrap().confidence;
+            assert!((conf(&ids[0]) - 0.6).abs() < 1e-6);
+            assert!((conf(&ids[1]) - 0.5).abs() < 1e-6, "another task's item");
+            assert!(
+                (conf(&ids[2]) - 0.5).abs() < 1e-6,
+                "a proposal has no outcome"
+            );
+            // Another tenant deciding the same task id moves nothing.
+            assert!(outcome_requests(&st, TenantId::new(), session, mine, false).is_empty());
+            // A task that carried nothing has no outcome to record.
+            assert!(outcome_requests(&st, tenant, session, TaskId::new(), true).is_empty());
+        }
+    }
+
     #[tokio::test]
     async fn sharing_stores_the_redacted_form_privacy_holds_and_a_delete_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
@@ -1746,8 +2410,7 @@ mod tests {
             0.9,
             1,
         );
-        let pid = private.id.clone();
-        propose(&store, &jane_ctx, private, None).await.unwrap();
+        let pid = propose(&store, &jane_ctx, private, None).await.unwrap().id;
 
         // Only the author shares; an agent and another person are refused.
         let space = Scope::Space { id: "team".into() };
@@ -1860,9 +2523,8 @@ mod tests {
             if sensitive {
                 it.sensitivity = Sensitivity::Sensitive;
             }
-            let id = it.id.clone();
-            propose(&store, &ctx, it, None).await.unwrap();
-            let p = promote(&store, &ctx, &id, None, None).await.unwrap();
+            let id = propose(&store, &ctx, it, None).await.unwrap().id;
+            let p = promote(&store, &ctx, &id, None, None, None).await.unwrap();
             assert!(matches!(p, Promoted::Curated { .. }), "{p:?}");
             ids.push(id);
         }

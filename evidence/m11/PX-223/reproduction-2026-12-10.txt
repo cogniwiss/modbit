@@ -1,0 +1,30 @@
+PX-223 reproduction, 2026-12-10 (branch feat/px-223-knowledge-records on feat/px-236-learning-scopes at af5a8dc2, macOS arm64)
+
+1. The first missing link (a memory item has no subject reference) is an absence, not a wrong answer:
+   before this change `memory.propose` refuses `subjects` at its schema (additionalProperties: false),
+   `MemoryItem` has no field for one, and the only freshness rule is the repository revision
+   (`MemoryStore::select`, reason `stale_revision`): a curated repository fact leaves the prompt on any
+   commit. That rule is still what an item with no subject gets, and the end-to-end test asserts it on
+   the unbound fact ("an unbound repository fact stales with the revision"). Mutation M1 of
+   mutation-check-2026-12-10.txt puts a bound item back under that rule and fails the same test at
+   "the bound fact survives an unrelated commit".
+
+2. A defect of the PX-236 change found while wiring this one, exercised before it was fixed.
+   `memory::screen` rebuilt a redacted proposal from its words and dropped the tenant binding of its id,
+   so two tenants proposing the same secret-bearing words in a scope key they share got one id. The
+   second tenant was told the item was recorded; the projection then skipped its event (the row belongs
+   to the first tenant), so its item was silently lost.
+
+cargo test -p modbit-core --bins a_redacted_proposal        (before the fix)
+
+thread 'memory::tests::a_redacted_proposal_keeps_its_tenant_and_its_knowledge_fields' panicked at services/modbit-core/src/memory.rs:2154:9:
+assertion `left != right` failed: two tenants share one redacted item
+  left: "652f1c0c673ba8fdb54a9e3b759b02c81fd26496d31c969e952e651aedd0b9b6"
+ right: "652f1c0c673ba8fdb54a9e3b759b02c81fd26496d31c969e952e651aedd0b9b6"
+
+failures:
+    memory::tests::a_redacted_proposal_keeps_its_tenant_and_its_knowledge_fields
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 110 filtered out; finished in 0.02s
+
+After the fix the same test passes (and mutation M14 brings the failure back).
