@@ -1,0 +1,31 @@
+=== BASELINE memory_graph_index (the correction, after the mutation was reverted and the sources touched)
+test px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id ... ok
+test qual_px_188_a_shared_memory_is_redacted_reaches_the_prompt_and_survives_a_restart ... ok
+test result: ok. 21 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 12.08s
+exit=0
+=== MUTATION id-alone: memory.rs, memory_commands.rs and tools.rs as on main 4425c73d (the four mutations load an item by id alone)
+test px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id ... FAILED
+thread 'px_188_a_memory_outside_the_tasks_scopes_cannot_be_changed_by_its_full_id' (22935513) panicked at services/modbit-core/tests/memory_graph_index.rs:2895:5:
+forget from another scope: MemoryForgotten { memory_id: "86ce55385e682dfae374af8a2a3cdcc3e7c40675e9f1a2bffc8d7ef198737f57", changed: true, status: "deleted" }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 1.85s
+exit=101 (KILLED)
+=== RE-RUN modbit-core unit tests (the correction)
+test result: ok. 108 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+exit=0
+=== RE-RUN modbit-memory, modbit-cli (the correction)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.69s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.83s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.34s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.78s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.62s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.38s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.39s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.46s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+exit=0

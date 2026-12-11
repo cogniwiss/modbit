@@ -1431,6 +1431,7 @@ impl ToolHost {
                         ),
                     }
                 };
+                let scopes = chain.keys();
                 Some(Arc::new(crate::memory::CoreMemory::new(
                     Arc::clone(store),
                     chain,
@@ -1440,6 +1441,7 @@ impl ToolHost {
                         task: Some(task_id),
                         actor: actor.clone(),
                         redactor: self.redactor(),
+                        scopes,
                     },
                     root.as_ref().map(|p| p.to_string_lossy().into_owned()),
                 ))
