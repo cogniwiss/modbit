@@ -28796,6 +28796,31 @@ async fn m6_7_a_background_child_survives_a_core_restart_and_hands_its_result_ba
         node_end.capsule_ref, node_before.capsule_ref,
         "the same capsule"
     );
+    // REQ-PX-220: the kill fell between the spawn and the child's end. After
+    // the restart the one envelope carries the outcome of the child's
+    // accounting record and settles the work node the child owned exactly
+    // once, with the envelope as its evidence: the node update and the
+    // envelope are one append, so there is no state with one and not the other.
+    assert_eq!(results[0]["work_node"], "a", "{results:#?}");
+    assert_eq!(
+        results[0]["outcome"]["verification"], "PASSED",
+        "{results:#?}"
+    );
+    assert_eq!(results[0]["outcome"]["verified"], true, "{results:#?}");
+    let settled: Vec<serde_json::Value> = of(&trail, "WorkNodesChanged")
+        .iter()
+        .flat_map(|p| p["changed"].as_array().cloned().unwrap_or_default())
+        .filter(|n| n["id"] == "a" && n["status"] == "DONE")
+        .collect();
+    assert_eq!(settled.len(), 1, "one settlement: {settled:#?}");
+    assert_eq!(
+        settled[0]["evidence_refs"],
+        json!([format!(
+            "result:{}",
+            results[0]["result_ref"].as_str().unwrap()
+        )]),
+        "{settled:#?}"
+    );
     assert_eq!(node_end.agent_id, node_before.agent_id);
     // The child's log continued past the suspension on the same run: its
     // offsets grew, one run, suspended then resumed, the write done once.
