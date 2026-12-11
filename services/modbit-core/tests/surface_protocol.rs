@@ -44168,7 +44168,10 @@ async fn qual_ev_0139_a_rewriting_hook_cannot_override_the_final_deny() {
     let (session, _) = create_session(&mut c, id16(0x61)).await;
     let g = lease_for(&session);
     let write = json!({"path": "notes.txt", "op": "replace", "content": "asked for\n"}).to_string();
-    let intercept = |name: &str, command: Vec<String>| json!({"name": name, "point": "before_tool", "mode": "intercept", "command": command, "tools": ["change.apply"]});
+    // The longest a hook may be given: a loaded Windows runner once took more
+    // than the default 5 s to start the shell, and this test is about what
+    // the rewrite reaches, not about the time limit.
+    let intercept = |name: &str, command: Vec<String>| json!({"name": name, "point": "before_tool", "mode": "intercept", "command": command, "tools": ["change.apply"], "timeout_ms": 30_000});
 
     // 1. The rewrite is what runs.
     admin_hooks(

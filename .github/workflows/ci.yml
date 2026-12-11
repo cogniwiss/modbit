@@ -25,10 +25,11 @@ jobs:
   rust:
     name: rust CI_COMPATIBLE (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Windows test step alone takes 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
+    # Windows: 210 since the test step runs every file (--no-fail-fast); on 2026-12-11 it had passed 122 minutes unfinished.
+    # The Windows test step alone took 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
     # cancelled on main and on PR runs with every visible test passing. macOS has grown to 67-74 minutes (main and PR runs
     # on 2026-11-23) and was cancelled at 75 mid-suite with nothing failing, so it gets 110. Ubuntu finishes well inside 75.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 150 || matrix.os == 'macos-latest' && 110 || 75 }}
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 210 || matrix.os == 'macos-latest' && 110 || 75 }}
     strategy:
       fail-fast: false
       matrix:
