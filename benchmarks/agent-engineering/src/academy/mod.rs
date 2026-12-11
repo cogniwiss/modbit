@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::sha256_hex;
 
 /// Recorded in every corpus; a change to a template or a rule changes it.
-pub const GENERATOR_VERSION: &str = "academy-corpus/1";
+pub const GENERATOR_VERSION: &str = "academy-corpus/2";
 /// The corpus layout on disk.
 pub const CORPUS_SCHEMA: u32 = 1;
 /// A split needs a lineage of its own, so a corpus needs three.
