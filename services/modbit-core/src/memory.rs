@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use modbit_context::memory::{MemoryCandidate, MemoryPack, pack_memory};
+use modbit_context::memory::{MemoryCandidate, MemoryPack, pack_memory_within};
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::task::Task;
 use modbit_domain::{SessionId, TaskId, TenantId, Timestamp};
@@ -38,12 +38,10 @@ use modbit_memory::{
     promotion_check,
 };
 use modbit_prompt_compiler::MemoryFragment;
+use modbit_skills::harness::ContextParameters;
 use modbit_tools::registry::BoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-
-/// The token budget of the memory segment of one prompt.
-pub const PROMPT_MEMORY_BUDGET_TOKENS: u32 = 800;
 
 /// The environment variable that names the selection ranking (PX-186) by its
 /// version label ([`Ranking::version`]): how a ranking comparison runs the
@@ -55,10 +53,11 @@ pub const MEMORY_RANKING_ENV: &str = "MODBIT_MEMORY_RANKING";
 /// names no ranking. Every selection records the version and weights that
 /// ran, so a prompt's memory is always traceable to its rule.
 #[must_use]
-pub fn configured_ranking() -> Ranking {
+pub fn configured_ranking(harness: &ContextParameters) -> Ranking {
     std::env::var(MEMORY_RANKING_ENV)
         .ok()
         .and_then(|v| Ranking::from_version(&v))
+        .or_else(|| Ranking::from_version(&harness.memory_ranking))
         .unwrap_or_default()
 }
 
@@ -1656,6 +1655,7 @@ pub async fn select_for_prompt(
     goal: &str,
     workspace_root: Option<&str>,
     ranking: Ranking,
+    harness: &ContextParameters,
 ) -> PromptMemory {
     let keys = chain.keys();
     let rows = {
@@ -1735,7 +1735,14 @@ pub async fn select_for_prompt(
             conflicts_with: s.conflicts_with.clone(),
         });
     }
-    let pack = pack_memory(&candidates, PROMPT_MEMORY_BUDGET_TOKENS);
+    let pack = pack_memory_within(
+        &candidates,
+        modbit_context::memory::MemoryLimits {
+            budget_tokens: harness.memory_budget_tokens,
+            max_entries: harness.memory_max_entries as usize,
+            max_entry_tokens: harness.memory_max_entry_tokens,
+        },
+    );
     let fragments = pack
         .entries
         .iter()
@@ -1873,7 +1880,9 @@ impl modbit_tools::pipeline::MemoryPort for CoreMemory {
                         hints: &[],
                         now_ms: now,
                         current_revision: None,
-                        ranking: configured_ranking(),
+                        ranking: configured_ranking(
+                            &modbit_skills::harness::Harness::built_in().base().context,
+                        ),
                         subject_check: subject_check.as_ref(),
                     })
                     .selected
@@ -2529,8 +2538,15 @@ mod tests {
             ids.push(id);
         }
         for ranking in Ranking::ALL {
-            let pm =
-                select_for_prompt(&store, &chain, "write the deploy steps", None, ranking).await;
+            let pm = select_for_prompt(
+                &store,
+                &chain,
+                "write the deploy steps",
+                None,
+                ranking,
+                &Default::default(),
+            )
+            .await;
             let rec = pm.record();
             assert_eq!(rec["ranking"]["version"], ranking.version());
             assert_eq!(
@@ -2547,13 +2563,28 @@ mod tests {
                 pm.excluded
                     .contains(&(ids[3].clone(), "sensitive".to_owned()))
             );
-            let again =
-                select_for_prompt(&store, &chain, "write the deploy steps", None, ranking).await;
+            let again = select_for_prompt(
+                &store,
+                &chain,
+                "write the deploy steps",
+                None,
+                ranking,
+                &Default::default(),
+            )
+            .await;
             assert_eq!(again.record(), rec, "deterministic");
         }
         // Nothing in scope still names the ranking.
         let empty = ScopeChain::for_task(tenant, SessionId::new(), None, "", None, None, None);
-        let pm = select_for_prompt(&store, &empty, "deploy", None, Ranking::default()).await;
+        let pm = select_for_prompt(
+            &store,
+            &empty,
+            "deploy",
+            None,
+            Ranking::default(),
+            &Default::default(),
+        )
+        .await;
         assert_eq!(
             pm.record()["ranking"]["version"],
             Ranking::default().version()

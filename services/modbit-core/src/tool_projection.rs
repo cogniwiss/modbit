@@ -21,12 +21,6 @@ use modbit_providers::ToolProjection;
 
 use crate::server::Core;
 
-/// The budget a request's tool schemas get when neither the task, the model
-/// nor the Core's environment names one: well above the ~14 KB the stable
-/// core costs (docs/16, M5.6), so the default changes nothing today and a
-/// registry that grows without bound is caught, not silently sent.
-pub(crate) const DEFAULT_MAX_PROJECTION_BYTES: usize = 32 * 1024;
-
 /// What the system segment adds in `exec_only`: the rules above name tools
 /// by their direct names; here is how they are reached.
 pub(crate) const EXEC_ONLY_NOTE: &str = "Tool surface for this task: you act through `proc.exec`. Inside a program, every tool its description lists is `await tools.<name>(args)` (for example `tools.fs.read({path})`, `tools.change.apply({...})`, `tools.shell.exec({argv})`); the rules above name those tools and apply to them unchanged, and each call is checked, approved and recorded exactly as a direct call would be. `plan.update`, `user.ask`, `task.complete` and `tool.search` you call directly; `tool.search` returns the schema of a tool the program needs and is not listed.";
@@ -49,12 +43,14 @@ pub(crate) struct Settings {
     pub max_bytes: usize,
     /// Where the mode came from (`task`, `model`, `core`, `default`).
     pub source: &'static str,
+    /// The harness configuration's descriptions, by tool (REQ-PX-230).
+    pub descriptions: std::collections::BTreeMap<String, String>,
 }
 
 /// The settings in force: what a person set for the task, else what the
 /// routed model's catalog entry says, else the Core's environment
-/// (`MODBIT_TOOL_PROJECTION`, `MODBIT_MAX_PROJECTION_BYTES`), else `direct`
-/// under the default budget. A reviewer keeps its own small surface.
+/// (`MODBIT_TOOL_PROJECTION`, `MODBIT_MAX_PROJECTION_BYTES`), else the
+/// harness configuration's (`direct` under the default budget, as built). A reviewer keeps its own small surface.
 pub(crate) fn settings_for(
     core: &Core,
     task: &Task,
@@ -62,6 +58,7 @@ pub(crate) fn settings_for(
     model: &str,
     configured: &(Option<ProjectionMode>, Option<usize>),
 ) -> Settings {
+    let harness = &core.harness_for(task, model).tools;
     let capability = core.gateway.capability(endpoint, model);
     let env_mode = std::env::var("MODBIT_TOOL_PROJECTION")
         .ok()
@@ -77,7 +74,10 @@ pub(crate) fn settings_for(
     } else if let Some(m) = env_mode {
         (m, "core")
     } else {
-        (ProjectionMode::Direct, "default")
+        (
+            ProjectionMode::parse(harness.projection.label()).unwrap_or_default(),
+            "default",
+        )
     };
     let env_bytes = std::env::var("MODBIT_MAX_PROJECTION_BYTES")
         .ok()
@@ -92,7 +92,7 @@ pub(crate) fn settings_for(
                 .filter(|b| *b > 0)
         })
         .or(env_bytes)
-        .unwrap_or(DEFAULT_MAX_PROJECTION_BYTES);
+        .unwrap_or(harness.max_projection_bytes as usize);
     let mode = if crate::critique::is_review(task) {
         ProjectionMode::Direct
     } else {
@@ -102,6 +102,7 @@ pub(crate) fn settings_for(
         mode,
         max_bytes,
         source,
+        descriptions: harness.descriptions.clone(),
     }
 }
 
@@ -439,6 +440,7 @@ mod tests {
             mode,
             max_bytes: max,
             source: "test",
+            descriptions: Default::default(),
         }
     }
 
