@@ -1,0 +1,18 @@
+PX-236 reproduction before the change, 2026-12-10 (branch feat/px-236-learning-scopes at 320bc2c2, macOS arm64)
+cargo test -p modbit-core --test memory_graph_index qual_px_236
+
+test qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant ... FAILED
+
+failures:
+
+---- qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant stdout ----
+
+thread 'qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant' (27026975) panicked at services/modbit-core/tests/memory_graph_index.rs:3486:5:
+tenant B lists nothing of tenant A: MemoryList { task_id: Some(Id { value: [114, 194, 116, 73, 178, 124, 36, 204, 16, 164, 117, 172, 245, 93, 168, 76] }), items: [MemoryItemView { id: "9783d67c6ad19781af48c3f548cec1832b3f697d34ae5eb0ff424738577b2f20", scope: "repository:/private/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpKRXe4q", record_type: "convention", topic: "naming", content: "tenant A names its fixtures after the case they cover", source: "user_stated", author: "user:b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1", confidence: 0.9, created_at_ms: 1796899699785, expires_at_ms: 0, sensitivity: "normal", status: "proposed", supersedes: [], conflicts: [], last_validation_revision: "1bcbbad7222b17c2569acb488383fb8deeffcdb0", validated: false, uses: 0, last_used_at_ms: 0 }, MemoryItemView { id: "20a95ec78613d3e8f5ae72ef79e564d0e757b675f96d76a68b4a15d722c99221", scope: "agent_profile:primary", record_type: "convention", topic: "style", content: "tenant A's agent writes table-driven tests", source: "user_stated", author: "user:b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1", confidence: 0.9, created_at_ms: 1796899699774, expires_at_ms: 0, sensitivity: "normal", status: "curated", supersedes: [], conflicts: [], last_validation_revision: "", validated: true, uses: 0, last_used_at_ms: 0 }, MemoryItemView { id: "6d5a6ed8029ae9eddbcc31577bd0936543155da33fb95127d618aabce38ef866", scope: "user:b1b1b1b1-b1b1-b1b1-b1b1-b1b1b1b1b1b1", record_type: "user_preference", topic: "reviews", content: "ten
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    qual_px_236_one_tenants_memory_is_not_listed_selected_or_changed_from_another_tenant
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 22 filtered out; finished in 2.15s

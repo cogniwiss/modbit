@@ -1,0 +1,31 @@
+{
+  "forgotten": "07b2a8bdf08f71286354c7d7db4a2d00ab9402601bac0d020b1fe8bc9debc696",
+  "items": [
+    {
+      "id": "d741dc43ed3e7cd1983bded292ba51587c87b40df46a3593c6594a30e6b89b68",
+      "scope": "repository",
+      "status": "curated"
+    },
+    {
+      "id": "fb86a8aa28a3971e1f0924042d070f0ef7c2451d2dcbdad31d55c2b1c50dfc75",
+      "scope": "user",
+      "status": "curated"
+    },
+    {
+      "id": "7b745ad244203aabda46c4257e930acc808284ff41d515f45a589bc2bf60c133",
+      "scope": "agent_profile",
+      "status": "curated"
+    },
+    {
+      "id": "b70d162475c96da0f8eda1a3924b0bb13c193412cb8e2ec6771c54c096b21f9a",
+      "scope": "organization",
+      "status": "curated"
+    },
+    {
+      "id": "00ef7959b2a84398aa0d41e1b2df3026597686bb5a1c1678c6e12480ba8a4ccd",
+      "scope": "repository",
+      "status": "proposed"
+    }
+  ],
+  "repository_root": "/private/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpzZiEWb"
+}

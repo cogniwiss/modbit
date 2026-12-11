@@ -43,6 +43,13 @@ pub enum LabError {
         /// Why.
         reason: String,
     },
+    /// REQ-PX-236: a trace of a tenant's run was offered to the global
+    /// public scope, or names a learning scope that does not exist.
+    #[error("trace refused: {reason}")]
+    ScopeRefused {
+        /// Why.
+        reason: String,
+    },
     /// A file could not be read or written.
     #[error("io at `{path}`: {detail}")]
     Io {
@@ -143,6 +150,18 @@ pub struct EvolutionTrace {
     /// PX-189: the run's tool calls in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<TraceStep>,
+    /// REQ-PX-236: the tenant whose run this is. Empty in a trace written
+    /// before the binding (its id holds) and in one that is no tenant's (a
+    /// public or synthetic training run).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tenant: String,
+    /// REQ-PX-236: the learning scope (`modbit_domain::learning`), by label.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub learning_scope: String,
+    /// REQ-PX-236: the identity of the repository the run worked in (never a
+    /// path); empty when it had none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repository: String,
 }
 
 /// A sealed trace: the trace and the digest that names it.
@@ -209,6 +228,32 @@ impl Lab {
     /// # Errors
     /// The trace id is sealed with other content, or the write fails.
     pub fn seal(&self, trace: &EvolutionTrace, sealed_at_ms: i64) -> Result<SealedTrace, LabError> {
+        // REQ-PX-236: what a tenant's run taught stays under that tenant.
+        // The global public scope takes only a trace that is no tenant's and
+        // no repository's; nothing private is sealed into it.
+        if !trace.learning_scope.is_empty() {
+            use modbit_domain::learning::LearningScope;
+            match LearningScope::parse(&trace.learning_scope) {
+                None => {
+                    return Err(LabError::ScopeRefused {
+                        reason: format!("`{}` is no learning scope", trace.learning_scope),
+                    });
+                }
+                Some(LearningScope::GlobalPublic)
+                    if !trace.tenant.is_empty() || !trace.repository.is_empty() =>
+                {
+                    return Err(LabError::ScopeRefused {
+                        reason: "PRIVATE_TO_GLOBAL_REFUSED: a trace of a tenant's run is not sealed into the global public scope".into(),
+                    });
+                }
+                Some(scope) if scope.is_private() && trace.tenant.is_empty() => {
+                    return Err(LabError::ScopeRefused {
+                        reason: format!("a {} trace names no tenant", trace.learning_scope),
+                    });
+                }
+                Some(_) => {}
+            }
+        }
         let trace_id = sha_hex(&canonical(trace));
         let path = self.root.join("traces").join(format!("{trace_id}.json"));
         let sealed = SealedTrace {
@@ -299,6 +344,19 @@ impl Lab {
         }
         out.sort_by(|a, b| a.trace_id.cmp(&b.trace_id));
         Ok(out)
+    }
+
+    /// The sealed traces bound to `tenant` (REQ-PX-236). A trace written
+    /// before the binding, or another tenant's, is not among them.
+    ///
+    /// # Errors
+    /// The directory cannot be read.
+    pub fn traces_of(&self, tenant: &str) -> Result<Vec<SealedTrace>, LabError> {
+        Ok(self
+            .traces()?
+            .into_iter()
+            .filter(|t| !tenant.is_empty() && t.trace.tenant == tenant)
+            .collect())
     }
 
     /// Every correction.

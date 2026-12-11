@@ -635,12 +635,11 @@ async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_o
         .lock()
         .unwrap()
         .iter()
-        .filter(|b| {
+        .rfind(|b| {
             b["messages"]
                 .to_string()
                 .contains("Task goal: harden the login")
         })
-        .next_back()
         .map(|b| {
             b["messages"]
                 .as_array()

@@ -661,6 +661,20 @@ CREATE TABLE IF NOT EXISTS project_members (
 CREATE INDEX IF NOT EXISTS project_members_project ON project_members (project_id, added_offset);
 "#;
 
+/// REQ-PX-236: memory is bound to the tenant that wrote it and carries its
+/// learning scope (`modbit_domain::learning::LearningScope`). Both columns
+/// are derived from the `Memory` events on the log — the tenant is the
+/// envelope's, the learning scope follows from the scope key — so the
+/// rebuild that follows a migration fills them for every existing item. A
+/// row with no tenant is one that is not on the log yet (written before
+/// memory mutations were events); no tenant's read returns it until the Core
+/// has put it on the log under its own tenant.
+pub const V20_MEMORY_TENANT_BINDING: &str = r#"
+ALTER TABLE memory_items ADD COLUMN tenant_id BLOB;
+ALTER TABLE memory_items ADD COLUMN learning_scope TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS memory_items_tenant_scope ON memory_items (tenant_id, scope_key, status, created_at_ms);
+"#;
+
 /// All migrations in order. Never edit an entry once shipped; append a new one.
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -776,6 +790,12 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "projects",
         up: V19_PROJECTS,
         rollback: "Additive derivable tables (`projects`, `project_members`). Rollback = drop the tables; a rebuild derives the rows from the `Project` events on the log; no event is touched.",
+    },
+    Migration {
+        version: 20,
+        name: "memory_tenant_binding",
+        up: V20_MEMORY_TENANT_BINDING,
+        rollback: "Additive derivable columns and one index on `memory_items`. Rollback = ignore them (an older build reads memory by scope key alone, as before); a rebuild derives both from the `Memory` events on the log; no event is touched.",
     },
 ];
 

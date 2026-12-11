@@ -135,10 +135,11 @@ fn fixed_length_scratch(label: &str) -> Result<(PathBuf, PathBuf), String> {
 
 #[allow(clippy::too_many_lines)]
 fn pass(a: &Args, corpus: &Corpus, ranking: &str, label: &str) -> Result<PassObservation, String> {
-    // Every pass works at the same path: a repository item's id is
-    // content-addressed over its scope, which names the workspace, so the
-    // same corpus seeded at the same path is the same store, and a ranking
-    // that breaks ties by id breaks them alike in every pass.
+    // Every pass works on the same repository: a repository item's id is
+    // content-addressed over its scope, which names the repository by its
+    // root commit (REQ-PX-236; `git` commits at a fixed time here), so the
+    // same corpus seeded into the same fixture is the same store, and a
+    // ranking that breaks ties by id breaks them alike in every pass.
     let (scratch, workspace) = fixed_length_scratch("ws")?;
     // The previous pass's workspace goes first (a Core that has not yet
     // exited may still hold it; it idle-exits within seconds). Each pass

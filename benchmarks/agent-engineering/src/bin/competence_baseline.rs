@@ -361,8 +361,19 @@ fn cmd_output(program: &str, args: &[&str]) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let o = output(Command::new("git").arg("-C").arg(dir).args(args))
-        .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
+    // A fixed commit time: the same files committed in two passes are the
+    // same commit, so the repository has the same identity in each (a
+    // repository memory item's id is content-addressed over its scope, which
+    // names the repository by its root commit; REQ-PX-236).
+    let o = output(
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z"),
+    )
+    .map_err(|e| format!("git {}: {e}", args.join(" ")))?;
     if !o.status.success() {
         return Err(format!(
             "git {} failed: {}",
