@@ -1365,7 +1365,18 @@ pub(crate) fn derive(
         .iter()
         .map(|(_, r)| s(&r["review_task_id"]))
         .collect();
+    // A reviewer's report is not yet a decision on the candidate: the
+    // report lands while the reviewer is still running, and what it decides
+    // (ACCEPT, RETURN, a revision) is recorded only once the review ends
+    // (`critique::conclude_review`). Until a decision follows the latest
+    // report, the review is pending; read in that window, the request once
+    // passed on a BLOCK, and its lab trace was sealed VERIFIED (PX-189).
+    let undecided_report = reviewer_results.last().is_some_and(|(o, _)| {
+        !reviewer_decisions.iter().any(|(d, _)| d > o)
+            && !decisions_by_person.iter().any(|(d, _, _)| d > o)
+    });
     rec.request.review_pending = pending.is_some_and(|p| p.review_pending)
+        || undecided_report
         || review_legs.iter().any(|(_, _, l)| {
             let t = s(&l["review_task_id"]);
             !reported.contains(&t)

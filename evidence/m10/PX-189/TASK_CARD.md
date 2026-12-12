@@ -53,3 +53,27 @@
 - A decision by a person after the trace is sealed does not change the sealed trace.
 - `task_class` is still the constant `agent-run`; `repository_revision` and `environment_revision` are still empty (docs/26).
 - Scripted provider transport; no live-provider leg.
+
+## Correction 2026-12-12: a reviewer's report is not its decision
+
+- Finding: `px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided` was intermittent: main CI run 48757224265 (rust CI_COMPATIBLE, ubuntu-latest, base 87650cd7) and about 1 run in 3 locally on macOS. It failed at the final assertion with `BLOCK: the trace says what the record says`, trace `VERIFIED`, record `verified_success:false, review_pending:false`.
+- Cause: a race in the product, not in the test. `review.report` appends `ReviewerResultRecorded` on the candidate while the reviewer is still running. The decision it leads to (`ReviewDecisionRecorded` ACCEPT or RETURN, a revision) is appended later, by `critique::conclude_review` once the review task has ended and its environment has been disposed. `accounting::derive` counted a reported leg as no longer pending. With no RETURN on the log yet, the request read `verified_success:true, final_outcome:"pass"`. If the trace producer ticked in that window, it sealed the BLOCKed candidate `VERIFIED`. The record then settled to FAILED, but the sealed trace stayed `VERIFIED`. Any other reader of the record in that window (the request outcome, the delegation outcome) saw the same false pass.
+- Classification before: BROKEN-DRIFTED (evidence semantics). First missing link: `derive` treated a reviewer result as the review's conclusion.
+- Evidence tier: release-critical (evidence semantics). Canonical owner: `accounting::derive`, the one definition of a request's outcome (EPR-010). There is no change to the producer, the reviewer or the test's assertions.
+
+### Built
+
+- `services/modbit-core/src/accounting.rs` `derive`: `review_pending` also holds while the latest reviewer result has no review decision after it, whether the reviewer's own or a person's. The trace producer already holds a run whose request is pending and seals it when the record settles. It now waits for the decision.
+
+### Proof (local, macOS arm64; real Core, real socket, real git repositories, real verification engine through `modbit-execd`, real isolated review, real lab; scripted model)
+
+- Reproduction: a temporary 1.5 s sleep in `conclude_review` before the decision is appended widens the window, and the base code then fails every time with the CI message (`flake-2026-12-12.txt`, BEFORE).
+- The same delay with the correction: both `px_189_trace_outcome` tests pass, as do `px_214_reviewer_findings`, `px_220_delegation_outcome` (3) and `qual_epr_010_…` in `surface_protocol` (AFTER).
+- Mutation check: the delay kept and the correction neutralised (`|| undecided_report` → `|| false`). The test fails with `left: "VERIFIED" right: "FAILED"`, the CI symptom (MUTATION).
+- Delay removed, correction in place: 20 consecutive runs of the reviewed-candidate test pass (LOOP).
+- Probe delay and diagnostics were removed before commit. The committed diff is `accounting.rs` only.
+
+### Remaining gaps
+
+- If the Core stops between a reviewer's report and its decision, the request stays open until a person decides. `on_review_end` is not re-driven on restart (as before).
+- Local-run setup note: `cargo test -p modbit-core` alone does not build `modbit-execd`. Without it every verification command reads `exit=None no terminal broker attached`, and the reviewed test stalls before its review. CI builds the workspace, so CI is unaffected.
