@@ -586,6 +586,11 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "user.email=academy@example.invalid",
             "-c",
             "commit.gpgsign=false",
+            // Git for Windows sets core.autocrlf in its system config; the
+            // academy reads checkouts byte for byte and ignores that config,
+            // so a fixture checkout is made without line-ending conversion.
+            "-c",
+            "core.autocrlf=false",
         ])
         .args(args)
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
