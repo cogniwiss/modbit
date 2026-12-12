@@ -1,0 +1,52 @@
+# PX-099 framing loss on Windows CI (2026-12-12): an_acknowledged_writes_cursor_is_where_the_input_landed
+
+## hosted run 48951975089 (PR 277, which touches neither execd nor the terminal crates), rust CI_COMPATIBLE (windows-latest)
+  panicked at services/modbit-execd/tests/broker.rs:471
+  round 7: unexpected Err(Frame(TooLarge { declared: 706677264, max: 4194304 }))
+  An earlier Windows run of the same code passed: intermittent.
+
+## cause (client, product code: crates/terminal ExecClient::next / ExecReader::next)
+706677264 = 0x2a1f0a10. As bytes 2a 1f 0a 10 that is the start of an ExecFrame body:
+field 5 (output) length-delimited, 31 bytes; inside it field 1 (session_id), 16 bytes.
+So the client read a body where a length belonged: it had consumed a frame's 4-byte length and lost it.
+
+ExecClient::next awaited modbit_protocol::framing::read_message, which keeps the length it has read in its
+own future (read_exact for the length, then read_exact for the body). The test, like the tools' shell.output
+and the Core's background-process and process-services readers, waits for next() under a timeout. When the
+timeout drops next() after the length arrived and before the body did, the length is gone and the next call
+reads the body as a length. The broker writes the length and the body as two writes (write_message), and a
+Windows named pipe hands the reader the length on its own; a Unix socket nearly always delivers both together.
+That is why the defect showed only on Windows. The test's 250 ms idle wait ("nothing more for a quarter of a second") ends by exactly this drop on
+every round.
+
+## ruled out, by reading services/modbit-execd/src/broker.rs (serve, ~852-930)
+- two writers on one connection: every frame after the handshake goes through one mpsc channel to one writer task;
+  StdinWritten acks and Output from forwarders all use that channel.
+- a partial write not resumed / a frame split by a cancelled write: the writer task runs write_message to completion
+  and is never cancelled; write_all resumes partial writes.
+- length encoding mismatch: both sides use framing.rs (u32 big-endian, MAX_FRAME_BYTES checked on read and write).
+
+## reproduction (fails before the fix), crates/terminal/tests/cancel_safe_next.rs
+A real Unix socket (a named pipe on Windows) peer answers the handshake, writes a frame's length, waits 500 ms,
+writes its body, then a second frame. The client waits 150 ms for next() (times out), then calls next() again.
+  before: expected the output at cursor 0, got Ok(Err(Frame(TooLarge { declared: 706611728, max: 4194304 })))
+          (0x2a1e0a10: the same signature as CI)
+  after:  test a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing ... ok
+
+## fix (canonical owner of framing: crates/protocol)
+framing::MessageReader: a cancel-safe reader of length-prefixed messages. Received bytes live in the reader's
+buffer, and its only await is read_buf (cancel-safe), so a dropped read loses nothing and the next one returns the
+same message. ExecClient and ExecReader read through it; into_split hands the buffered bytes to the ExecReader.
+Unit test framing::tests::a_message_reader_survives_being_dropped_mid_message cuts the stream inside the length,
+at its end, and inside the body of the first and second messages, and checks TooLarge and EOF mid-body.
+No assertion in broker.rs was changed.
+
+## local, macOS arm64, branch claude/strange-bhabha-c0b784 (main 87650cd7 + the fix)
+  broker test binary, an_acknowledged_writes_cursor_is_where_the_input_landed --exact, 30 runs: pass=30 fail=0
+  cargo test -p modbit-execd --test broker an_acknowledged_writes_cursor, 7 runs: all ok
+  (one earlier scripted loop of 15 cargo runs reported fail=15 with its output discarded; not reproduced in 37 runs since)
+  cargo test -p modbit-execd: 12 + 17 + 1 + 4 + 1 + 6 passed, 0 failed
+  cargo test -p modbit-protocol -p modbit-terminal: all passed
+  cargo clippy -p modbit-protocol -p modbit-terminal --all-targets -D warnings: clean
+  cargo check -p modbit-core -p modbit-tools --tests: ok; architecture-lint (forbid, spawns, credentials): 0 violations
+Windows proof is the hosted run on this PR.
