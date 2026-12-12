@@ -716,8 +716,15 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "user.email=academy@example.invalid",
             "-c",
             "commit.gpgsign=false",
+            // A fixture checkout is byte for byte its commit, as a pinned
+            // input must be: the Windows runner's system config sets
+            // core.autocrlf=true, which wrote CRLF into a clone that
+            // public.rs (no system config) then found changed.
+            "-c",
+            "core.autocrlf=false",
         ])
         .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
         .output()
