@@ -33,10 +33,13 @@ jobs:
   rust:
     name: rust CI_COMPATIBLE (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The Windows test step alone takes 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
+    # Ubuntu: 110 since 2026-12-11; its test step took 63-64 minutes (tests/widened.rs alone 506-547 s, on main too)
+    # and the job was cancelled at 75 after every test passed.
+    # Windows: 210 since the test step runs every file (--no-fail-fast); on 2026-12-11 it had passed 122 minutes unfinished.
+    # The Windows test step alone took 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
     # cancelled on main and on PR runs with every visible test passing. macOS has grown to 67-74 minutes (main and PR runs
-    # on 2026-11-23) and was cancelled at 75 mid-suite with nothing failing, so it gets 110. Ubuntu finishes well inside 75.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 150 || matrix.os == 'macos-latest' && 110 || 75 }}
+    # on 2026-11-23) and was cancelled at 75 mid-suite with nothing failing, so it gets 110.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 210 || matrix.os == 'macos-latest' && 110 || 110 }}
     strategy:
       fail-fast: false
       matrix:
@@ -86,7 +89,8 @@ jobs:
         # DR-PX-2026-10-21-015; its result is kept for comparison with the quiet re-run below.
         env:
           MODBIT_PERF_OUT: ${{ runner.temp }}/perf-in-suite
-        run: cargo test --workspace --locked
+        # --no-fail-fast: one run reports every failing test file, not the first.
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Record the PX-041 Core-share latency distribution (DR-PX-2026-10-21-015) - recorded on every runner, asserted only on the reference profile
         if: ${{ !cancelled() }}
         env:
@@ -264,7 +268,9 @@ jobs:
   desktop-e2e:
     name: desktop E2E — real Electron app against real modbit-core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # Windows runs the suite in about 75 minutes on a good day (69 on
+    # 2026-12-03) and was cut off, every test passing, at the 75-minute mark.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 75 }}
     strategy:
       fail-fast: false
       matrix:
