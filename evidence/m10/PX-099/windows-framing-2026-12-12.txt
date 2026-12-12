@@ -87,3 +87,16 @@ wrong; real socket: Elapsed). Restored, and the sources touched before rebuildin
   cargo test -p modbit-protocol -p modbit-terminal: 8 + 3 + 2 passed
   modbit-core terminal_stream 15, px_132_services 5, background_wake 4: all passed
   broker test binary, an_acknowledged_writes_cursor_is_where_the_input_landed --exact, 20 runs: pass=20 fail=0
+
+## PR 281 second CI run 48975622768 (head f101b544)
+- dossier integrity: passes (README example re-pinned).
+- supply chain / PX-168 lint: academy/public.rs:135 and verify.rs:20,66. Fixed in this PR (third commit) with
+  the same allow and comment text as #279, so the PRs merge without conflict; tools/lint_policy.sh exits 0
+  locally.
+- desktop E2E (macos-latest): PX-062 again, same assertion, ~16.5 s. Same test, same assertion and duration on
+  runs without this change: #279 48956293257 and 48976380255, #280 48959305833, #277 48790228936 (28e462fa).
+  It passed on every #278 run (48947700192, 48957654060, 48968681593). The trace shows the task ran to review
+  while the conversation's first transcript read never answered (useConversation holds every refetch behind one
+  read in flight), and the at-close page shows no error: a command held on the Core's ordered line, which is the
+  head-of-line stall #278 fixes. Locally (macOS arm64, this branch): PX-062 alone 3 of 3 passed; the whole
+  qual-gaps spec 14 passed. Not reproduced locally; not fixed here.

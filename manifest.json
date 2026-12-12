@@ -3010,8 +3010,8 @@
     },
     {
       "path": "evidence/m10/PX-099/windows-framing-2026-12-12.txt",
-      "bytes": 7335,
-      "sha256": "8789743edad5f6149cdd12d08ab51a6328005cfeb881b5c76508c156e48d3e68"
+      "bytes": 8402,
+      "sha256": "6415e3e3d62bcee59b67c5d90093f83d812d9497669451793cfd2e0df7ba303c"
     },
     {
       "path": "evidence/m10/PX-101/SEAL.md",

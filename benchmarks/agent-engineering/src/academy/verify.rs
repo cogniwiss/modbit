@@ -3,6 +3,9 @@
 //! reference change does not satisfy them, or whose reference change breaks
 //! an invariant is refused.
 
+// PX-168 lint policy: this file spawns processes; new ones need review.
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
