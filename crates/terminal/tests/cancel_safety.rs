@@ -1,4 +1,5 @@
-//! A cancelled `next()` must not lose the frame it was reading.
+//! A cancelled `next()` must not lose the frame it was reading, and a
+//! cancelled send must not leave half a frame on the wire.
 //!
 //! Found by `an_acknowledged_writes_cursor_is_where_the_input_landed` on
 //! hosted Windows CI (run 48951975089): the client answered
@@ -15,16 +16,22 @@
 //! This peer is a real socket (Unix domain socket or named pipe) that
 //! writes the length, waits, then writes the body: the same byte timing,
 //! made certain.
+//!
+//! The write side had the same flaw: a send writes a frame's length and body
+//! with several writes, and a send dropped part way (a caller's timeout on a
+//! broker that is not reading) left part of a frame on the connection, so the
+//! broker read the next frame's bytes as the rest of it.
 
 use std::time::Duration;
 
+use modbit_protocol::client::BoxedStream;
 use modbit_protocol::framing::{read_message, write_message};
 use modbit_protocol::local::Endpoint;
 use modbit_protocol::v1::exec_frame::Body;
 use modbit_protocol::v1::{ExecFrame, HelloAck, OutputChunk};
 use modbit_terminal::{Event, ExecClient};
 use prost::Message;
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
 fn output(cursor: u64, data: &[u8]) -> ExecFrame {
     ExecFrame {
@@ -37,12 +44,11 @@ fn output(cursor: u64, data: &[u8]) -> ExecFrame {
     }
 }
 
-/// The broker's side: answer the hello, then send one frame whose length
-/// and body arrive half a second apart, then a whole one.
-async fn peer<S: AsyncRead + AsyncWrite + Unpin>(mut s: S) {
-    let _hello = read_message::<_, ExecFrame>(&mut s).await.unwrap().unwrap();
+/// The broker's side of the handshake.
+async fn hello(s: &mut BoxedStream) {
+    let _hello = read_message::<_, ExecFrame>(s).await.unwrap().unwrap();
     write_message(
-        &mut s,
+        s,
         &ExecFrame {
             body: Some(Body::HelloAck(HelloAck {
                 compatible: true,
@@ -52,6 +58,12 @@ async fn peer<S: AsyncRead + AsyncWrite + Unpin>(mut s: S) {
     )
     .await
     .unwrap();
+}
+
+/// The broker's side: answer the hello, then send one frame whose length
+/// and body arrive half a second apart, then a whole one.
+async fn split_sender(mut s: BoxedStream) {
+    hello(&mut s).await;
     let body = output(0, b"first").encode_to_vec();
     s.write_all(&u32::try_from(body.len()).unwrap().to_be_bytes())
         .await
@@ -65,8 +77,13 @@ async fn peer<S: AsyncRead + AsyncWrite + Unpin>(mut s: S) {
     tokio::time::sleep(Duration::from_secs(5)).await;
 }
 
+/// A real local endpoint; the task yields the one connection it accepts.
 #[cfg(unix)]
-async fn listen() -> (Endpoint, tokio::task::JoinHandle<()>, tempfile::TempDir) {
+async fn listen() -> (
+    Endpoint,
+    tokio::task::JoinHandle<BoxedStream>,
+    tempfile::TempDir,
+) {
     let dir = tempfile::tempdir().unwrap();
     let nonce = format!("t{}", std::process::id());
     let endpoint = Endpoint::for_dir(dir.path(), &nonce).unwrap();
@@ -74,13 +91,17 @@ async fn listen() -> (Endpoint, tokio::task::JoinHandle<()>, tempfile::TempDir) 
     let listener = tokio::net::UnixListener::bind(endpoint.path()).unwrap();
     let task = tokio::spawn(async move {
         let (s, _) = listener.accept().await.unwrap();
-        peer(s).await;
+        Box::new(s) as BoxedStream
     });
     (endpoint, task, dir)
 }
 
 #[cfg(windows)]
-async fn listen() -> (Endpoint, tokio::task::JoinHandle<()>, tempfile::TempDir) {
+async fn listen() -> (
+    Endpoint,
+    tokio::task::JoinHandle<BoxedStream>,
+    tempfile::TempDir,
+) {
     let dir = tempfile::tempdir().unwrap();
     let nonce = format!("t{}", std::process::id());
     let endpoint = Endpoint::for_dir(dir.path(), &nonce).unwrap();
@@ -90,14 +111,15 @@ async fn listen() -> (Endpoint, tokio::task::JoinHandle<()>, tempfile::TempDir) 
         .unwrap();
     let task = tokio::spawn(async move {
         server.connect().await.unwrap();
-        peer(server).await;
+        Box::new(server) as BoxedStream
     });
     (endpoint, task, dir)
 }
 
 #[tokio::test]
 async fn a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing() {
-    let (endpoint, peer, _dir) = listen().await;
+    let (endpoint, accepted, _dir) = listen().await;
+    let peer = tokio::spawn(async move { split_sender(accepted.await.unwrap()).await });
     let mut c = ExecClient::connect(&endpoint, b"secret").await.unwrap();
 
     // The length arrives, the body does not: the wait gives up.
@@ -117,4 +139,55 @@ async fn a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing() {
         }
     }
     peer.abort();
+}
+
+/// A send dropped while the broker is not reading is finished by the next
+/// send: the broker reads both frames whole, in order.
+#[tokio::test]
+async fn a_send_cancelled_part_way_leaves_no_half_frame_on_the_wire() {
+    const BIG: usize = 2 * 1024 * 1024;
+    let (endpoint, accepted, _dir) = listen().await;
+    let (go, wait) = tokio::sync::oneshot::channel::<()>();
+    let peer = tokio::spawn(async move {
+        let mut s = accepted.await.unwrap();
+        hello(&mut s).await;
+        // Read nothing until the client has given up on its first send.
+        wait.await.unwrap();
+        let mut got = Vec::new();
+        for _ in 0..2 {
+            match read_message::<_, ExecFrame>(&mut s).await {
+                Ok(Some(ExecFrame {
+                    body: Some(Body::Stdin(w)),
+                })) => got.push((w.session_id, w.data.len())),
+                other => return Err(format!("after {got:?}: {other:?}")),
+            }
+        }
+        Ok(got)
+    });
+    let mut c = ExecClient::connect(&endpoint, b"secret").await.unwrap();
+
+    // Far more than a socket or pipe buffers: the send stalls part way.
+    let stalled = tokio::time::timeout(
+        Duration::from_millis(200),
+        c.write_stdin("big", &vec![b'x'; BIG]),
+    )
+    .await;
+    assert!(
+        stalled.is_err(),
+        "expected the send to stall, got {stalled:?}"
+    );
+
+    go.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), c.write_stdin("small", b"hi"))
+        .await
+        .expect("the second send finished")
+        .unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), peer)
+        .await
+        .expect("the broker read two frames")
+        .unwrap();
+    assert_eq!(
+        got,
+        Ok(vec![("big".to_owned(), BIG), ("small".to_owned(), 2)])
+    );
 }

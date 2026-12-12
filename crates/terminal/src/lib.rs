@@ -9,7 +9,9 @@
 #![forbid(unsafe_code)]
 
 use modbit_protocol::client::{BoxedStream, connect_raw};
-use modbit_protocol::framing::{FrameError, MessageReader, read_message, write_message};
+use modbit_protocol::framing::{
+    FrameError, MessageReader, MessageWriter, read_message, write_message,
+};
 use modbit_protocol::local::Endpoint;
 use modbit_protocol::v1::exec_frame::Body;
 use modbit_protocol::v1::{Auth, ClientHello, ClientKind, ExecFrame, ExecRequest, Hello};
@@ -169,6 +171,8 @@ fn event_of(frame: ExecFrame) -> Option<Result<Event>> {
 pub struct ExecClient {
     /// The connection, read through a buffer so that `next` is cancel-safe.
     stream: MessageReader<BoxedStream>,
+    /// What a dropped send left, finished before the next frame goes out.
+    out: MessageWriter,
     /// Who this connection speaks for (FIX-20): empty = the host (the Core
     /// itself, or the user's own terminal lease); `task:<id>` = a task, which
     /// the broker lets reach only the sessions that task owns.
@@ -204,6 +208,7 @@ impl ExecClient {
                 body: Some(Body::HelloAck(a)),
             }) if a.compatible => Ok(Self {
                 stream: MessageReader::new(stream),
+                out: MessageWriter::new(),
                 principal: String::new(),
             }),
             Some(ExecFrame {
@@ -236,7 +241,9 @@ impl ExecClient {
     }
 
     async fn send(&mut self, body: Body) -> Result<()> {
-        write_message(self.stream.get_mut(), &ExecFrame { body: Some(body) }).await?;
+        self.out
+            .send(self.stream.get_mut(), &ExecFrame { body: Some(body) })
+            .await?;
         Ok(())
     }
 
@@ -368,6 +375,7 @@ impl ExecClient {
             },
             ExecWriter {
                 stream: w,
+                out: self.out,
                 principal: self.principal,
             },
         )
@@ -403,6 +411,7 @@ impl ExecReader {
 /// The write half of a split [`ExecClient`].
 pub struct ExecWriter {
     stream: tokio::io::WriteHalf<BoxedStream>,
+    out: MessageWriter,
     principal: String,
 }
 
@@ -414,7 +423,9 @@ impl std::fmt::Debug for ExecWriter {
 
 impl ExecWriter {
     async fn send(&mut self, body: Body) -> Result<()> {
-        write_message(&mut self.stream, &ExecFrame { body: Some(body) }).await?;
+        self.out
+            .send(&mut self.stream, &ExecFrame { body: Some(body) })
+            .await?;
         Ok(())
     }
 

@@ -26,7 +26,7 @@ every round.
   and is never cancelled; write_all resumes partial writes.
 - length encoding mismatch: both sides use framing.rs (u32 big-endian, MAX_FRAME_BYTES checked on read and write).
 
-## reproduction (fails before the fix), crates/terminal/tests/cancel_safe_next.rs
+## reproduction (fails before the fix), crates/terminal/tests/cancel_safety.rs (first test)
 A real Unix socket (a named pipe on Windows) peer answers the handshake, writes a frame's length, waits 500 ms,
 writes its body, then a second frame. The client waits 150 ms for next() (times out), then calls next() again.
   before: expected the output at cursor 0, got Ok(Err(Frame(TooLarge { declared: 706611728, max: 4194304 })))
@@ -50,3 +50,40 @@ No assertion in broker.rs was changed.
   cargo clippy -p modbit-protocol -p modbit-terminal --all-targets -D warnings: clean
   cargo check -p modbit-core -p modbit-tools --tests: ok; architecture-lint (forbid, spawns, credentials): 0 violations
 Windows proof is the hosted run on this PR.
+
+## write side (second commit): a send dropped part way left half a frame on the wire
+ExecClient::send / ExecWriter::send used write_message: write_all(length), write_all(body), flush, all in the
+caller's future. A send dropped part way (a caller's timeout on a broker that is not reading) left part of a frame
+on the connection, and the broker read the next frame's bytes as the rest of it.
+Fix: framing::MessageWriter keeps the encoded frame (length and body in one buffer) and how much of it went out;
+the next send (or finish) writes the remainder before anything else, so a dropped send's frame is delivered late,
+never cut. Its awaits are one write (count recorded as soon as it completes) and a flush. ExecClient and
+ExecWriter send through it; into_split hands it to the ExecWriter.
+Reproduction crates/terminal/tests/cancel_safety.rs a_send_cancelled_part_way_leaves_no_half_frame_on_the_wire:
+a real socket peer that reads nothing; a 2 MiB stdin send stalls and is dropped at 200 ms; the peer then reads and
+the client sends a 2-byte stdin.
+  before: the broker read two frames: Elapsed(())  (the peer is stuck inside the cut 2 MiB frame)
+  after:  ok; the peer reads ("big", 2097152) then ("small", 2)
+Unit test framing::tests::a_message_writer_finishes_a_dropped_send_first (4 KiB duplex, 200 KB message).
+Mutation: removing the finish() at the top of send() fails both tests (unit: the reader's second message is
+wrong; real socket: Elapsed). Restored, and the sources touched before rebuilding.
+
+## PR 281 first CI run 48968343400 (head 3c0e2a03): three failing checks, none from this change
+- supply chain / Product-code lint policy (PX-168): benchmarks/agent-engineering/src/academy/verify.rs spawns with
+  Command::new without the policy allow (from PX-232, #276). Also fails on main 87650cd7 (run 48757224265).
+  Fixed identically in open PRs #277, #278 and #279; not duplicated here.
+- dossier integrity / Declared examples (REQ-EV-0212): README.md block 0 changed in #272 (a comment on the
+  graph.py releases line) and tools/examples.json was not re-pinned. Also fails on main. Re-pinned here with
+  tools/example_runner.py --declare; tools/example_runner.py then: OK, 11 blocks, 40 commands executed.
+- desktop E2E (macos-latest): 1 failed, PX-062 e2e/qual-gaps.spec.ts:105 - startAndOpen waits 15 s for the
+  conversation's data-loaded="true" and it stays "false". The same test failed the same way on #279's run
+  48956293257, and this change does not touch the desktop or the Core. It matches the desktop read stall #278
+  fixes (head-of-line behind ListTerminals); not confirmed from this run's trace.
+
+## local after the write-side fix, macOS arm64
+  cargo clippy -p modbit-protocol -p modbit-terminal --all-targets -D warnings: clean
+  cargo check -p modbit-core -p modbit-tools -p modbit-execd --tests: ok
+  cargo test -p modbit-execd: 12 + 17 + 1 + 4 + 1 + 6 passed, 0 failed
+  cargo test -p modbit-protocol -p modbit-terminal: 8 + 3 + 2 passed
+  modbit-core terminal_stream 15, px_132_services 5, background_wake 4: all passed
+  broker test binary, an_acknowledged_writes_cursor_is_where_the_input_landed --exact, 20 runs: pass=20 fail=0
