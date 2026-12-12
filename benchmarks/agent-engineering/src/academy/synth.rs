@@ -101,6 +101,11 @@ const BUGS: [(&str, &str, &str); 6] = [
 /// A seeded breakage of `ci/pipeline.json`: (step index, argv).
 const CI_BREAKS: [&str; 3] = ["tests_dir", "smoke_no_file", "smoke_wrong_file"];
 
+/// The tests directory the `tests_dir` breakage names: missing from every
+/// tree, and not importable (a hyphen), so `unittest discover` refuses it at
+/// once on every interpreter instead of importing a module of that name.
+pub const WRONG_TESTS_DIR: &str = "unit-tests";
+
 /// One synthetic repository lineage: every seeded value of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lineage {
@@ -601,8 +606,13 @@ impl Lineage {
         )?);
 
         // CI diagnosis: the pipeline fails for a reason that is not in the code.
+        // The wrong tests directory must not be a Python module name: when the
+        // directory is missing, `unittest discover -s NAME` imports NAME
+        // instead, and `test` is CPython's own regression suite wherever the
+        // interpreter ships it (Homebrew, python.org), which then runs for
+        // hours (2026-12-12: the macOS and Windows CI runners timed out in it).
         let broken = match CI_BREAKS[self.ci_break] {
-            "tests_dir" => self.pipeline("test", &["data/orders.txt"]),
+            "tests_dir" => self.pipeline(WRONG_TESTS_DIR, &["data/orders.txt"]),
             "smoke_no_file" => self.pipeline("tests", &[]),
             _ => self.pipeline("tests", &["data/order.txt"]),
         };

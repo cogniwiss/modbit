@@ -4,8 +4,12 @@
 //! an invariant is refused.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::{Invariant, Refused, Task, Tree};
 
@@ -50,9 +54,31 @@ pub fn materialize(tree: &Tree, dir: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// The longest one command of a task may run. A hidden suite finishes in
+/// seconds; a command still running at this limit is stopped with every
+/// process it started and refused, so a task that hangs on one interpreter
+/// fails its verification in minutes instead of holding a CI runner until the
+/// job's own timeout (2026-12-12: 110 minutes on macOS, 150 on Windows).
+pub const COMMAND_LIMIT: Duration = Duration::from_secs(180);
+
 /// Run `argv` in `dir` with `python` for the word `python`. The exit code
-/// (`-1` when a signal ended it) and the combined output.
+/// (`-1` when a signal ended it) and the combined output. Bounded by
+/// [`COMMAND_LIMIT`].
 pub fn run(python: &str, argv: &[String], dir: &Path) -> Result<(i32, String), Refused> {
+    run_within(python, argv, dir, COMMAND_LIMIT)
+}
+
+/// [`run`] with its own limit. A command that has not finished, and closed
+/// its output, within `limit` is killed with its whole process tree and
+/// refused: its process group on Unix; on Windows `taskkill /T`, which walks
+/// the tree from the command and so misses a process the command left behind
+/// after it exited (the refusal still comes at the limit).
+pub fn run_within(
+    python: &str,
+    argv: &[String],
+    dir: &Path,
+    limit: Duration,
+) -> Result<(i32, String), Refused> {
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| Refused::Process("an empty command".to_owned()))?;
@@ -63,18 +89,103 @@ pub fn run(python: &str, argv: &[String], dir: &Path) -> Result<(i32, String), R
             w.clone()
         }
     };
-    let out = Command::new(word(program))
+    let mut command = Command::new(word(program));
+    command
         .args(rest.iter().map(word))
         .current_dir(dir)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONSTARTUP")
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // Its own process group, so a timeout reaches every process it started.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let deadline = Instant::now() + limit;
+    let mut child = command
+        .spawn()
         .map_err(|e| Refused::Process(format!("{program}: {e}")))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.code().unwrap_or(-1), text))
+
+    // Both pipes are drained on their own threads (a full pipe would stall
+    // the child); each sends its bytes once it reaches end of file, which a
+    // process the command left running can postpone, so that wait is bounded
+    // by the same deadline.
+    let (sent, received) = mpsc::channel();
+    for (index, pipe) in [
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sent = sent.clone();
+        let mut pipe = pipe.expect("both pipes were requested");
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = pipe.read_to_end(&mut bytes);
+            let _ = sent.send((index, bytes));
+        });
+    }
+    drop(sent);
+
+    let stopped = |child: &mut Child| {
+        kill_tree(child);
+        Refused::Process(format!(
+            "`{}` did not finish within {} s; it was stopped with every process it started",
+            argv.join(" "),
+            limit.as_secs()
+        ))
+    };
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => return Err(stopped(&mut child)),
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(e) => {
+                kill_tree(&mut child);
+                return Err(Refused::Process(format!("{program}: {e}")));
+            }
+        }
+    };
+    let mut output = [Vec::new(), Vec::new()];
+    for _ in 0..2 {
+        let left = deadline.saturating_duration_since(Instant::now());
+        match received.recv_timeout(left) {
+            Ok((index, bytes)) => output[index] = bytes,
+            Err(_) => return Err(stopped(&mut child)),
+        }
+    }
+    let mut text = String::from_utf8_lossy(&output[0]).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output[1]));
+    Ok((status.code().unwrap_or(-1), text))
+}
+
+/// Kill `child` and every process it started, then reap it.
+fn kill_tree(child: &mut Child) {
+    let pid = child.id().to_string();
+    #[cfg(unix)]
+    let _ = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    #[cfg(windows)]
+    let _ = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Whether `invariants` hold of the repository at `dir`, whose base was `base`.

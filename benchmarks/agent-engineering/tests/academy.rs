@@ -200,6 +200,136 @@ fn qual_px_232_every_hidden_test_fails_before_the_reference_change_and_passes_af
     }
 }
 
+/// Whether the process `pid` is still running.
+fn alive(pid: u32) -> bool {
+    if cfg!(windows) {
+        let out = Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
+    } else {
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    }
+}
+
+#[test]
+fn qual_px_232_a_command_that_never_finishes_is_stopped_with_every_process_it_started() {
+    let python = verify::python().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    // A grandchild that writes its pid and sleeps, holding the output pipes;
+    // `wait` says whether the command itself sleeps too or exits at once,
+    // leaving the grandchild behind with the pipes open.
+    let script = |wait: bool| {
+        format!(
+            "import subprocess, sys, time\n\
+             child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], \
+             stdout=sys.stdout, stderr=sys.stderr)\n\
+             open('pid', 'w').write(str(child.pid))\n\
+             {}",
+            if wait { "time.sleep(600)\n" } else { "" }
+        )
+    };
+    for wait in [true, false] {
+        let dir = work.path().join(wait.to_string());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("hang.py"), script(wait)).unwrap();
+        let started = std::time::Instant::now();
+        let argv = ["python".to_owned(), "hang.py".to_owned()];
+        let refused = verify::run_within(&python, &argv, &dir, std::time::Duration::from_secs(5));
+        let took = started.elapsed();
+        match refused {
+            Err(Refused::Process(detail)) => assert!(detail.contains("did not finish"), "{detail}"),
+            other => panic!("a hanging command was not refused: {other:?}"),
+        }
+        assert!(took.as_secs() < 60, "stopping took {took:?}");
+        let grandchild: u32 = fs::read_to_string(dir.join("pid"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        let gone = (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            !alive(grandchild)
+        });
+        if cfg!(windows) && !wait {
+            // Windows has no process group: once the command has exited,
+            // `taskkill /T` cannot find the process it left behind. The run
+            // is still refused within the limit (above); the leftover is
+            // cleaned up here, not claimed.
+            let _ = Command::new("taskkill")
+                .args(["/F", "/PID", &grandchild.to_string()])
+                .output();
+        } else {
+            assert!(
+                gone,
+                "process {grandchild} outlived the stopped command (wait = {wait})"
+            );
+        }
+    }
+
+    // A command that finishes inside the limit is unchanged: its exit code
+    // and its output.
+    let dir = work.path().join("quick");
+    fs::create_dir_all(&dir).unwrap();
+    let argv: Vec<String> = ["python", "-c", "import sys; print('out'); sys.exit(3)"]
+        .map(str::to_owned)
+        .into();
+    let (code, output) =
+        verify::run_within(&python, &argv, &dir, std::time::Duration::from_secs(60)).unwrap();
+    assert_eq!((code, output.trim()), (3, "out"));
+}
+
+#[test]
+fn qual_px_232_no_seeded_pipeline_names_an_importable_module_for_its_tests() {
+    // `unittest discover -s NAME` imports NAME when no such directory exists;
+    // `test` is CPython's whole regression suite wherever it is installed.
+    // A tests directory a pipeline names is in the tree, or cannot be
+    // imported, on every interpreter.
+    let corpus = corpus();
+    let mut seen = 0;
+    for task in corpus
+        .tasks
+        .iter()
+        .filter(|t| t.family == Family::CiDiagnosis)
+    {
+        let pipeline: serde_json::Value =
+            serde_json::from_str(&task.base["ci/pipeline.json"]).unwrap();
+        for step in pipeline["steps"].as_array().unwrap() {
+            let argv: Vec<&str> = step["argv"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap())
+                .collect();
+            let Some(at) = argv.iter().position(|a| *a == "-s") else {
+                continue;
+            };
+            let dir = argv[at + 1];
+            seen += 1;
+            let present = task.base.keys().any(|p| p.starts_with(&format!("{dir}/")));
+            let importable = dir.split('.').all(|part| {
+                !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
+            });
+            assert!(
+                present || !importable,
+                "{}: `-s {dir}` is missing and importable",
+                task.id
+            );
+        }
+    }
+    assert!(seen > 0, "no CI-diagnosis pipeline was checked");
+    assert!(
+        corpus.tasks.iter().any(|t| t.family == Family::CiDiagnosis
+            && t.base["ci/pipeline.json"].contains(synth::WRONG_TESTS_DIR)),
+        "the corpus has no task with the wrong tests directory"
+    );
+}
+
 #[test]
 fn qual_px_232_a_task_solvable_without_a_change_is_refused() {
     let python = verify::python().unwrap();

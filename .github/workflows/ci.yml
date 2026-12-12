@@ -16,6 +16,14 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run of its previous head: that run's
+# result can no longer gate the merge, and a full run is three platforms at
+# about $10 (the 2026-12-11/12 audit: $19 went to superseded PR runs). Pushes to
+# main are never cancelled; every main commit keeps its own run as evidence.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
