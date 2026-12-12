@@ -3,6 +3,10 @@
 //! reference change does not satisfy them, or whose reference change breaks
 //! an invariant is refused.
 
+// PX-168 lint policy: this file spawns the Python processes that run a task's
+// tests and commands (bounded by COMMAND_LIMIT) and the kill of a process
+// tree that outlives it; new spawns need review.
+#![allow(clippy::disallowed_methods)]
 use std::fs;
 use std::io::Read;
 use std::path::Path;
@@ -126,7 +130,11 @@ pub fn run_within(
     .enumerate()
     {
         let sent = sent.clone();
-        let mut pipe = pipe.expect("both pipes were requested");
+        // Both were requested as pipes; a missing one has nothing to read.
+        let Some(mut pipe) = pipe else {
+            let _ = sent.send((index, Vec::new()));
+            continue;
+        };
         thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = pipe.read_to_end(&mut bytes);
