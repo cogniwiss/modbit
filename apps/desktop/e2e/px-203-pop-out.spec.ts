@@ -15,13 +15,13 @@
  * each window brings its pane back to the dock as it was; a pane window whose renderer dies closes and its pane comes back; and
  * quitting closes every pane window. Axe on each pane window. With MODBIT_SHOTS_DIR set, the run writes the evidence screenshots.
  */
-import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gate } from "./support/stream-model.ts";
-import { nodeTerminal } from "./support/apps-harness.ts";
+import { nodeTerminal, terminalBuffer } from "./support/apps-harness.ts";
 import { routedModel, sessionOf, type ModelPart } from "./support/conversation-harness.ts";
 import { expectTaskState, openTask, runTask, showPane } from "./support/new-task.ts";
 import { accessible, appDir, closeApp, git, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
@@ -125,6 +125,11 @@ interface CoreTerminal {
 }
 const coreTerminal = (page: Page, taskId: string, terminalId: string): Promise<CoreTerminal> => page.evaluate(([t, id]) => window.modbit.terminalList(t!).then((l) => l.terminals.find((x) => x.terminalId === id) as unknown as CoreTerminal), [taskId, terminalId]);
 const lastTick = (screen: string): number => Math.max(0, ...[...screen.matchAll(/tick (\d+)/g)].map((m) => Number(m[1])));
+/**
+ * Waits until a terminal view holds `text`, scrollback included: the ticker keeps printing, so on a slow runner a line typed
+ * earlier scrolls out of the rendered rows while the view still holds it (the rows alone made this flaky on hosted Windows).
+ */
+const expectHeld = (screen: Locator, text: string) => expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain(text);
 
 /** Why the terminal shown is not the session it was (empty when it is): another terminal, a process ended or started again, nothing written since, the typed line gone, the count started again. */
 function sessionLost(before: { core: CoreTerminal; tick: number; marker: string }, after: { shownId: string | null; core: CoreTerminal; screen: string }): string[] {
@@ -133,7 +138,7 @@ function sessionLost(before: { core: CoreTerminal; tick: number; marker: string 
   if (after.core.state !== "RUNNING") bad.push(`the Core lists the terminal as ${after.core.state}`);
   if (after.core.startedAtMs !== before.core.startedAtMs) bad.push("the process was started again");
   if (BigInt(after.core.bytesSoFar) <= BigInt(before.core.bytesSoFar)) bad.push("the process wrote nothing since");
-  if (!after.screen.includes(before.marker)) bad.push("what was typed before is not on the screen");
+  if (!after.screen.includes(before.marker)) bad.push("what was typed before is not in the view (scrollback included)");
   if (lastTick(after.screen) <= before.tick) bad.push(`the count is at ${lastTick(after.screen)}, not past ${before.tick}`);
   return bad;
 }
@@ -209,13 +214,13 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     const scrolledTo = await scroller.evaluate((el) => el.scrollTop);
     const term = page.getByTestId("pane-terminal");
     await expect(term.getByTestId("terminal-view")).toHaveAttribute("data-terminal-id", ticker.terminalId);
-    await expect(term.getByTestId("terminal-screen")).toContainText("READY", { timeout: 30_000 });
+    await expectHeld(term.getByTestId("terminal-screen"), "READY");
     await term.getByTestId("terminal-screen").click();
     await page.keyboard.type("in-the-dock");
     await page.keyboard.press("Enter");
-    await expect(term.getByTestId("terminal-screen")).toContainText("got:in-the-dock", { timeout: 30_000 });
+    await expectHeld(term.getByTestId("terminal-screen"), "got:in-the-dock");
     await page.keyboard.press("Shift+Escape");
-    const before = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick((await term.getByTestId("terminal-screen").textContent()) ?? ""), marker: "got:in-the-dock" };
+    const before = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(term.getByTestId("terminal-screen"))), marker: "got:in-the-dock" };
     // Pop out is drawn on the panes that can stand alone, and on no other.
     for (const kind of ["changes", "terminal", "evidence"]) await expect(page.getByTestId(`pane-popout-${kind}`)).toBeVisible();
     expect(await windowCount(app)).toBe(1);
@@ -231,14 +236,14 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     const wView = termWin.getByTestId("terminal-view");
     const wScreen = termWin.getByTestId("terminal-screen");
     await expect(wView).toHaveAttribute("data-terminal-id", ticker.terminalId, { timeout: 30_000 });
-    await expect(wScreen).toContainText("got:in-the-dock", { timeout: 30_000 });
-    const afterOf = async (p: Page) => ({ shownId: await p.getByTestId("terminal-view").getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, ticker.terminalId), screen: (await p.getByTestId("terminal-screen").textContent()) ?? "" });
+    await expectHeld(wScreen, "got:in-the-dock");
+    const afterOf = async (p: Page) => ({ shownId: await p.getByTestId("terminal-view").getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, ticker.terminalId), screen: await terminalBuffer(p.getByTestId("terminal-screen")) });
     await expect.poll(async () => sessionLost(before, await afterOf(termWin)), { timeout: 30_000, message: "the popped-out terminal is the same running session" }).toEqual([]);
     // It keeps working: typing in the window reaches the same process.
     await wScreen.click();
     await termWin.keyboard.type("in-its-window");
     await termWin.keyboard.press("Enter");
-    await expect(wScreen).toContainText("got:in-its-window", { timeout: 30_000 });
+    await expectHeld(wScreen, "got:in-its-window");
     await termWin.keyboard.press("Shift+Escape");
 
     // ---- Changes pops out: the same file chosen and the list scrolled as it was.
@@ -381,14 +386,14 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     }
 
     // ---- The app's window reloads: the pane windows go on (their terminal attachment is theirs) and the dock still leaves them out.
-    const ticksBefore = lastTick((await wScreen.textContent()) ?? "");
+    const ticksBefore = lastTick(await terminalBuffer(wScreen));
     await page.reload();
     await expect(page.getByTestId("core-status")).toContainText("Core connected", { timeout: 60_000 });
     await openTask(page, taskId);
     await expect(page.getByTestId("pane-toggle-terminal")).toHaveAttribute("data-state", "popped");
     await expect(page.getByTestId("pane-toggle-changes")).toHaveAttribute("data-state", "popped");
     await expect(page.getByTestId("pane-terminal")).toHaveCount(0);
-    await expect.poll(async () => lastTick((await wScreen.textContent()) ?? ""), { timeout: 30_000, message: "the Terminal window goes on receiving output" }).toBeGreaterThan(ticksBefore);
+    await expect.poll(async () => lastTick(await terminalBuffer(wScreen)), { timeout: 30_000, message: "the Terminal window goes on receiving output" }).toBeGreaterThan(ticksBefore);
     expect(await bothPlaces(app, page)).toEqual([]);
 
     // ---- The approval is answered where approvals are: the app window's card. The check above now fails, as it must.
@@ -406,13 +411,13 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     await expect(page.getByTestId("pane-toggle-terminal")).toHaveAttribute("data-state", "open");
     const back = page.getByTestId("pane-terminal");
     await expect(back.getByTestId("terminal-view")).toHaveAttribute("data-terminal-id", ticker.terminalId);
-    await expect(back.getByTestId("terminal-screen")).toContainText("got:in-its-window", { timeout: 30_000 });
-    const again = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick((await back.getByTestId("terminal-screen").textContent()) ?? ""), marker: "got:in-its-window" };
+    await expectHeld(back.getByTestId("terminal-screen"), "got:in-its-window");
+    const again = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(back.getByTestId("terminal-screen"))), marker: "got:in-its-window" };
     await expect.poll(async () => sessionLost({ ...again, tick: again.tick - 1, core: { ...again.core, bytesSoFar: String(BigInt(again.core.bytesSoFar) - 1n) } }, await afterOf(page)), { timeout: 30_000, message: "the returned terminal is the same running session" }).toEqual([]);
     await back.getByTestId("terminal-screen").click();
     await page.keyboard.type("back-in-the-dock");
     await page.keyboard.press("Enter");
-    await expect(back.getByTestId("terminal-screen")).toContainText("got:back-in-the-dock", { timeout: 30_000 });
+    await expectHeld(back.getByTestId("terminal-screen"), "got:back-in-the-dock");
     await page.keyboard.press("Shift+Escape");
     await changesWin.locator('[data-testid="changes-file"][data-path="list.txt"]').click();
     const lastFile = (await changesWin.getByTestId("changes-diff").getAttribute("data-path"))!;

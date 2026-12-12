@@ -18,7 +18,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gate } from "./support/stream-model.ts";
-import { ECHO_LOOP, nodeTerminal } from "./support/apps-harness.ts";
+import { ECHO_LOOP, nodeTerminal, terminalBuffer } from "./support/apps-harness.ts";
 import { routedModel, sessionOf, type ModelPart } from "./support/conversation-harness.ts";
 import { CONVERSATION_MIN, dockDrift, panesMenuDrift, settledSize, shellState, stackDrift, TITLE_FLOOR, titleBarDrift } from "./support/dock-gate.ts";
 import { agentRow, expectTaskState, openTask, openTaskMore, pressPane, runTask, setDensity, showPane } from "./support/new-task.ts";
@@ -174,7 +174,7 @@ function sessionLost(before: { core: CoreTerminal; tick: number; marker: string 
   if (after.core.state !== "RUNNING") bad.push(`the Core lists the terminal as ${after.core.state}`);
   if (after.core.startedAtMs !== before.core.startedAtMs) bad.push("the process was started again");
   if (BigInt(after.core.bytesSoFar) <= BigInt(before.core.bytesSoFar)) bad.push("the process wrote nothing while it was minimized");
-  if (!after.screen.includes(before.marker)) bad.push("what was typed before is not on the screen");
+  if (!after.screen.includes(before.marker)) bad.push("what was typed before is not in the view (scrollback included)");
   if (lastTick(after.screen) <= before.tick) bad.push(`the count is at ${lastTick(after.screen)}, not past ${before.tick}`);
   return bad;
 }
@@ -438,9 +438,9 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await screen.click();
     await page.keyboard.type("before-minimize");
     await page.keyboard.press("Enter");
-    await expect(screen).toContainText("got:before-minimize", { timeout: 30_000 });
+    await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:before-minimize");
     await page.keyboard.press("Shift+Escape");
-    const before = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick((await screen.textContent()) ?? ""), marker: "got:before-minimize" };
+    const before = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:before-minimize" };
     expect(before.core.state).toBe("RUNNING");
     await page.getByTestId("pane-minimize-terminal").click();
     await expect(term).toHaveCount(0);
@@ -457,18 +457,18 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await expect(term).toBeVisible();
     await expect(view).toHaveAttribute("data-terminal-id", ticker.terminalId);
     await expect(page.getByTestId("apps-panel"), "it is back in its place").toHaveAttribute("data-panes", "changes terminal evidence");
-    await expect(screen).toContainText("got:before-minimize", { timeout: 30_000 });
-    const afterOf = async () => ({ shownId: await view.getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, ticker.terminalId), screen: (await screen.textContent()) ?? "" });
+    await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:before-minimize");
+    const afterOf = async () => ({ shownId: await view.getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, ticker.terminalId), screen: await terminalBuffer(screen) });
     await expect.poll(async () => sessionLost(before, await afterOf()), { timeout: 30_000, message: "the minimized terminal is the same running session" }).toEqual([]);
     await expect.poll(() => paneBoxes(page), { message: "and has the size it had" }).toEqual(sized);
     // The same live process: typing in the restored view reaches it.
     await screen.click();
     await page.keyboard.type("after-restore");
     await page.keyboard.press("Enter");
-    await expect(screen).toContainText("got:after-restore", { timeout: 30_000 });
+    await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:after-restore");
     await page.keyboard.press("Shift+Escape");
     // The retained mutation: a terminal that lost its session while minimized (killed, here through the bridge) fails the check.
-    const again = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick((await screen.textContent()) ?? ""), marker: "got:after-restore" };
+    const again = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:after-restore" };
     await page.getByTestId("pane-minimize-terminal").click();
     await expect(term).toHaveCount(0);
     await page.evaluate(([s, t, id]) => window.modbit.terminalKill(s!, t!, id!), [sessionId, taskId, ticker.terminalId]);
