@@ -2,12 +2,12 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-11",
+  "generated_on": "2026-12-12",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2619,
+    "root_and_tooling": 2620,
     "docs_bytes": 2489843
   },
   "sections": [
@@ -2445,13 +2445,18 @@
     },
     {
       "path": "evidence/m10/PX-045/TASK_CARD.md",
-      "bytes": 2091,
-      "sha256": "2b67d21ff7e968b175197d1b83baa80341294e4d0dd4e94e51d0442f614ef7d0"
+      "bytes": 4481,
+      "sha256": "322f5df0428ddee530e6bd084fe8876a61d697419ead74ea4598998ac0e4f6a9"
     },
     {
       "path": "evidence/m10/PX-045/ci-run-40018683027.json",
       "bytes": 46978,
       "sha256": "4c8f2b65e0e6636167fab16c719c969ad08b38234e126f8d31b52d77d3e8c10e"
+    },
+    {
+      "path": "evidence/m10/PX-045/escape-race-2026-12-12.txt",
+      "bytes": 4009,
+      "sha256": "216ee48ba92e2d76539e854dcce8af2fa5d21017fc0e2fcb5db7d07f794b749b"
     },
     {
       "path": "evidence/m10/PX-045/evidence.json",
@@ -13961,12 +13966,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49423,
-      "sha256": "aae115dc5c3e5fe989e14e82b3a9299372346df6ff06b5d70aff32ec2b9ba29f"
+      "sha256": "fa4da7eed1342fa349b9c8ec00617e1775d4e0a484878105928adedf34ab82da"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2798561,
-      "sha256": "f68945e926de78a05f2cc5adc6e701b8676c1f6557cb4e9363fd8194651afa73"
+      "bytes": 2799266,
+      "sha256": "05a1549d53849fa5e870f9a99f4f5b83a1356eb6f32660e1da239692ac0ecf00"
     },
     {
       "path": "tools/build_graph.py",

@@ -23,3 +23,25 @@
 ## Evidence
 
 - `evidence.json` and `ci-run-40018683027.json` in this directory
+
+## Correction 2026-12-12: an open modal closes on Escape from its first commit
+
+- Finding: QUAL-PX-208's Shortcuts sweep failed on hosted Windows (CI run 48987642602, PR #277, which does not touch this code). `/` opened the command palette and three Escapes 3–4 ms later all left it open.
+- Cause: a race in the product. `/` opens the palette through the shell's navigation request, which is acted on in a passive effect, so the palette's render is a non-urgent one and its own passive effects run a task after its commit. `Dialog` pushed its layer (`useLayer`) and its blocking key scope (`useKeyScope`) in those passive effects. An Escape in that window found an empty layer stack and fell through to the shell's `back` shortcut, which consumed it without closing the palette. Hypothesis (a) holds; no stale layer (b); the consuming listener (c) only acts because the stack was empty.
+- Classification before: BROKEN-DRIFTED (AFW-H01: Escape closes the innermost open layer). First missing link: the layer is registered after the layer is on screen.
+- Evidence tier: release-critical (key routing of a modal). Canonical owner: the layer stack and its hooks in `packages/ui` (PX-044/045); no second key path was added.
+
+### Built
+
+- `packages/ui/src/hooks.ts`: `useLayer` and `useKeyScope` push in `useLayoutEffect`, in the same commit that shows the component. This applies to every dialog, menu, tray, tooltip and popover that uses them.
+- `apps/desktop/e2e/layer-escape.spec.ts`: on the real app and Core, an Escape dispatched from a mutation observer at the palette's first commit closes it, for `/` and for ⌘/Ctrl+K.
+
+### Proof (local, macOS arm64; real Core, built Electron app)
+
+- Before: the new spec fails on the base code; a diagnostic run showed the stack `[]` and the Escape consumed by the key dispatcher.
+- Mutation: `useLayer` back on `useEffect` fails the spec with the CI symptom. With the fix it passes 5 runs out of 5.
+- The PX-208, PX-045 (shell), keyboard, search, inbox, review-escape and gallery-controls e2e specs pass (17 tests), as do the `packages/ui` and desktop unit suites. Logs: `escape-race-2026-12-12.txt`.
+
+### Remaining gaps
+
+- Not yet re-run on hosted Windows; the PR's CI run is the first hosted run. `useFocusTrap` still moves focus in a passive effect: a key other than Escape typed in that window goes to the element that had focus, as before.
