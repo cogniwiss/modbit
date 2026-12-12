@@ -180,9 +180,29 @@ impl std::fmt::Debug for ExecClient {
     }
 }
 
+/// The longest a connection waits for the broker's `HelloAck`.
+pub const HANDSHAKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl ExecClient {
-    /// Connect and authenticate.
+    /// Connect and authenticate, within [`HANDSHAKE_TIMEOUT`]: a broker that
+    /// accepts the connection and then answers nothing (one whose runtime is
+    /// wedged, or that is stopped) is a named failure, never a wait without
+    /// end on the caller's side (Windows CI run 48909522158).
     pub async fn connect(endpoint: &Endpoint, boot_secret: &[u8]) -> Result<Self> {
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, Self::handshake(endpoint, boot_secret)).await
+        {
+            Ok(r) => r,
+            Err(_) => Err(Error::Frame(FrameError::Io(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "the broker did not answer the handshake in {}s",
+                    HANDSHAKE_TIMEOUT.as_secs()
+                ),
+            )))),
+        }
+    }
+
+    async fn handshake(endpoint: &Endpoint, boot_secret: &[u8]) -> Result<Self> {
         let mut stream = connect_raw(endpoint).await.map_err(FrameError::Io)?;
         let hello = ExecFrame {
             body: Some(Body::ClientHello(ClientHello {

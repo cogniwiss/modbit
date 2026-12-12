@@ -1,0 +1,60 @@
+# PX-043 head-of-line stall between the desktop and the Core (2026-12-12)
+
+## seen: Windows CI run 48909522158 (and once in 48790228936), apps/desktop/e2e/px-202-pane-dock.spec.ts:185
+Changes pane on 'Reading the change set…', Evidence pane on 'Reading the evidence…' for more than 30 s.
+From the run's desktop-e2e-traces-windows-latest trace (stderr of the app):
+  t+25 s  modbit-core: process services: the broker did not answer in 10s
+  (no further process-services line for ~60 s: its reconnect, ExecClient::connect, never returned)
+  at close 52 commands pending on the desktop's one CoreClient; DISCONNECTED rejections come in send order,
+  the first is 'terminal:list' (ListTerminals); review:bundle, changes:state, evidence:receipts wait behind it.
+
+## cause (product)
+The Core answers a connection's commands one at a time in order (server.rs serve_frames). ListTerminals
+connects to the terminal broker; ExecClient::connect had no bound on the handshake, so a broker that accepts
+and answers nothing held ListTerminals, and with it every later command of the connection, without end.
+Git in review.rs was not at the head in this run.
+
+## fix
+- crates/terminal ExecClient::connect: the handshake is bounded (HANDSHAKE_TIMEOUT, 10 s), a named TimedOut error.
+- terminal_stream::list_terminals: one 10 s bound over connect, ask and answer; refused BROKER_UNAVAILABLE.
+- server.rs serve_frames: ListTerminals is answered beside the ordered line (at most 8 per connection; one more is
+  refused BROKER_UNAVAILABLE); its ack names its command id, which every client matches on.
+- packages/ide-adapter-core client: no longer logs an out-of-order ack as an error.
+
+## proof: services/modbit-core/tests/terminal_stream.rs::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command
+Real Core, real modbit-execd frozen with SIGSTOP, ListTerminals then GetSessionSnapshot pipelined on one connection.
+local, macOS arm64, base 87650cd7
+### before the fix
+  thread 'unix::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command' (76620834) panicked at services/modbit-core/tests/terminal_stream.rs:2337:14:
+  the snapshot read waited behind the listing on a silent broker: Elapsed(())
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 6.94s
+### after the fix
+  test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 11.75s
+### mutation: bounds removed, served beside the line kept
+  thread 'unix::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command' (76631543) panicked at services/modbit-core/tests/terminal_stream.rs:2349:14:
+  the listing waited on a silent broker without bound: Elapsed(())
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 21.76s
+### mutation: beside the line removed, bounds kept
+  thread 'unix::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command' (76637723) panicked at services/modbit-core/tests/terminal_stream.rs:2337:14:
+  the snapshot read waited behind the listing on a silent broker: Elapsed(())
+  test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 6.74s
+### suites after the fix
+  cargo clippy -p modbit-core -p modbit-terminal --all-targets -D warnings: exit 0
+  terminal_stream+background_wake: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.00s
+  terminal_stream+background_wake: test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 62.55s
+  modbit-terminal+modbit-execd: test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+  modbit-terminal+modbit-execd: test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.67s
+  modbit-terminal+modbit-execd: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+  modbit-terminal+modbit-execd: test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+  modbit-terminal+modbit-execd: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+  modbit-terminal+modbit-execd: test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+  modbit-terminal+modbit-execd: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  modbit-terminal+modbit-execd: test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  ide-adapter-core node --test: ℹ tests 10
+  ide-adapter-core node --test: ℹ pass 7
+  ide-adapter-core node --test: ℹ fail 0
+
+## open (not fixed here)
+Why the Windows broker went silent is not reproduced. Read, not exercised: services/modbit-execd/src/broker.rs runs
+synchronous ConPTY writes and ResizePseudoConsole on tokio workers, and the Windows DSR answer in the PTY reader
+thread takes stdin.blocking_lock() while a worker may hold stdin in a ConPTY write waiting on that reader.

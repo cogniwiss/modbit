@@ -2189,4 +2189,211 @@ mod unix {
             "the window's bytes are the object's bytes"
         );
     }
+
+    // ---------------------------------------------------------------------
+
+    /// A broker stopped with SIGSTOP, resumed by SIGCONT when dropped (so a
+    /// failing assertion never leaves a frozen process behind).
+    struct Frozen(u32);
+
+    impl Frozen {
+        fn stop(pid: u32) -> Self {
+            assert!(
+                Command::new("kill")
+                    .args(["-STOP", &pid.to_string()])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            Frozen(pid)
+        }
+    }
+
+    impl Drop for Frozen {
+        fn drop(&mut self) {
+            let _ = Command::new("kill")
+                .args(["-CONT", &self.0.to_string()])
+                .status();
+        }
+    }
+
+    /// A raw SurfaceProtocol connection that writes commands without waiting
+    /// for their acks, the way the desktop's client does: the Core sees
+    /// several commands of one connection in flight at once.
+    async fn pipelined(core: &CoreProcess) -> modbit_protocol::client::BoxedStream {
+        use modbit_protocol::framing::{read_frame, write_frame};
+        use modbit_protocol::v1::surface_frame::Body;
+        use modbit_protocol::v1::{Auth, ClientHello, Hello, SurfaceFrame};
+        let mut s = modbit_protocol::client::connect_raw(&core.ready.endpoint)
+            .await
+            .unwrap();
+        let hello = SurfaceFrame {
+            body: Some(Body::ClientHello(ClientHello {
+                hello: Some(Hello {
+                    protocol_version: Some(modbit_protocol::PROTOCOL_VERSION),
+                    client_kind: ClientKind::Desktop as i32,
+                    client_build: "test".into(),
+                    supported_command_types: vec![],
+                }),
+                auth: Some(Auth {
+                    boot_secret: decode_hex(&core.ready.boot_secret_hex).unwrap(),
+                }),
+            })),
+        };
+        write_frame(&mut s, &hello).await.unwrap();
+        match read_frame(&mut s).await.unwrap() {
+            Some(SurfaceFrame {
+                body: Some(Body::HelloAck(a)),
+            }) => assert!(a.compatible),
+            other => panic!("no HelloAck: {other:?}"),
+        }
+        s
+    }
+
+    async fn send(s: &mut modbit_protocol::client::BoxedStream, env: CommandEnvelope) {
+        use modbit_protocol::v1::SurfaceFrame;
+        use modbit_protocol::v1::surface_frame::Body;
+        modbit_protocol::framing::write_frame(
+            s,
+            &SurfaceFrame {
+                body: Some(Body::Command(env)),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    /// The next ack on a raw connection, skipping interleaved frames.
+    async fn next_ack(
+        s: &mut modbit_protocol::client::BoxedStream,
+    ) -> modbit_protocol::v1::CommandAck {
+        use modbit_protocol::v1::SurfaceFrame;
+        use modbit_protocol::v1::surface_frame::Body;
+        loop {
+            match modbit_protocol::framing::read_frame(s).await.unwrap() {
+                Some(SurfaceFrame {
+                    body: Some(Body::CommandAck(a)),
+                }) => return a,
+                Some(SurfaceFrame {
+                    body: Some(Body::Error(e)),
+                }) => panic!("protocol error {}: {}", e.code, e.message),
+                Some(_) => {}
+                None => panic!("the Core closed the connection"),
+            }
+        }
+    }
+
+    /// Head-of-line blocking (Windows CI run 48909522158: `terminal:list`
+    /// at the head of the desktop's queue, the Changes and Evidence panes
+    /// waiting behind it for 30 s and more while the broker answered no
+    /// one). The real broker is frozen with SIGSTOP: it accepts connections
+    /// at the socket but answers nothing. A `ListTerminals` that has to ask
+    /// it must neither hold the connection's later, store-only reads behind
+    /// it nor wait forever: the snapshot read sent after it is answered at
+    /// once, the listing is refused BROKER_UNAVAILABLE within its bound, and
+    /// once the broker runs again a listing succeeds on the same connection.
+    #[tokio::test]
+    async fn px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command() {
+        let (_repo, root) = workspace();
+        let dir = tempfile::tempdir().unwrap();
+        let core = CoreProcess::spawn(dir.path(), &[]);
+        let mut c = core.client().await;
+        let (session, g) = create_session(&mut c, 0x70).await;
+        let task = create_task(&mut c, &session, g, &root).await;
+        // The broker answers while it runs.
+        assert!(
+            list_terminals(&mut c, Some(&task))
+                .await
+                .terminals
+                .is_empty()
+        );
+        let mut s = pipelined(&core).await;
+
+        let frozen = Frozen::stop(broker_pid(dir.path()));
+        let listing = fresh();
+        let snapshot = fresh();
+        send(
+            &mut s,
+            envelope(
+                listing.clone(),
+                "ListTerminals",
+                ListTerminals { task_id: None }.encode_to_vec(),
+            ),
+        )
+        .await;
+        send(
+            &mut s,
+            envelope(
+                snapshot.clone(),
+                "GetSessionSnapshot",
+                GetSessionSnapshot {
+                    session_id: Some(session.clone()),
+                }
+                .encode_to_vec(),
+            ),
+        )
+        .await;
+        let started = std::time::Instant::now();
+        let first = tokio::time::timeout(Duration::from_secs(5), next_ack(&mut s))
+            .await
+            .expect("the snapshot read waited behind the listing on a silent broker");
+        assert_eq!(
+            first.command_id.as_ref(),
+            Some(&snapshot),
+            "the store-only read is answered first"
+        );
+        assert_eq!(
+            first.status,
+            modbit_protocol::v1::CommandStatus::Accepted as i32
+        );
+        let second = tokio::time::timeout(Duration::from_secs(20), next_ack(&mut s))
+            .await
+            .expect("the listing waited on a silent broker without bound");
+        assert_eq!(second.command_id.as_ref(), Some(&listing));
+        assert_eq!(
+            second.status,
+            modbit_protocol::v1::CommandStatus::Rejected as i32
+        );
+        assert_eq!(
+            second.error_code, "BROKER_UNAVAILABLE",
+            "{}",
+            second.error_message
+        );
+        assert!(
+            second.error_message.contains("did not answer"),
+            "the refusal names the wait: {}",
+            second.error_message
+        );
+        assert!(
+            started.elapsed() >= Duration::from_secs(5),
+            "refused by its bound, not at once"
+        );
+
+        // The broker runs again: the same connection lists again.
+        drop(frozen);
+        let again = fresh();
+        send(
+            &mut s,
+            envelope(
+                again.clone(),
+                "ListTerminals",
+                ListTerminals {
+                    task_id: Some(task.clone()),
+                }
+                .encode_to_vec(),
+            ),
+        )
+        .await;
+        let ack = tokio::time::timeout(Duration::from_secs(20), next_ack(&mut s))
+            .await
+            .expect("a listing after the broker resumed");
+        assert_eq!(ack.command_id.as_ref(), Some(&again));
+        assert_eq!(
+            ack.status,
+            modbit_protocol::v1::CommandStatus::Accepted as i32,
+            "{}: {}",
+            ack.error_code,
+            ack.error_message
+        );
+    }
 }

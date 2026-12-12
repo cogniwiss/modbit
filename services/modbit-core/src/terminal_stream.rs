@@ -218,6 +218,9 @@ pub(crate) async fn broker(core: &Core) -> Result<(ExecClient, u64), (&'static s
         .map_err(|e| ("BROKER_UNAVAILABLE", e.to_string()))
 }
 
+/// The longest `ListTerminals` waits for the broker, connecting included.
+pub(crate) const BROKER_ANSWER: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The broker's sessions.
 pub(crate) async fn sessions_of(
     client: &mut ExecClient,
@@ -256,13 +259,26 @@ pub(crate) async fn list_terminals(core: &Core, env: CommandEnvelope) -> Command
             None => return reject(cid, "BAD_PAYLOAD", "task_id must be 16 bytes"),
         },
     };
-    let (mut client, _) = match broker(core).await {
-        Ok(c) => c,
-        Err((code, msg)) => return reject(cid, code, msg),
-    };
-    let sessions = match sessions_of(&mut client).await {
-        Ok(s) => s,
-        Err((code, msg)) => return reject(cid, code, msg),
+    // One bound over the whole exchange (connect, ask, answer): a broker
+    // that answers nothing is refused by name, not waited on.
+    let asked = tokio::time::timeout(BROKER_ANSWER, async {
+        let (mut client, _) = broker(core).await?;
+        sessions_of(&mut client).await
+    })
+    .await;
+    let sessions = match asked {
+        Ok(Ok(s)) => s,
+        Ok(Err((code, msg))) => return reject(cid, code, msg),
+        Err(_) => {
+            return reject(
+                cid,
+                "BROKER_UNAVAILABLE",
+                format!(
+                    "the broker did not answer the listing in {}s",
+                    BROKER_ANSWER.as_secs()
+                ),
+            );
+        }
     };
     let now = now_ms();
     let mut terminals: Vec<wire::TerminalView> = sessions
