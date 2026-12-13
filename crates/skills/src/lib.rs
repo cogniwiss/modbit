@@ -20,6 +20,7 @@
 //! widens.
 
 pub mod evolution;
+pub mod harness;
 pub mod import;
 pub mod index;
 pub mod load;

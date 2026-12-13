@@ -7,7 +7,7 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2619,
+    "root_and_tooling": 2621,
     "docs_bytes": 2489843
   },
   "sections": [
@@ -6589,9 +6589,19 @@
       "sha256": "ab2041e9b6ae4bab1f7e05d75e7bf2496c4f5cfe1c5574d489309cceba74efc3"
     },
     {
+      "path": "evidence/m11/PX-230/TASK_CARD.md",
+      "bytes": 9405,
+      "sha256": "0fa560c94cb192b132fbe65eed9cc3377bb7bcab4e256f5155f22642cc7edd0a"
+    },
+    {
+      "path": "evidence/m11/PX-230/mutation-check-2026-12-11.txt",
+      "bytes": 7320,
+      "sha256": "7f01cbbc6cddefa1aec4c575edfc54e9dde9563f87e581f8fb79ed2393f50ffa"
+    },
+    {
       "path": "evidence/m11/PX-232/TASK_CARD.md",
-      "bytes": 12903,
-      "sha256": "3b4ebc0132128ad2590c809ba222b9592bd71a34a7b0b6f7116ed0a74e915636"
+      "bytes": 13817,
+      "sha256": "18ed1b258af3a7b6b0946c6712dcf8bf48f418ab1ce994fa3d56b15c3f391a68"
     },
     {
       "path": "evidence/m11/PX-232/mutation-check-2026-12-10.txt",

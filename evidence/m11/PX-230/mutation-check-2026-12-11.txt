@@ -1,0 +1,58 @@
+killed   surface widened: HarnessConfiguration accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: PromptTemplates accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: ToolSurface accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: ContextParameters accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: Specialists accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: SpecialistProfile accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: RepairParameters accepts an unknown entry | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   surface widened: a `policy` entry | harness::tests::an_entry_outside_the_surface_refuses_the_document, harness::tests::the_surface_is_exactly_the_closed_list
+killed   a profile may carry a version | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   a profile is not validated | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   the base is not validated | harness::tests::a_value_outside_its_bounds_refuses_the_document, harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   any tool's description may be written | harness::tests::an_entry_outside_the_surface_refuses_the_document
+killed   a description may state an effect | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   a template may drop its slots | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   a template may name another slot | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   control characters pass | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   bounds are not enforced | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   bounds have no ceiling | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   bounds have no floor | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   any schema version loads | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   a changed document passes as the built-in | harness::tests::a_value_outside_its_bounds_refuses_the_document
+killed   the digest is of the version label | harness::tests::a_document_is_its_entries_over_the_defaults_and_its_digest_names_all_of_it
+killed   slots are filled inside what filled a slot | harness::tests::a_slot_is_filled_once_and_what_fills_it_is_not_read_for_slots
+killed   a model's profile is ignored | harness::tests::a_document_is_its_entries_over_the_defaults_and_its_digest_names_all_of_it
+killed   a refused document falls back to the default | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+killed   an unknown ranking loads | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+killed   an unreadable file falls back | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+killed   a reviewer is tuned | harness_config::tests::a_reviewer_runs_under_the_built_in_configuration
+killed   a description loses the effect | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   the run does not name its digest | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names, qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it, qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the configuration is not kept | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names, qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it, qual_px_230_context_and_repair_parameters_reach_the_run, qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the prompt ignores the configuration | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   the prompt ignores the model's profile | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   the repair bounds are ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   descriptions are ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   the projection is ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   memory entry bound ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   keep tail ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   pre-turn bound ignored | qual_px_230_context_and_repair_parameters_reach_the_run
+killed   no-progress bound ignored | qual_px_230_context_and_repair_parameters_reach_the_run
+killed   outcomes keyed without the configuration | qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it
+killed   the built-in's outcomes rekeyed | harness_config::tests::outcomes_are_keyed_on_the_configuration  (the first text of this mutation did not compile; rewritten and run again)
+killed   a specialist's budget may be raised | harness_config::tests::a_tuned_specialist_is_only_ever_narrower
+killed   compaction percent ignored | compaction_model::tests::thresholds_follow_the_window_and_hold_a_floor
+killed   the default system text differs by a byte | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names, qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the default delegation rule differs | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names, qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the default task turn differs | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names, qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the system template is ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   the state heading is ignored | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   a mixed outcome is the first's | qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it
+killed   a published outcome is the publisher's | qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it
+killed   statistics ignore what earned an outcome | qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it
+killed   a resumed run does not say under what | qual_px_230_an_outcome_is_keyed_on_the_configuration_that_earned_it
+killed   a reviewer's run names the Core's | harness_config::tests::a_reviewer_runs_under_the_built_in_configuration
+killed   what says whom to trust may be written | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+killed   a search tells the built-in words | qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names
+killed   a refusal after the store is open | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+57 mutations; not killed: 0

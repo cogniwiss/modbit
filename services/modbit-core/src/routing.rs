@@ -280,7 +280,13 @@ pub(crate) async fn admit(
     let plan_id = plan.plan_id.clone();
     let plan_ref = modbit_domain::routing::plan_digest(&plan);
     let registry = crate::model_registry::for_task(core, &task);
-    let feasibility = feasibility_of(&store, registry.as_ref(), session_id, &plan);
+    let feasibility = feasibility_of(
+        &store,
+        registry.as_ref(),
+        session_id,
+        &plan,
+        crate::baseline::harness_version_on(core, &task),
+    );
     let bindings: Vec<String> = plan
         .slots
         .iter()
@@ -424,6 +430,7 @@ pub(crate) fn feasibility_of(
     registry: Option<&modbit_providers::registry::ModelRegistry>,
     session_id: modbit_domain::SessionId,
     plan: &modbit_domain::routing::ConditionalExecutionPlan,
+    harness: String,
 ) -> FeasibilityRecord {
     use modbit_providers::feasibility::{Candidate, LegEvidence, Thresholds, plan_quality, select};
     let Some(floor) = registry.and_then(|r| {
@@ -492,7 +499,7 @@ pub(crate) fn feasibility_of(
     let initial_key = initial.map(|s| modbit_bench_outcome_statistics::StatKey::Solver {
         model: s.model.clone(),
         skill: skill_set.clone(),
-        harness: crate::baseline::harness_version(),
+        harness,
     });
     let continuation_key = initial
         .zip(continuation)
@@ -830,7 +837,7 @@ pub(crate) fn compile_for_run(
         // REQ-EPR-007: the reviewer slot rides along whenever the policy can
         // require independent review and assurance can trigger it.
         include_reviewer: assurance_available,
-        harness: crate::baseline::harness_version(),
+        harness: crate::baseline::harness_version_on(core, task),
         policy_version: core.gateway.policy().version(),
         // The profiler is in shadow (REQ-EPR-003): it informs nothing yet, and
         // the plan says so rather than borrowing its version.

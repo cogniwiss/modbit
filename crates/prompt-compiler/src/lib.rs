@@ -23,6 +23,7 @@
 pub mod accounting;
 
 use modbit_providers::{ContentPart, Message, ModelPolicy, ModelRequest, Role, ToolProjection};
+use modbit_skills::harness::{Harness, PromptTemplates, RUNTIME_RULES_SLOT, fill};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -391,13 +392,10 @@ pub struct CompiledPrompt {
 /// a list of what the model may load, not instructions to follow.
 pub const SKILL_INDEX_PREFIX: &str = "\u{1}skill-index\u{1}";
 
-/// The delegation rule (REQ-PX-116), added to the system segment only when
-/// the turn offers `agent.spawn`.
-pub const DELEGATION_RULE: &str = "\nDelegation: work alone by default. Use `agent.spawn` only for a subtask that is independent of your next steps, writes files nothing else you are doing touches, and is large enough to repay a second agent; a child's budget is a slice of yours and its spend counts as yours.";
-
-/// The system/policy segment (stable across turns and tasks).
-pub const SYSTEM_SEGMENT: &str = "You are Modbit, a coding agent working inside a governed runtime.\n\
-Rules the runtime enforces (you cannot bypass them):\n\
+/// The rules the runtime enforces, stated to the model: the fixed part of the
+/// system segment. A harness configuration chooses the words around them and
+/// cannot drop or change them (REQ-PX-230).
+pub const RUNTIME_RULES: &str = "Rules the runtime enforces (you cannot bypass them):\n\
 1. Record a plan with `plan.update` before your first write; revise it with `plan.update` when scope changes.\n\
 2. Read a file (`fs.read`) before editing it; edits go through `change.apply` with the content hash you read.\n\
 3. Command and test failures are evidence, not the end of the turn: read the observation, fix, rerun.\n\
@@ -410,9 +408,17 @@ fn sha(s: &str) -> String {
     hex::encode(Sha256::digest(s.as_bytes()))
 }
 
-/// Compile one turn.
+/// Compile one turn under the configuration this build carries.
 #[must_use]
 pub fn compile(input: PromptInput) -> CompiledPrompt {
+    compile_with(input, &Harness::built_in().base().prompt)
+}
+
+/// Compile one turn with the templates of a harness configuration
+/// (REQ-PX-230). Segments, their order, their provenance and the labels that
+/// mark text as data are the compiler's; the templates are only words.
+#[must_use]
+pub fn compile_with(input: PromptInput, templates: &PromptTemplates) -> CompiledPrompt {
     let mut rules = if input.workspace_rules.is_empty() {
         "(no workspace rules)".to_owned()
     } else {
@@ -444,8 +450,8 @@ pub fn compile(input: PromptInput) -> CompiledPrompt {
     // REQ-PX-116: the rule to work alone rides with the tool that breaks it.
     let mut delegation_text = String::new();
     if input.tools.iter().any(|t| t.name == "agent.spawn") {
-        delegation_text.push_str(DELEGATION_RULE);
-        rules.push_str(DELEGATION_RULE);
+        delegation_text.push_str(&templates.delegation_rule);
+        rules.push_str(&templates.delegation_rule);
     }
     let epoch = input
         .compaction_summary
@@ -496,11 +502,11 @@ pub fn compile(input: PromptInput) -> CompiledPrompt {
             .collect::<Vec<_>>()
             .join("\n\n")
     };
-    let system = if input.surface_note.is_empty() {
-        SYSTEM_SEGMENT.to_owned()
-    } else {
-        format!("{SYSTEM_SEGMENT}\n\n{}", input.surface_note)
-    };
+    let mut system = fill(&templates.system, &[(RUNTIME_RULES_SLOT, RUNTIME_RULES)]);
+    if !input.surface_note.is_empty() {
+        system.push_str("\n\n");
+        system.push_str(&input.surface_note);
+    }
     // PX-113: engineering memory follows the same rule as retrieved context —
     // an item with no provenance is refused — and is rendered as labelled
     // data in the task turn, which is as stable as the task.
@@ -588,13 +594,17 @@ pub fn compile(input: PromptInput) -> CompiledPrompt {
             // new prefix; the per-turn state is the tail below, never here.
             let mut task_turn = Message::text(
                 Role::User,
-                format!(
-                    "Task goal: {}\n\nWorkspace root: {}\nExecution profile: {}{}",
-                    input.goal,
-                    input.workspace_root.as_deref().unwrap_or("(none)"),
-                    input.execution_profile,
-                    memory_segment,
-                ),
+                fill(
+                    &templates.task_turn,
+                    &[
+                        ("{goal}", &input.goal),
+                        (
+                            "{workspace_root}",
+                            input.workspace_root.as_deref().unwrap_or("(none)"),
+                        ),
+                        ("{execution_profile}", &input.execution_profile),
+                    ],
+                ) + &memory_segment,
             );
             task_turn.parts.extend(input.task_attachments);
             task_turn
@@ -617,7 +627,8 @@ pub fn compile(input: PromptInput) -> CompiledPrompt {
     // The volatile tail: the state that changes every turn, in the newest
     // user message and nowhere else, so it never invalidates the prefix.
     let mut tail = format!(
-        "Current run state (it changes every turn; the conversation above is the stable record):\nharness_state:\n{}",
+        "{}\nharness_state:\n{}",
+        templates.state_heading,
         serde_json::to_string(&state_view).unwrap_or_default()
     );
     if !ok.is_empty() {

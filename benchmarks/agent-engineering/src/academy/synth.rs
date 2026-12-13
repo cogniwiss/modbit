@@ -602,7 +602,9 @@ impl Lineage {
 
         // CI diagnosis: the pipeline fails for a reason that is not in the code.
         let broken = match CI_BREAKS[self.ci_break] {
-            "tests_dir" => self.pipeline("test", &["data/orders.txt"]),
+            // Not `test`: where there is no such directory, `unittest` imports
+            // the name, and `test` is Python's own test suite.
+            "tests_dir" => self.pipeline("test_suite", &["data/orders.txt"]),
             "smoke_no_file" => self.pipeline("tests", &[]),
             _ => self.pipeline("tests", &["data/order.txt"]),
         };
