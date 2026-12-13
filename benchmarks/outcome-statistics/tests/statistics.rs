@@ -206,6 +206,7 @@ fn baseline_outcomes_become_attributable_samples() {
         endpoint: "openai".into(),
         skills: vec![],
         effort: String::new(),
+        harness_version: String::new(),
     };
     let bundle = publish(
         "build-1",

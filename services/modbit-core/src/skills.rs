@@ -35,22 +35,19 @@ use crate::server::{Core, accept, error_code, id16, reject};
 /// Byte budget for one skill's injected instructions.
 pub const INSTRUCTION_BUDGET_BYTES: usize = 8 * 1024;
 
-/// The aggregate budget of the skill segment, in tokens: the injected
-/// bodies of selected skills and the index of the rest together
-/// (`MODBIT_SKILL_BUDGET_TOKENS` overrides it).
-pub const DEFAULT_BUDGET_TOKENS: u32 = 2_000;
-
 /// The share of the budget selected skills' bodies may take; the rest is
 /// kept for the index, so a body never crowds out discovery.
 const BODY_SHARE_PERCENT: u32 = 75;
 
-/// The segment's budget in tokens.
+/// The aggregate budget of the skill segment, in tokens — the injected
+/// bodies of selected skills and the index of the rest together: the harness
+/// configuration's, unless `MODBIT_SKILL_BUDGET_TOKENS` overrides it.
 #[must_use]
-pub fn budget_tokens() -> u32 {
+pub fn budget_tokens(harness: &modbit_skills::harness::ContextParameters) -> u32 {
     std::env::var("MODBIT_SKILL_BUDGET_TOKENS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(DEFAULT_BUDGET_TOKENS)
+        .unwrap_or(harness.skill_budget_tokens)
 }
 
 /// Where the System scope's skills are read from: `MODBIT_SYSTEM_SKILLS`,
@@ -476,6 +473,7 @@ impl RunSkills {
     /// revocation or an edit applies to the next request. A change of
     /// selection or index is recorded on the task. Sets whether the model
     /// has anything to load.
+    #[allow(clippy::too_many_arguments)]
     pub async fn turn(
         &mut self,
         core: &Arc<Core>,
@@ -484,6 +482,7 @@ impl RunSkills {
         actor: &Actor,
         state: &mut HarnessState,
         projection: &[String],
+        budget: u32,
     ) -> Vec<String> {
         let w = world(
             &core.data_dir,
@@ -500,7 +499,7 @@ impl RunSkills {
         }
         let active = crate::rules::active_paths(core, task, state).await;
         let c = choose_with(w, task, &self.explicit, &active, true);
-        let p = plan(&c, &active, projection, budget_tokens());
+        let p = plan(&c, &active, projection, budget);
         self.selected = c
             .selected
             .iter()
@@ -662,7 +661,7 @@ impl RunSkills {
                         .collect(),
                     omitted: p.index.omitted,
                     tokens: p.index.tokens,
-                    budget_tokens: budget_tokens(),
+                    budget_tokens: budget,
                     body_tokens: p.body_tokens,
                     index_hash: index_hash.clone(),
                     scores: p.scores.iter().map(|(n, s)| format!("{n}:{s}")).collect(),
@@ -1064,7 +1063,7 @@ pub(crate) async fn handle(
             };
             let w = world_of(&task);
             let problems = w.problems.clone();
-            let budget = budget_tokens();
+            let budget = budget_tokens(&core.harness.base().context);
             let mut skills: Vec<wire::SkillView> = Vec::new();
             let (plan_view, selected): (Option<Plan>, Vec<String>) = match &task {
                 Some(t) => {

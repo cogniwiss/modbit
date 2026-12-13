@@ -504,6 +504,24 @@ pub struct SandboxGatewayCustody {
     pub features: Vec<String>,
 }
 
+/// The tools this Core itself registers (not a connected server's).
+fn own_registry(external_reads: &Arc<modbit_mcp::ReadDeclarations>) -> Result<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    modbit_tools::direct::register_direct(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
+    modbit_tools::forge::register_forge(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
+    modbit_tools::browser::register_browser(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
+    modbit_tools::computer::register_computer(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
+    modbit_tools::handover::register_handover(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
+    modbit_tools::external::register_external(&mut registry, Arc::clone(external_reads))
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(registry)
+}
+
+/// The specifications of those tools, before any host is started.
+pub(crate) fn own_specs() -> Result<Vec<ToolSpec>> {
+    Ok(own_registry(&Arc::new(modbit_mcp::ReadDeclarations::new()))?.specs())
+}
+
 impl ToolHost {
     /// The last page compiled for `session`, as an object the log can point
     /// at (PX-122): what a restarted Core restores the known-state map from.
@@ -561,21 +579,11 @@ impl ToolHost {
         browser: Arc<dyn modbit_browser::BrowserPort>,
         gateway: modbit_providers::ProviderGateway,
     ) -> Result<Self> {
-        let mut registry = ToolRegistry::new();
-        modbit_tools::direct::register_direct(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
-        modbit_tools::forge::register_forge(&mut registry).map_err(|e| anyhow::anyhow!("{e}"))?;
-        modbit_tools::browser::register_browser(&mut registry)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        modbit_tools::computer::register_computer(&mut registry)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        modbit_tools::handover::register_handover(&mut registry)
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
         // M9.4: the read declarations the host publishes are shared with the
         // registered `external.call`, so the effect class it presents to the
         // kernel is always the host's current judgement.
         let external_reads = Arc::new(modbit_mcp::ReadDeclarations::new());
-        modbit_tools::external::register_external(&mut registry, Arc::clone(&external_reads))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let registry = own_registry(&external_reads)?;
         let mcp = Arc::new(crate::mcp::McpHub::from_env(
             external_reads,
             Arc::clone(gateway.broker()),
