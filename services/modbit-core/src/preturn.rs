@@ -47,10 +47,14 @@ const NAMED_PATH_CAP: usize = 8;
 /// Hits the planner may return for the pack.
 const MAX_HITS: usize = 24;
 /// The pack budget when the model's window is unknown.
+#[cfg(test)]
 const DEFAULT_BUDGET: u32 = 4_000;
-/// The pack's share of the model window, as a divisor, and its bounds.
+/// The pack's share of the model window, as a divisor; its bounds are the
+/// harness configuration's, and these are the built-in ones.
 const WINDOW_DIVISOR: u32 = 40;
+#[cfg(test)]
 const MIN_BUDGET: u32 = 1_500;
+#[cfg(test)]
 const MAX_BUDGET: u32 = 6_000;
 /// How long the loop waits for the pack before it goes on without one.
 const DEFAULT_DEADLINE_MS: u64 = 15_000;
@@ -58,7 +62,10 @@ const DEFAULT_DEADLINE_MS: u64 = 15_000;
 /// The pre-turn pack's token budget for a model with `window` tokens of
 /// context (`None` = the catalog does not know it).
 #[must_use]
-pub(crate) fn pack_budget(window: Option<u32>) -> u32 {
+pub(crate) fn pack_budget(
+    window: Option<u32>,
+    harness: &modbit_skills::harness::ContextParameters,
+) -> u32 {
     if let Some(v) = std::env::var("MODBIT_PRETURN_PACK_TOKENS")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
@@ -66,9 +73,11 @@ pub(crate) fn pack_budget(window: Option<u32>) -> u32 {
     {
         return v;
     }
-    window.filter(|w| *w > 0).map_or(DEFAULT_BUDGET, |w| {
-        (w / WINDOW_DIVISOR).clamp(MIN_BUDGET, MAX_BUDGET)
-    })
+    window
+        .filter(|w| *w > 0)
+        .map_or(harness.preturn_default_tokens, |w| {
+            (w / WINDOW_DIVISOR).clamp(harness.preturn_min_tokens, harness.preturn_max_tokens)
+        })
 }
 
 /// Whether the step is switched off for this Core (a deployment that wants
@@ -215,6 +224,7 @@ impl PreTurn {
         lt: Lineage,
         actor: &Actor,
         window: Option<u32>,
+        harness: &modbit_skills::harness::ContextParameters,
     ) {
         let trigger = if !self.seeded {
             "TASK_START"
@@ -235,7 +245,7 @@ impl PreTurn {
             Some(s) => format!("{}\n{s}", task.goal_text),
             None => task.goal_text.clone(),
         };
-        let budget = pack_budget(window);
+        let budget = pack_budget(window, harness);
         let job = tokio::spawn(seed_pack(
             Arc::clone(core),
             task.clone(),
@@ -434,11 +444,21 @@ mod tests {
 
     #[test]
     fn the_budget_follows_the_window_inside_its_bounds() {
-        assert_eq!(pack_budget(None), DEFAULT_BUDGET);
-        assert_eq!(pack_budget(Some(0)), DEFAULT_BUDGET);
-        assert_eq!(pack_budget(Some(32_000)), MIN_BUDGET);
-        assert_eq!(pack_budget(Some(200_000)), 5_000);
-        assert_eq!(pack_budget(Some(2_000_000)), MAX_BUDGET);
+        let harness = &modbit_skills::harness::Harness::built_in().base().context;
+        assert_eq!(pack_budget(None, harness), DEFAULT_BUDGET);
+        assert_eq!(pack_budget(Some(0), harness), DEFAULT_BUDGET);
+        assert_eq!(pack_budget(Some(32_000), harness), MIN_BUDGET);
+        assert_eq!(pack_budget(Some(200_000), harness), 5_000);
+        assert_eq!(pack_budget(Some(2_000_000), harness), MAX_BUDGET);
+        let tuned = &modbit_skills::harness::ContextParameters {
+            preturn_default_tokens: 300,
+            preturn_min_tokens: 200,
+            preturn_max_tokens: 400,
+            ..harness.clone()
+        };
+        assert_eq!(pack_budget(None, tuned), 300);
+        assert_eq!(pack_budget(Some(4_000), tuned), 200);
+        assert_eq!(pack_budget(Some(2_000_000), tuned), 400);
     }
 
     #[test]

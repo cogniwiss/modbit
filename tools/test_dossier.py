@@ -844,7 +844,7 @@ class DossierTests(unittest.TestCase):
             self.assertEqual(nodes[pid]["milestone"], "M11", pid)
             self.assertEqual(nodes[pid]["release"], "RELEASE_ONE", pid)
             # rows whose delivery has begun walk the lifecycle; every other row is still as it was adopted
-            if n in (220, 223, 232, 236):
+            if n in (220, 223, 230, 232, 236):
                 self.assertIn(nodes[pid]["status"], ("NOT_STARTED", "AUDITING", "IMPLEMENTING", "WIRED", "REAL_TESTING", "E2E_PROVEN", "COMPLETE", "BLOCKED"), pid)
             else:
                 self.assertEqual(nodes[pid]["status"], "NOT_STARTED", pid)

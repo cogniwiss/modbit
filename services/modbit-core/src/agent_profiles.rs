@@ -12,6 +12,7 @@ use modbit_domain::agent_profile::{AgentProfile, ProfileError, parse_profile};
 use modbit_domain::mode::TaskMode;
 use modbit_domain::task::Task;
 use modbit_domain::toolcall::EffectClass;
+use modbit_skills::harness::Specialists;
 
 use crate::server::Core;
 
@@ -158,7 +159,11 @@ pub fn roots(core: &Core, task: &Task) -> Vec<PathBuf> {
 /// # Errors
 /// The file is unreadable or invalid (a profile on disk is re-validated on
 /// every load: nothing edited in place widens anything).
-pub fn load(roots: &[PathBuf], name: &str) -> Result<Option<AgentProfile>, ProfileError> {
+pub fn load(
+    roots: &[PathBuf],
+    name: &str,
+    tuned: &Specialists,
+) -> Result<Option<AgentProfile>, ProfileError> {
     if !name
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -169,7 +174,17 @@ pub fn load(roots: &[PathBuf], name: &str) -> Result<Option<AgentProfile>, Profi
         });
     }
     // A built-in profile is reserved: no file shadows it.
-    if let Some(p) = builtin(name) {
+    if let Some(mut p) = builtin(name) {
+        // REQ-PX-230: a harness configuration may add guidance after the
+        // profile's own instructions and lower its budget; the tools, the
+        // ceiling and the instructions themselves stay.
+        let t = &tuned.computer_use;
+        if !t.guidance.is_empty() {
+            p.context.push_str("\n\n");
+            p.context.push_str(&t.guidance);
+        }
+        p.max_turns = p.max_turns.min(t.max_turns);
+        p.max_tool_calls = p.max_tool_calls.min(t.max_tool_calls);
         return Ok(Some(p));
     }
     for r in roots {

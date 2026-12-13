@@ -116,6 +116,9 @@ export const composerCss = `
 .cmp-menu { position: absolute; z-index: var(--mb-z-popover); left: 0; right: 0; bottom: calc(100% + 8px); max-height: 300px; overflow: auto; background: var(--mb-color-raised); color: var(--mb-color-text); border: 1px solid var(--mb-color-border-control); border-radius: var(--radius-xl); box-shadow: var(--mb-elevation-2); padding: var(--mb-space-1); }
 .cmp-slash { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: var(--mb-space-2); }
 .cmp-list { list-style: none; margin: 0; padding: 0; }
+/* The menu is anchored at its bottom and the detail beside the list changes height with the active row: the list keeps to that
+   bottom edge, so moving onto a row never moves the rows (a click aimed at one landed 186 px off). */
+.cmp-slash > .cmp-list { align-self: end; }
 .cmp-group { font-size: var(--mb-type-caption-size); font-weight: 600; color: var(--mb-color-text-muted); padding: var(--mb-space-1) var(--mb-space-2) 0; }
 .cmp-divider { height: 1px; margin: var(--mb-space-1) 0; background: var(--mb-color-border); }
 .cmp-option { display: flex; align-items: center; gap: var(--mb-space-2); min-height: 28px; padding: 0 var(--mb-space-2); border-radius: var(--radius-md); cursor: pointer; font-size: var(--mb-type-chrome-size); }

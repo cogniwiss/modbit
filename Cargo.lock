@@ -2553,6 +2553,7 @@ dependencies = [
  "hex",
  "modbit-domain",
  "modbit-providers",
+ "modbit-skills",
  "serde",
  "serde_json",
  "sha2",

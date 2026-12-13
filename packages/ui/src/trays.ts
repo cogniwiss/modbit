@@ -77,6 +77,17 @@ export class TrayStore<B = unknown> {
     this.publish();
   }
 
+  /**
+   * Replaces a tray that is still shown, by id, and does nothing once it is gone: for an owner keeping a docked tray current.
+   * Unlike `present` it never brings back a tray the person dismissed, even when the refresh was decided before the dismiss.
+   */
+  refresh(def: TrayDef<B>): void {
+    const i = this.trays.findIndex((t) => t.id === def.id);
+    if (i < 0) return;
+    this.trays[i] = def;
+    this.publish();
+  }
+
   /** Resolves or dismisses a tray; the next best one becomes active. */
   dismiss(id: string): void {
     const i = this.trays.findIndex((t) => t.id === id);

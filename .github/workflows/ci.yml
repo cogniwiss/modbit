@@ -12,9 +12,46 @@ on:
   push:
     branches: [main]
   pull_request:
+    # ready_for_review: a draft's pushes start nothing (every job below is
+    # skipped for a draft), so marking it ready is what starts its run.
+    # converted_to_draft: the all-skipped run it starts cancels one still in flight.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
+
+# Cost controls (2026-12-13 audit: $416 gross in three days, 64% of it macOS;
+# a green run is about $10). None of them removes a platform from a run that
+# passes: CI_COMPATIBLE still means every job ran and passed on all three.
+#
+# 1. A new push to a pull request cancels the run of its previous head: that
+#    run's result can no longer gate the merge (15 superseded PR runs cost
+#    $136). Pushes to main are never cancelled; every main commit keeps its
+#    own run as evidence.
+# 2. A draft pull request runs no suite: its jobs are skipped and the summary
+#    reports NOT CI_COMPATIBLE. Push work in progress as a draft and mark it
+#    ready once the local checks pass; that starts the one run. Merge only on
+#    a successful "CI_COMPATIBLE summary" for the head commit, never on "no
+#    failing checks": a skipped check is not a pass.
+# 3. On a pull request the cheap Linux gates (dossier, locked-files,
+#    supply-chain; about 5 minutes, up to 12 with a cold cache, $0.10) run
+#    first and the expensive jobs need them. While main was red on two of
+#    these gates (2026-12-11 to 12-13) ten runs still spent $131 on macOS and
+#    Windows suites whose run had already failed. A skipped job fails the
+#    summary (tools/ci_label.py), as a failed gate should. A push to main
+#    waits for the gates but runs every suite whatever they say: each main
+#    commit keeps its own platform results. node and protocol-roundtrip are
+#    not gated (under $0.05 a run).
+# 4. Only main saves a Rust build cache (also from a failed job: the build is
+#    still good); pull requests restore main's. Per-PR copies of the same
+#    cache had pushed the repository over its 10 GB limit (11.19 GB, one
+#    914 MB entry stored 7 times), main's entries were evicted, and Windows
+#    jobs cold-built for 10-20 extra minutes.
+# Re-run only a pull request's newest run: an older one joins the same group
+# and cancels it.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,11 +61,16 @@ env:
 jobs:
   rust:
     name: rust CI_COMPATIBLE (${{ matrix.os }})
+    needs: [dossier, locked-files, supply-chain]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.event_name == 'push' || (needs.dossier.result == 'success' && needs.locked-files.result == 'success' && needs.supply-chain.result == 'success')) }}
     runs-on: ${{ matrix.os }}
-    # The Windows test step alone takes 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
+    # Ubuntu: 110 since 2026-12-11; its test step took 63-64 minutes (tests/widened.rs alone 506-547 s, on main too)
+    # and the job was cancelled at 75 after every test passed.
+    # Windows: 210 since the test step runs every file (--no-fail-fast); on 2026-12-11 it had passed 122 minutes unfinished.
+    # The Windows test step alone took 67-73 minutes (ConPTY, process spawn and file I/O are slow there); at 75 it was
     # cancelled on main and on PR runs with every visible test passing. macOS has grown to 67-74 minutes (main and PR runs
-    # on 2026-11-23) and was cancelled at 75 mid-suite with nothing failing, so it gets 110. Ubuntu finishes well inside 75.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 150 || matrix.os == 'macos-latest' && 110 || 75 }}
+    # on 2026-11-23) and was cancelled at 75 mid-suite with nothing failing, so it gets 110.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 210 || matrix.os == 'macos-latest' && 110 || 110 }}
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +98,9 @@ jobs:
           df -h /
           sudo du -xsh /usr/share/* /usr/local/* /opt/* 2>/dev/null | sort -rh | head -12
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 (reads packageManager)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -78,7 +123,8 @@ jobs:
         # DR-PX-2026-10-21-015; its result is kept for comparison with the quiet re-run below.
         env:
           MODBIT_PERF_OUT: ${{ runner.temp }}/perf-in-suite
-        run: cargo test --workspace --locked
+        # --no-fail-fast: one run reports every failing test file, not the first.
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Record the PX-041 Core-share latency distribution (DR-PX-2026-10-21-015) - recorded on every runner, asserted only on the reference profile
         if: ${{ !cancelled() }}
         env:
@@ -120,6 +166,8 @@ jobs:
 
   cloud:
     name: cloud CI_COMPATIBLE (ubuntu-latest, real Postgres and S3-compatible storage)
+    needs: [dossier, locked-files, supply-chain]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.event_name == 'push' || (needs.dossier.result == 'success' && needs.locked-files.result == 'success' && needs.supply-chain.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -141,6 +189,9 @@ jobs:
           df -h /
           sudo du -xsh /usr/share/* /usr/local/* /opt/* 2>/dev/null | sort -rh | head -12
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Start Postgres 16 and SeaweedFS S3 (docs/24 — Postgres and S3-compatible object storage)
         # The public MinIO images (quay.io/minio, minio/* on Docker Hub) were
         # withdrawn from anonymous pull; SeaweedFS's S3 gateway, pinned by
@@ -233,6 +284,7 @@ jobs:
 
   node:
     name: node CI_COMPATIBLE (${{ matrix.os }})
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
@@ -255,8 +307,12 @@ jobs:
 
   desktop-e2e:
     name: desktop E2E — real Electron app against real modbit-core (${{ matrix.os }})
+    needs: [dossier, locked-files, supply-chain]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.event_name == 'push' || (needs.dossier.result == 'success' && needs.locked-files.result == 'success' && needs.supply-chain.result == 'success')) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    # Windows runs the suite in about 75 minutes on a good day (69 on
+    # 2026-12-03) and was cut off, every test passing, at the 75-minute mark.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 120 || 75 }}
     strategy:
       fail-fast: false
       matrix:
@@ -266,6 +322,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 (reads packageManager)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -323,6 +382,8 @@ jobs:
 
   desktop-packaged:
     name: packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (${{ matrix.os }})
+    needs: [dossier, locked-files, supply-chain]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.event_name == 'push' || (needs.dossier.result == 'success' && needs.locked-files.result == 'success' && needs.supply-chain.result == 'success')) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
@@ -341,6 +402,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 (reads packageManager)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -380,6 +444,8 @@ jobs:
 
   release-sbom:
     name: release supply chain — SBOMs, license gate, npm audit, reproducible build (M10.2, docs/70)
+    needs: [dossier, locked-files, supply-chain]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.event_name == 'push' || (needs.dossier.result == 'success' && needs.locked-files.result == 'success' && needs.supply-chain.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -387,6 +453,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 (reads packageManager)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -442,6 +511,7 @@ jobs:
 
   protocol-roundtrip:
     name: protocol Rust<->TS round trip and generated-code freshness (M0.3)
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
@@ -449,6 +519,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4 (reads packageManager)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -470,8 +543,9 @@ jobs:
 
   locked-files:
     name: locked architecture files require a Decision Record (DR-M0-002)
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -479,6 +553,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Check every commit in range for locked-path changes without an accepted Decision Record trailer
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -486,8 +563,9 @@ jobs:
 
   dossier:
     name: dossier integrity
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -509,6 +587,7 @@ jobs:
 
   supply-chain:
     name: supply chain (advisories, licenses, unused crates; PX-167)
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -516,6 +595,9 @@ jobs:
       - name: Install pinned Rust toolchain (rust-toolchain.toml)
         run: rustup show
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Install cargo-deny and cargo-machete
         run: cargo install cargo-deny@0.20.2 cargo-machete@0.9.2 --locked
       - name: Advisories, yanked crates, licenses, bans and sources (deny.toml)
@@ -532,7 +614,10 @@ jobs:
     needs: [rust, node, cloud, desktop-e2e, desktop-packaged, release-sbom, protocol-roundtrip, locked-files, dossier, supply-chain]
     # Runs whatever happened upstream, so a failed platform suite is named
     # here and fails this job too — the label is earned, never assumed.
-    if: always()
+    # It runs for a draft too: every job is then skipped, so the draft shows
+    # NOT CI_COMPATIBLE rather than a row of skipped checks that reads as green.
+    # A superseded (cancelled) pull-request run gets no summary; its head is dead.
+    if: ${{ always() && !(github.event_name == 'pull_request' && cancelled()) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

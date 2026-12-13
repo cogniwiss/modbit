@@ -205,11 +205,36 @@ fn clip(text: &str, max_bytes: usize) -> (String, bool) {
     )
 }
 
-/// Pack ranked candidates under `token_budget`: best score first (ties by
-/// id, so the pack is deterministic), each entry clipped to
-/// [`MAX_ENTRY_TOKENS`], until the budget or [`MAX_ENTRIES`] is spent.
+/// What bounds a memory pack (REQ-PX-230: a harness configuration's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryLimits {
+    /// The segment's budget, in tokens.
+    pub budget_tokens: u32,
+    /// The most entries.
+    pub max_entries: usize,
+    /// The most tokens of one entry.
+    pub max_entry_tokens: u32,
+}
+
+/// Pack ranked candidates under `token_budget` and the built-in entry bounds.
 #[must_use]
 pub fn pack_memory(candidates: &[MemoryCandidate], token_budget: u32) -> MemoryPack {
+    pack_memory_within(
+        candidates,
+        MemoryLimits {
+            budget_tokens: token_budget,
+            max_entries: MAX_ENTRIES,
+            max_entry_tokens: MAX_ENTRY_TOKENS,
+        },
+    )
+}
+
+/// Pack ranked candidates under `limits`: best score first (ties by id, so
+/// the pack is deterministic), each entry clipped to its own bound, until the
+/// budget or the number of entries is spent.
+#[must_use]
+pub fn pack_memory_within(candidates: &[MemoryCandidate], limits: MemoryLimits) -> MemoryPack {
+    let token_budget = limits.budget_tokens;
     let mut order: Vec<&MemoryCandidate> = candidates.iter().collect();
     order.sort_by(|a, b| {
         b.score
@@ -227,12 +252,16 @@ pub fn pack_memory(candidates: &[MemoryCandidate], token_budget: u32) -> MemoryP
         let header_tokens = estimate_tokens(&header);
         // Room for the clip marker (`[+N bytes clipped]`) inside the entry
         // budget.
-        let body_budget = ((MAX_ENTRY_TOKENS.saturating_sub(header_tokens).max(16) as usize) * 4)
-            .saturating_sub(28)
-            .max(32);
+        let body_budget = ((limits
+            .max_entry_tokens
+            .saturating_sub(header_tokens)
+            .max(16) as usize)
+            * 4)
+        .saturating_sub(28)
+        .max(32);
         let (text, clipped) = clip(&c.content, body_budget);
         let cost = header_tokens + estimate_tokens(&text) + 1;
-        if entries.len() >= MAX_ENTRIES || used + cost > token_budget {
+        if entries.len() >= limits.max_entries || used + cost > token_budget {
             omitted_count += 1;
             omitted_tokens = omitted_tokens.saturating_add(cost);
             if omitted_ids.len() < 50 {

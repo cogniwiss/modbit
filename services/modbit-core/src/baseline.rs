@@ -31,9 +31,32 @@ pub(crate) fn build_digest() -> String {
 /// context configuration its runs compile under, so statistics gathered at
 /// one context budget never qualify a run at another.
 #[must_use]
-pub(crate) fn harness_version() -> String {
+pub(crate) fn harness_version(core: &Core) -> String {
+    harness_version_of(&core.harness)
+}
+
+pub(crate) fn harness_version_of(harness: &modbit_skills::harness::Harness) -> String {
+    harness_version_for(harness.digest())
+}
+
+/// The version one task's runs execute under, which is what its outcome is
+/// keyed on: a reviewer's is the built-in configuration's.
+pub(crate) fn harness_version_on(core: &Core, task: &modbit_domain::task::Task) -> String {
+    harness_version_for(core.harness_digest_for(task))
+}
+
+/// The version of the harness whose configuration has this digest.
+fn harness_version_for(digest: &str) -> String {
+    // The built-in configuration is what the build digest already names; any
+    // other is a different harness, and what it earned is its own
+    // (REQ-PX-230).
+    let configuration = if digest == modbit_skills::harness::Harness::built_in().digest() {
+        String::new()
+    } else {
+        format!(" harness={digest}")
+    };
     modbit_observability::baseline::digest_of(&format!(
-        "{} ctx={}",
+        "{} ctx={}{configuration}",
         build_digest(),
         crate::runtime::compaction_budget()
     ))
@@ -58,6 +81,18 @@ pub(crate) fn environment_digest() -> String {
         parts.push(out);
     }
     modbit_observability::baseline::digest_of(&parts.join("\n"))
+}
+
+/// The version a task's outcome is keyed on when it is not the one in force
+/// on this Core (REQ-PX-230), from the digests its runs named. An outcome
+/// more than one configuration had a part in is none of theirs.
+fn earned_under(digests: &std::collections::BTreeSet<String>, in_force: &str) -> String {
+    let mut versions = digests.iter().map(|d| harness_version_for(d));
+    match (versions.next(), versions.next()) {
+        (Some(only), None) if only != in_force => only,
+        (Some(a), Some(b)) => modbit_observability::baseline::digest_of(&format!("mixed {a} {b}")),
+        _ => String::new(),
+    }
 }
 
 /// Assemble the session's baseline from the log.
@@ -104,6 +139,7 @@ pub(crate) async fn assemble(
                 endpoint: String::new(),
                 skills: vec![],
                 effort: String::new(),
+                harness_version: String::new(),
             };
             let (mut first, mut last) = (i64::MAX, 0_i64);
             let mut model_started: Option<i64> = None;
@@ -113,6 +149,7 @@ pub(crate) async fn assemble(
             let mut checks: std::collections::HashMap<String, bool> =
                 std::collections::HashMap::new();
             let mut completion_status = String::new();
+            let mut harnesses = std::collections::BTreeSet::new();
             for e in &events {
                 if e.envelope.task_id != Some(task_id) {
                     continue;
@@ -144,6 +181,18 @@ pub(crate) async fn assemble(
                             }
                             last_key = Some(k.to_owned());
                         }
+                    }
+                    // REQ-PX-230: what its runs executed under. A run from
+                    // before that was recorded ran under the built-in.
+                    "RunCreated" | "RunResumed" => {
+                        let built_in = modbit_skills::harness::Harness::built_in().digest();
+                        match p["harness_digest"].as_str().filter(|d| !d.is_empty()) {
+                            Some(d) => harnesses.insert(d.to_owned()),
+                            None if e.envelope.event_type == "RunCreated" => {
+                                harnesses.insert(built_in.to_owned())
+                            }
+                            None => false,
+                        };
                     }
                     // EPR-013: the skills it ran with, as selected.
                     "SkillSelected" => {
@@ -239,6 +288,7 @@ pub(crate) async fn assemble(
             if last > first {
                 o.wall_ms = u64::try_from(last - first).unwrap_or(0);
             }
+            o.harness_version = earned_under(&harnesses, &harness_version(core));
             tasks.push(o);
         }
     }
@@ -250,7 +300,7 @@ pub(crate) async fn assemble(
             modbit_domain::Timestamp::now().0,
             tasks,
         ),
-        &harness_version(),
+        &harness_version(core),
     )
 }
 
@@ -270,5 +320,27 @@ pub(crate) fn published(
         build_digest: bundle.build_digest.clone(),
         environment_digest: bundle.environment_digest.clone(),
         offset,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An outcome is keyed on the configuration it was earned under, not on
+    /// the one the Core runs when the bundle is published.
+    #[test]
+    fn an_outcome_is_keyed_on_what_earned_it() {
+        let built_in = modbit_skills::harness::Harness::built_in().digest();
+        let here = harness_version_for(built_in);
+        let under = |d: &[&str], in_force: &str| {
+            earned_under(&d.iter().map(|d| (*d).to_owned()).collect(), in_force)
+        };
+        assert_eq!(under(&[], &here), "");
+        assert_eq!(under(&[built_in], &here), "");
+        assert_eq!(under(&["b"], &here), harness_version_for("b"));
+        assert_eq!(under(&[built_in], &harness_version_for("b")), here);
+        let mixed = under(&[built_in, "b"], &here);
+        assert!(!mixed.is_empty() && mixed != here && mixed != harness_version_for("b"));
     }
 }
