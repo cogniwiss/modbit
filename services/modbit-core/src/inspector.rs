@@ -70,7 +70,13 @@ pub(crate) async fn view(core: &Core, task_id: TaskId) -> wire::ContextInspector
     // under, else what the routed model's window gives now.
     v.compaction_thresholds = task_log.last_started.or_else(|| {
         let (endpoint, model) = economy.last_route.as_ref()?;
-        let th = crate::compaction_model::thresholds(core, endpoint, model, 0);
+        let th = crate::compaction_model::thresholds(
+            core,
+            &core.harness.for_model(model).context,
+            endpoint,
+            model,
+            0,
+        );
         Some(wire::CompactionThresholdView {
             context_window_tokens: th.window,
             hard_budget_tokens: th.hard,

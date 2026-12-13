@@ -64,6 +64,7 @@ mod gate;
 mod git_state;
 mod gui_evidence;
 mod handoff;
+mod harness_config;
 mod hooks;
 mod hunks;
 mod index_host;

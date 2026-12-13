@@ -8,7 +8,7 @@
 //! repository's root commits, so a fork or a second copy of one repository
 //! is one lineage and cannot be in two splits.
 
-// PX-168 lint policy: this file spawns processes; new ones need review.
+// PX-168 lint policy: this file runs Git in a checked-out input; new spawns need review.
 #![allow(clippy::disallowed_methods)]
 
 use std::collections::BTreeMap;
@@ -180,7 +180,7 @@ fn open(input: &PublicInput, checkout: &Path) -> Result<(String, Vec<String>), R
         git(checkout, &["status", "--porcelain", "--untracked-files=no"]).map_err(&mismatch)?;
     if !dirty.trim().is_empty() {
         return Err(mismatch(
-            "a tracked file differs from the pinned commit".to_owned(),
+            "a tracked file differs from the pinned commit (converted line endings count: clone with core.autocrlf=false)".to_owned(),
         ));
     }
     let mut roots: Vec<String> = git(checkout, &["rev-list", "--max-parents=0", "HEAD"])

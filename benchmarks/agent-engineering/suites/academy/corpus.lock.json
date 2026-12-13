@@ -1,9 +1,9 @@
 {
-  "generator": "academy-corpus/1",
+  "generator": "academy-corpus/2",
   "seed": 232,
   "inputs_digest": "5050f522fc8af13daf3aea97a4a8094a764800da2639f00a3015ce482af50acf",
   "tasks": 110,
   "lineages": 10,
-  "holdout_digest": "7c205143151b323bd145e2d59dfb6d8802f87a586f9c8105b200576c8cb74c78",
-  "corpus_digest": "a969d0dfc3d5f2603e24cf734d2104aab89bc233ce68b13d35aa9dc0020b27f9"
+  "holdout_digest": "f41309c4ce9edee822e73626c0c3e8656944cf811714963790f0d5658e5b5d18",
+  "corpus_digest": "e11c8a12cf76942751eed307f58b835fe00a15c4f9834f0a30b2955ca3b6638f"
 }

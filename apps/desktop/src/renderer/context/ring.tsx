@@ -8,7 +8,7 @@
  * summary shows.
  */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, useTrayStore, type TrayStore } from "@modbit/ui";
+import { Button, useTrayStore, type TrayDef, type TrayStore } from "@modbit/ui";
 import type { ReactNode } from "react";
 import type { AccountingInfo } from "../../shared/control-types.ts";
 import type { TaskEconomicsSummary } from "../../preload/preload.ts";
@@ -246,11 +246,14 @@ export function ContextTrayHost({ taskId, accounting, economics, onOpenInspector
     setSetting(s);
     saveUsageSetting(s);
   }, []);
-  const present = useCallback(() => trays.present({ id: TRAY_ID, tone: "info", title: `Context: ${ringLabel(accounting)}`, priority: 10, body: <ContextBreakdown accounting={accounting} economics={economics} setting={setting} onSetting={set} onOpenInspector={onOpenInspector} /> }), [trays, accounting, economics, setting, set, onOpenInspector]);
-  // While the tray is docked it follows the numbers.
+  const def = useCallback((): TrayDef<ReactNode> => ({ id: TRAY_ID, tone: "info", title: `Context: ${ringLabel(accounting)}`, priority: 10, body: <ContextBreakdown accounting={accounting} economics={economics} setting={setting} onSetting={set} onOpenInspector={onOpenInspector} /> }), [accounting, economics, setting, set, onOpenInspector]);
+  const present = useCallback(() => trays.present(def()), [trays, def]);
+  // While the tray is docked it follows the numbers. A refresh, not a present: this effect can run after a dismiss that landed
+  // between its render and itself (a background reload's commit, then the click), and `open` here is that render's, so a
+  // present would bring the dismissed tray straight back (seen on hosted Windows, PX-060).
   useEffect(() => {
-    if (open) present();
-  }, [open, present]);
+    if (open) trays.refresh(def());
+  }, [open, trays, def]);
   useEffect(() => {
     docks.set(trays, present);
     return () => {

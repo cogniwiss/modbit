@@ -3070,7 +3070,7 @@ fn retain_perf(row: &str, result: &serde_json::Value) {
 
 /// QUAL-PX-041, the Core's share of the budget "event timestamp to render is at
 /// most 100 ms at p95": a real Core process and a real client on its socket, the
-/// scripted provider speaking 230 pieces 60 ms apart. For every delta the client
+/// scripted provider speaking 300 pieces 60 ms apart. For every delta the client
 /// received, three intervals are recorded (n >= 150): the model handing the piece
 /// to the socket to the Core's event timestamp (the Core's coalescing and append),
 /// the Core's event timestamp to the client having it (store, subscription, socket),
@@ -3086,7 +3086,7 @@ fn retain_perf(row: &str, result: &serde_json::Value) {
 #[tokio::test]
 async fn perf_px_041_delta_latency_from_the_models_piece_to_the_client_is_a_recorded_distribution()
 {
-    const PIECES: usize = 230;
+    const PIECES: usize = 300;
     let words: Vec<String> = (0..PIECES * 5).map(|i| format!("w{i:05}")).collect();
     let chunks: Vec<String> = words
         .chunks(5)
@@ -3158,7 +3158,7 @@ async fn perf_px_041_delta_latency_from_the_models_piece_to_the_client_is_a_reco
         },
         "method": {
             "core": "debug build of modbit-core (the CI profile)",
-            "provider": "scripted OpenAI-compatible SSE endpoint, 230 pieces of 5 words, 60 ms apart (longer than the 50 ms coalescing window)",
+            "provider": "scripted OpenAI-compatible SSE endpoint, 300 pieces of 5 words, 60 ms apart (longer than the 50 ms coalescing window)",
             "profile": perf_profile(),
             "enforced": perf_enforced(),
             "clock": "one host's wall clock for the model, the Core and the client",
@@ -3175,7 +3175,9 @@ async fn perf_px_041_delta_latency_from_the_models_piece_to_the_client_is_a_reco
     retain_perf("px041-core-stream", &result);
     // Pieces that reach the Core inside one 50 ms coalescing window become one
     // delta; a loaded host (the Windows runner) stretches a 60 ms gap often
-    // enough to merge a few dozen of the 230. 150 is still a distribution.
+    // enough to merge a third of them (149 of 230 survived once on hosted
+    // Windows), so 300 pieces keep the 150 floor clear of that load. 150 is
+    // still a distribution.
     assert!(
         deltas.len() >= 150,
         "n >= 150 deltas for a distribution: {}",

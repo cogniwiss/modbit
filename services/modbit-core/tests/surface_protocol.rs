@@ -2545,6 +2545,17 @@ async fn qual_ev_0211_the_core_routes_and_streams_over_the_anthropic_wire() {
 /// tests that reconcile the product's accounting against it (REQ-EPR-010).
 type ReportedUsage = (u16, String, u64, u64, u64, String);
 static REPORTED_USAGE: std::sync::Mutex<Vec<ReportedUsage>> = std::sync::Mutex::new(Vec::new());
+/// The port of a scripted provider just started at `base`, with whatever an
+/// earlier provider on the same port reported forgotten: the OS hands a freed
+/// port to the next listener, so a port names one provider only from the
+/// moment it is bound, and a test that reconciles against its provider's
+/// report must not count a finished test's requests (seen on hosted Ubuntu,
+/// 2026-12-11: 16 reported against 7 attempts).
+fn provider_port(base: &str) -> u16 {
+    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    REPORTED_USAGE.lock().unwrap().retain(|u| u.0 != port);
+    port
+}
 /// Makes every scripted provider request id unique across a test binary.
 static SCRIPTED_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -6697,7 +6708,7 @@ async fn fix_13_the_inspector_reports_the_cached_tokens_the_provider_reported() 
         json!({"calls": [{"name": "task.complete", "args": {"summary": "looked", "self_review": {"findings": []}}}]}),
     ];
     let (base, _seen) = scripted_model_cached(script).await;
-    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    let port = provider_port(&base);
     let dir = tempfile::tempdir().unwrap();
     let env = [
         ("MODBIT_OPENAI_BASE_URL", base.as_str()),
@@ -40942,7 +40953,7 @@ async fn qual_epr_010_the_request_record_reconciles_to_provider_usage_and_keeps_
         vec![("gpt-5".to_owned(), stronger)],
     )
     .await;
-    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    let port = provider_port(&base);
     let dir = tempfile::tempdir().unwrap();
     let keys = format!("ops:{key_hex}");
     let env: Vec<(&str, &str)> = vec![
@@ -44168,7 +44179,10 @@ async fn qual_ev_0139_a_rewriting_hook_cannot_override_the_final_deny() {
     let (session, _) = create_session(&mut c, id16(0x61)).await;
     let g = lease_for(&session);
     let write = json!({"path": "notes.txt", "op": "replace", "content": "asked for\n"}).to_string();
-    let intercept = |name: &str, command: Vec<String>| json!({"name": name, "point": "before_tool", "mode": "intercept", "command": command, "tools": ["change.apply"]});
+    // The longest a hook may be given: a loaded Windows runner once took more
+    // than the default 5 s to start the shell, and this test is about what
+    // the rewrite reaches, not about the time limit.
+    let intercept = |name: &str, command: Vec<String>| json!({"name": name, "point": "before_tool", "mode": "intercept", "command": command, "tools": ["change.apply"], "timeout_ms": 30_000});
 
     // 1. The rewrite is what runs.
     admin_hooks(
@@ -46507,7 +46521,7 @@ async fn qual_ev_0032_a_provider_invoice_reconciles_against_the_canonical_usage_
         json!({"calls": [{"name": "task.complete", "args": {"summary": "read", "self_review": {"findings": []}}}]}),
     ];
     let (base, _) = scripted_model_reactive(script, vec![], None, None, vec![], true, vec![]).await;
-    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    let port = provider_port(&base);
     let dir = tempfile::tempdir().unwrap();
     let mut core = CoreProcess::spawn_with_env(
         dir.path(),
@@ -46737,7 +46751,7 @@ async fn m10_1_the_dashboard_is_the_sessions_ledger_ladder_and_log_aggregated() 
         None,
     )
     .await;
-    let port: u16 = base.rsplit(':').next().unwrap().parse().unwrap();
+    let port = provider_port(&base);
     let dir = tempfile::tempdir().unwrap();
     let mut core = CoreProcess::spawn_with_env(
         dir.path(),

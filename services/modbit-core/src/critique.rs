@@ -1033,7 +1033,11 @@ async fn revise(core: &Arc<Core>, candidate: &Task, result: &ReviewerResultSumma
     let cfg = StartConfig {
         endpoint,
         model,
-        budgets: modbit_core_runtime::Budgets::default(),
+        budgets: modbit_core_runtime::Budgets {
+            // The harness configuration's.
+            max_consecutive_no_progress_turns: 0,
+            ..Default::default()
+        },
         pinned: true,
         plan_id: String::new(),
         slot_id: String::new(),
