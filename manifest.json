@@ -6595,8 +6595,8 @@
     },
     {
       "path": "evidence/m11/PX-230/TASK_CARD.md",
-      "bytes": 9405,
-      "sha256": "0fa560c94cb192b132fbe65eed9cc3377bb7bcab4e256f5155f22642cc7edd0a"
+      "bytes": 9854,
+      "sha256": "2c0618fcd65ced9a1f24f7906e09542f9e9848a917536c439e09e77cbb4f8045"
     },
     {
       "path": "evidence/m11/PX-230/mutation-check-2026-12-11.txt",
@@ -13980,8 +13980,8 @@
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2798561,
-      "sha256": "8c6e5c5b00d5422faefc2d80802af6c1f18c1e3542aaabab7fbde0999def702b"
+      "bytes": 2798725,
+      "sha256": "b30b6fa15b69820b1da8fc63dd087bd2609b334d9eef89ef147d7a9fc7976b0c"
     },
     {
       "path": "tools/build_graph.py",
@@ -14035,8 +14035,8 @@
     },
     {
       "path": "tools/test_dossier.py",
-      "bytes": 102621,
-      "sha256": "1fe910f0268b598dc08c2026d6c92897d23c36b148b0163a8146691affada0e1"
+      "bytes": 102626,
+      "sha256": "367b8d689bc1e98298cf7486b649847e683c27e049f161726ec7e8a500e3a634"
     }
   ],
   "renames_v3_to_v3_1": {

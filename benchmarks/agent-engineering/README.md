@@ -249,6 +249,10 @@ academy-corpus lock     --inputs suites/academy/inputs.json --out suites/academy
   moved).
 
 The tests need `python3` (or `python`, or `MODBIT_ACADEMY_PYTHON`) and `git`.
+Every task command runs under a time limit (`verify::COMMAND_LIMIT`, 300 s);
+one still running then is ended with the processes it started and refused, so
+a task that hangs on one interpreter fails its verification instead of a CI
+job's timeout.
 Nothing here runs an agent or scores one; that is the runner's (PX-233).
 
 ## What this does not do
