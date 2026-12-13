@@ -2,12 +2,12 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-11",
+  "generated_on": "2026-12-13",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2621,
+    "root_and_tooling": 2622,
     "docs_bytes": 2489843
   },
   "sections": [
@@ -4320,8 +4320,8 @@
     },
     {
       "path": "evidence/m10/PX-189/TASK_CARD.md",
-      "bytes": 6320,
-      "sha256": "dccf562121aeb181796b3d82b33769f70a8ecc323e8af79d25eeab08a4e7b6d1"
+      "bytes": 7307,
+      "sha256": "2fd2b6d457f311ed4e139bf0428eeb01551654cc74696023955a1a4633de9aee"
     },
     {
       "path": "evidence/m10/PX-189/ci-run-40636280892.json",
@@ -4337,6 +4337,11 @@
       "path": "evidence/m10/PX-189/mutation-check-2026-12-10.txt",
       "bytes": 2529,
       "sha256": "35f6b18748ca40a1acce72b1bdf2c6b35f2b58779847be287c5c769f7037174d"
+    },
+    {
+      "path": "evidence/m10/PX-189/mutation-check-2026-12-11.txt",
+      "bytes": 6561,
+      "sha256": "0ffe74f3417d7f92002819ed154c892a8695eff0c8650badb069d7d51911a955"
     },
     {
       "path": "evidence/m10/PX-189/mutation-check.txt",
@@ -11805,8 +11810,8 @@
     },
     {
       "path": "evidence/m6/EPR-007/TASK_CARD.md",
-      "bytes": 4196,
-      "sha256": "88e7f9962fcbc266f4ed5a8d6580d78af32cad998d30fdce880c893eac4ace4d"
+      "bytes": 6037,
+      "sha256": "3d8469098c4241ce920d912473e97c6fa4e5af0128488caafb5c9379da8158f4"
     },
     {
       "path": "evidence/m6/EPR-007/ci-run-34751685250.json",
@@ -13971,12 +13976,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49423,
-      "sha256": "aae115dc5c3e5fe989e14e82b3a9299372346df6ff06b5d70aff32ec2b9ba29f"
+      "sha256": "c2f0fbc978fd8b309537644a092e135b78349cdd23fc2638b5f39c11959eeb9f"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2798561,
-      "sha256": "f68945e926de78a05f2cc5adc6e701b8676c1f6557cb4e9363fd8194651afa73"
+      "sha256": "8c6e5c5b00d5422faefc2d80802af6c1f18c1e3542aaabab7fbde0999def702b"
     },
     {
       "path": "tools/build_graph.py",
