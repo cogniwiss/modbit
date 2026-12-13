@@ -154,6 +154,21 @@ test("AFW-H01: one active tray; a higher priority keeps the slot; dismissing han
   assert.equal(store.getSnapshot(), before, "an unknown dismiss changes nothing");
 });
 
+test("AFW-H01: a refresh keeps a shown tray current, never brings back a dismissed one, and never moves the slot", () => {
+  const store = new TrayStore<string>();
+  store.present({ id: "usage", tone: "info", title: "Context 10%" });
+  store.present({ id: "queue", tone: "info", title: "1 queued" });
+  store.activate("usage");
+  store.refresh({ id: "usage", tone: "info", title: "Context 20%" });
+  assert.equal(store.getSnapshot().trays.find((t) => t.id === "usage")?.title, "Context 20%");
+  assert.equal(store.active()?.id, "usage", "the slot stays where it was");
+  store.dismiss("usage");
+  const after = store.getSnapshot();
+  store.refresh({ id: "usage", tone: "info", title: "Context 30%" });
+  assert.equal(store.getSnapshot(), after, "a refresh decided before the dismiss and run after it changes nothing");
+  assert.equal(store.getSnapshot().trays.some((t) => t.id === "usage"), false);
+});
+
 test("keyboard navigation: arrows wrap in menus and tabs, lists clamp, Home/End jump, disabled items are skipped", () => {
   assert.equal(navTarget("ArrowDown", 2, 3, "vertical"), 0);
   assert.equal(navTarget("ArrowUp", 0, 3, "vertical"), 2);

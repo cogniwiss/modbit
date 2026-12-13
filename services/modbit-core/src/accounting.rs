@@ -2568,6 +2568,7 @@ mod tests {
                         attempt: 1,
                         owner_location: OwnerLocation::Local,
                         kernel_lease_generation: 1,
+                        harness_digest: String::new(),
                     },
                     core.clone(),
                 ),

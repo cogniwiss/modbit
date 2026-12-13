@@ -66,6 +66,8 @@ pub struct Core {
     /// The assurance policy this Core runs under (REQ-EPR-008): the base
     /// strengthened by the organization layer, never weakened.
     pub(crate) assurance_policy: modbit_policy::AssurancePolicy,
+    /// The harness configuration (REQ-PX-230), read once at start.
+    pub(crate) harness: modbit_skills::harness::Harness,
     /// Capacity tickets (M6.2, REQ-EV-0272): the host's resource vector
     /// and the tickets alive against it.
     pub(crate) capacity: crate::capacity::Capacity,
@@ -185,6 +187,9 @@ pub async fn run_as(
     tenant: Option<TenantId>,
 ) -> Result<()> {
     let tenant_id = tenant.unwrap_or_else(|| TenantId::from_bytes([0xA1; 16]));
+    // REQ-PX-230: refused whole, before anything is opened or started, or in
+    // force from here on.
+    let harness = crate::harness_config::load(crate::tools::own_specs()?)?;
     std::fs::create_dir_all(&data_dir)?;
     acquire_singleton_lock(&data_dir)?;
     let mut store = EventStore::open(&data_dir.join("core")).context("opening core store")?;
@@ -266,6 +271,22 @@ pub async fn run_as(
     let browser = Arc::new(crate::browser::BrowserSessions::with_broker(Arc::clone(
         gateway.broker(),
     )));
+    let tools = crate::tools::ToolHost::new(
+        &data_dir,
+        boot_generation,
+        crate::browser::port(&browser),
+        gateway.clone(),
+    )
+    .context("tool host")?;
+    // REQ-PX-230: the canonical form is kept under the digest every run
+    // names; a reviewer's runs name the built-in one.
+    for h in [&harness, modbit_skills::harness::Harness::built_in()] {
+        let kept = store
+            .objects()
+            .put(h.canonical().as_bytes())
+            .context("harness configuration")?;
+        debug_assert_eq!(kept, h.digest());
+    }
     let core = Arc::new(Core {
         store: Arc::new(Mutex::new(store)),
         last_offset: tx,
@@ -275,13 +296,8 @@ pub async fn run_as(
         recovery,
         resume_requested,
         started_at: Timestamp::now(),
-        tools: crate::tools::ToolHost::new(
-            &data_dir,
-            boot_generation,
-            crate::browser::port(&browser),
-            gateway.clone(),
-        )
-        .context("tool host")?,
+        tools,
+        harness,
         gateway,
         runtime: crate::runtime::Runtime::default(),
         data_dir: data_dir.clone(),
@@ -7147,9 +7163,8 @@ pub(crate) async fn handle_command_as(
             budgets.max_tool_calls = budgets
                 .max_tool_calls
                 .min(modbit_core_runtime::harness::MAX_TOOL_CALLS_CEILING);
-            if p.max_no_progress_turns > 0 {
-                budgets.max_consecutive_no_progress_turns = p.max_no_progress_turns;
-            }
+            // Zero is the harness configuration's, for the model it runs on.
+            budgets.max_consecutive_no_progress_turns = p.max_no_progress_turns;
             let cfg = crate::runtime::StartConfig {
                 endpoint: endpoint.clone(),
                 model: model.clone(),

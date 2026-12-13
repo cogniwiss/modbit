@@ -143,9 +143,24 @@ pub(crate) async fn spawn(
     let mut profile_name = String::new();
     let mut narrowed_tools: Vec<String> = Vec::new();
     let mut profile_context = String::new();
+    let mut lowered: (Option<u32>, Option<u32>) = (None, None);
     if let Some(name) = req.spec.profile.clone().filter(|n| !n.trim().is_empty()) {
         let roots = crate::agent_profiles::roots(core, parent);
-        let loaded = crate::agent_profiles::load(&roots, name.trim());
+        let load = |model: &str| {
+            let tuned = &core.harness.for_model(model).specialists;
+            crate::agent_profiles::load(&roots, name.trim(), tuned)
+        };
+        // REQ-PX-230: tuned for the model the child will run on, which is
+        // the profile's own where the gateway serves it.
+        let mut loaded = load(&req.binding.model);
+        if let Ok(Some(p)) = &loaded
+            && core
+                .gateway
+                .capability(&req.binding.endpoint, p.model.trim())
+                .is_some()
+        {
+            loaded = load(p.model.trim());
+        }
         let profile = match loaded {
             Ok(Some(p)) => p,
             Ok(None) => {
@@ -214,6 +229,14 @@ pub(crate) async fn spawn(
         }
         if req.spec.max_tool_calls == 0 {
             req.spec.max_tool_calls = profile.max_tool_calls;
+        }
+        // A budget the configuration lowered is a ceiling, whatever the spawn
+        // asked for; the spec stays as asked, so a retry still matches it.
+        if let Some(b) = crate::agent_profiles::builtin(&profile.name) {
+            lowered = (
+                (profile.max_turns < b.max_turns).then_some(profile.max_turns),
+                (profile.max_tool_calls < b.max_tool_calls).then_some(profile.max_tool_calls),
+            );
         }
         if !profile.model.trim().is_empty() {
             if core
@@ -883,8 +906,12 @@ pub(crate) async fn spawn(
             }
         }
     };
-    let max_turns = u32::try_from(grant.turns).unwrap_or(u32::MAX);
-    let max_tool_calls = u32::try_from(grant.tool_calls).unwrap_or(u32::MAX);
+    let max_turns = u32::try_from(grant.turns)
+        .unwrap_or(u32::MAX)
+        .min(lowered.0.unwrap_or(u32::MAX));
+    let max_tool_calls = u32::try_from(grant.tool_calls)
+        .unwrap_or(u32::MAX)
+        .min(lowered.1.unwrap_or(u32::MAX));
     let private_context_refs = context_refs(core, parent, &req.spec).await;
     let capsule = AgentExecutionCapsule {
         agent_id,
@@ -1180,7 +1207,8 @@ pub(crate) async fn spawn(
         budgets: modbit_core_runtime::Budgets {
             max_turns,
             max_tool_calls,
-            max_consecutive_no_progress_turns: 3,
+            // The harness configuration's.
+            max_consecutive_no_progress_turns: 0,
             max_cost_minor: grant.cost_minor,
             max_wall_ms: grant.wall_ms,
             // A child does not delegate (REQ-EV-0051).
@@ -1711,7 +1739,8 @@ pub(crate) async fn regrant(
     modbit_core_runtime::Budgets {
         max_turns: u32::try_from(g.turns).unwrap_or(u32::MAX),
         max_tool_calls: u32::try_from(g.tool_calls).unwrap_or(u32::MAX),
-        max_consecutive_no_progress_turns: 3,
+        // The harness configuration's.
+        max_consecutive_no_progress_turns: 0,
         max_cost_minor: g.cost_minor,
         max_wall_ms: g.wall_ms,
         max_children: 0,

@@ -226,7 +226,7 @@ pub(crate) async fn materialize(
             ("environment".to_owned(), last.environment_digest.clone()),
         ],
         // Request records alone: the build that derived them is the source.
-        None => vec![("build".to_owned(), crate::baseline::harness_version())],
+        None => vec![("build".to_owned(), crate::baseline::harness_version(core))],
     };
     source_versions.push((
         "accounting".to_owned(),

@@ -12,6 +12,7 @@ globset.workspace = true
 hex.workspace = true
 modbit-domain.workspace = true
 modbit-providers.workspace = true
+modbit-skills.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
