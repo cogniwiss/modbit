@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-11 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-13 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -1261,7 +1261,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m11/PX-223/TASK_CARD.md` | retained evidence | 13271 | `f483c50f794222bc1ac8709ce50cb4733a87c64997a959c37f7328d99a4e4a09` |
 | `evidence/m11/PX-223/mutation-check-2026-12-10.txt` | retained evidence | 3280 | `bb6c6bb333630844fdd48cffdb398c8ca6625e0b4b8908af13880513d97863ff` |
 | `evidence/m11/PX-223/reproduction-2026-12-10.txt` | retained evidence | 2046 | `ab2041e9b6ae4bab1f7e05d75e7bf2496c4f5cfe1c5574d489309cceba74efc3` |
-| `evidence/m11/PX-230/TASK_CARD.md` | retained evidence | 9405 | `0fa560c94cb192b132fbe65eed9cc3377bb7bcab4e256f5155f22642cc7edd0a` |
+| `evidence/m11/PX-230/TASK_CARD.md` | retained evidence | 9854 | `2c0618fcd65ced9a1f24f7906e09542f9e9848a917536c439e09e77cbb4f8045` |
 | `evidence/m11/PX-230/mutation-check-2026-12-11.txt` | retained evidence | 7320 | `7f01cbbc6cddefa1aec4c575edfc54e9dde9563f87e581f8fb79ed2393f50ffa` |
 | `evidence/m11/PX-232/TASK_CARD.md` | retained evidence | 13817 | `18ed1b258af3a7b6b0946c6712dcf8bf48f418ab1ce994fa3d56b15c3f391a68` |
 | `evidence/m11/PX-232/mutation-check-2026-12-10.txt` | retained evidence | 3379 | `6e18a7add768f44a7165a99ab17b0331241d7126a314a26539210c325886fba5` |
@@ -2737,8 +2737,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `aae115dc5c3e5fe989e14e82b3a9299372346df6ff06b5d70aff32ec2b9ba29f` |
-| `graph/project-graph.json` | project driver graph with live status | 2798561 | `f68945e926de78a05f2cc5adc6e701b8676c1f6557cb4e9363fd8194651afa73` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `c2f0fbc978fd8b309537644a092e135b78349cdd23fc2638b5f39c11959eeb9f` |
+| `graph/project-graph.json` | project driver graph with live status | 2798725 | `b30b6fa15b69820b1da8fc63dd087bd2609b334d9eef89ef147d7a9fc7976b0c` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 70304 | `f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |
@@ -2749,7 +2749,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `tools/graph.py` | query/update graph | 46878 | `9ba4620cb77f5ed2982895df236f391510ed7b8ffd5be1bcf5a02712739c2851` |
 | `tools/integration_gate.py` | source patch provenance | 18020 | `413fa4b02d659f391a6abd5740096f45fa9e09417bdaa6f478182a655c520b56` |
 | `tools/support_claims.py` | source patch provenance | 6653 | `0e208c363d38a5f0466bf60a5f3121a7ed60a34c9ad662118d7d1d46bb5bbc00` |
-| `tools/test_dossier.py` | copied-package integration and negative tests | 102621 | `1fe910f0268b598dc08c2026d6c92897d23c36b148b0163a8146691affada0e1` |
+| `tools/test_dossier.py` | copied-package integration and negative tests | 102626 | `367b8d689bc1e98298cf7486b649847e683c27e049f161726ec7e8a500e3a634` |
 
 ## Rename map (V3 flat numbering → V3.1 `docs/`)
 
