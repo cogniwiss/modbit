@@ -207,6 +207,7 @@ fn projections_follow_the_reducers_in_the_append_transaction_and_after_rebuild()
                         attempt: 1,
                         owner_location: OwnerLocation::Local,
                         kernel_lease_generation: 3,
+                        harness_digest: String::new(),
                     },
                 ),
                 typed("RunStarted", &RunEvent::RunStarted),

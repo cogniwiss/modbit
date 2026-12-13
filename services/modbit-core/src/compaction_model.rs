@@ -42,12 +42,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::server::Core;
 
-/// The transcript budget when the catalog does not know the model's window:
-/// what the loop used before it followed the model.
-const FALLBACK_HARD_TOKENS: u32 = 12_000;
 /// Share of the usable window (window less the output budget) at which a
 /// bounded synchronous compaction runs, and at which a worker starts.
+#[cfg(test)]
 const HARD_PERCENT: u32 = 85;
+#[cfg(test)]
 const SOFT_PERCENT: u32 = 70;
 /// A transcript budget never goes below this, however much of a small window
 /// the rest of the prompt takes.
@@ -125,7 +124,13 @@ impl Thresholds {
 /// The thresholds for `endpoint/model`. `overhead` is what the rest of the
 /// prompt (system, rules, epoch, tools, volatile state) took in the last
 /// request, in the same estimator units as the transcript.
-pub(crate) fn thresholds(core: &Core, endpoint: &str, model: &str, overhead: u32) -> Thresholds {
+pub(crate) fn thresholds(
+    core: &Core,
+    harness: &modbit_skills::harness::ContextParameters,
+    endpoint: &str,
+    model: &str,
+    overhead: u32,
+) -> Thresholds {
     if let Some(v) = std::env::var("MODBIT_COMPACTION_TOKEN_BUDGET")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
@@ -148,27 +153,39 @@ pub(crate) fn thresholds(core: &Core, endpoint: &str, model: &str, overhead: u32
     else {
         return Thresholds {
             window: 0,
-            hard: FALLBACK_HARD_TOKENS,
-            soft: FALLBACK_HARD_TOKENS * 3 / 4,
+            hard: harness.compaction_fallback_tokens,
+            soft: harness.compaction_fallback_tokens * 3 / 4,
             source: BudgetSource::Fallback,
         };
     };
-    from_window(cap.context_tokens, cap.output_budget(), overhead)
+    from_window(
+        cap.context_tokens,
+        cap.output_budget(),
+        overhead,
+        harness.compaction_hard_percent,
+        harness.compaction_soft_percent,
+    )
 }
 
 /// The window arithmetic, apart from the catalog.
-pub(crate) fn from_window(window: u32, output_budget: u32, overhead: u32) -> Thresholds {
+pub(crate) fn from_window(
+    window: u32,
+    output_budget: u32,
+    overhead: u32,
+    hard_percent: u32,
+    soft_percent: u32,
+) -> Thresholds {
     // Room for the prompt: the window less what the answer may take and a
     // margin for what the estimate misses.
     let usable = window
         .saturating_sub(output_budget)
         .saturating_sub(window / 50);
-    let hard_prompt = u64::from(usable) * u64::from(HARD_PERCENT) / 100;
+    let hard_prompt = u64::from(usable) * u64::from(hard_percent) / 100;
     let hard = u32::try_from(hard_prompt)
         .unwrap_or(u32::MAX)
         .saturating_sub(overhead)
         .max(MIN_TRANSCRIPT_TOKENS);
-    let soft = u32::try_from(u64::from(hard) * u64::from(SOFT_PERCENT) / u64::from(HARD_PERCENT))
+    let soft = u32::try_from(u64::from(hard) * u64::from(soft_percent) / u64::from(hard_percent))
         .unwrap_or(u32::MAX);
     Thresholds {
         window,
@@ -582,21 +599,28 @@ mod tests {
 
     #[test]
     fn thresholds_follow_the_window_and_hold_a_floor() {
-        let small = from_window(32_000, 4_096, 0);
-        let large = from_window(400_000, 16_384, 0);
+        let small = from_window(32_000, 4_096, 0, HARD_PERCENT, SOFT_PERCENT);
+        let large = from_window(400_000, 16_384, 0, HARD_PERCENT, SOFT_PERCENT);
         assert!(small.hard < large.hard, "{small:?} {large:?}");
         assert_eq!(small.source, BudgetSource::ModelWindow);
         assert!(small.soft < small.hard && large.soft < large.hard);
         // 85 percent of (window - output - 2 percent margin).
         assert_eq!(large.hard, (400_000 - 16_384 - 8_000) * 85 / 100);
+        // A harness configuration compacts sooner.
+        let sooner = from_window(400_000, 16_384, 0, 40, 20);
+        assert_eq!(sooner.hard, (400_000 - 16_384 - 8_000) * 40 / 100);
+        assert_eq!(sooner.soft, sooner.hard / 2);
         // The rest of the prompt takes its share; the floor holds.
-        assert!(from_window(32_000, 4_096, 10_000).hard < small.hard);
-        assert_eq!(from_window(8_000, 4_096, 7_000).hard, MIN_TRANSCRIPT_TOKENS);
+        assert!(from_window(32_000, 4_096, 10_000, HARD_PERCENT, SOFT_PERCENT).hard < small.hard);
+        assert_eq!(
+            from_window(8_000, 4_096, 7_000, HARD_PERCENT, SOFT_PERCENT).hard,
+            MIN_TRANSCRIPT_TOKENS
+        );
     }
 
     #[test]
     fn hysteresis_only_applies_to_the_model_aware_trigger() {
-        let aware = from_window(200_000, 16_384, 0);
+        let aware = from_window(200_000, 16_384, 0, HARD_PERCENT, SOFT_PERCENT);
         assert!(aware.rearm_floor(5_000) > 5_000);
         let legacy = Thresholds {
             window: 0,

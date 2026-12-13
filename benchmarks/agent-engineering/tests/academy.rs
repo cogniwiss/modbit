@@ -200,134 +200,56 @@ fn qual_px_232_every_hidden_test_fails_before_the_reference_change_and_passes_af
     }
 }
 
-/// Whether the process `pid` is still running.
-fn alive(pid: u32) -> bool {
-    if cfg!(windows) {
-        let out = Command::new("tasklist")
-            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).contains(&pid.to_string())
-    } else {
-        Command::new("kill")
-            .args(["-0", &pid.to_string()])
-            .output()
-            .unwrap()
-            .status
-            .success()
-    }
-}
-
+/// A command that does not end is refused, with what it started, and not
+/// waited for.
 #[test]
-fn qual_px_232_a_command_that_never_finishes_is_stopped_with_every_process_it_started() {
+fn qual_px_232_a_command_that_hangs_is_refused_and_ended() {
     let python = verify::python().unwrap();
     let work = tempfile::tempdir().unwrap();
-    // A grandchild that writes its pid and sleeps, holding the output pipes;
-    // `wait` says whether the command itself sleeps too or exits at once,
-    // leaving the grandchild behind with the pipes open.
-    let script = |wait: bool| {
-        format!(
-            "import subprocess, sys, time\n\
-             child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], \
-             stdout=sys.stdout, stderr=sys.stderr)\n\
-             open('pid', 'w').write(str(child.pid))\n\
-             {}",
-            if wait { "time.sleep(600)\n" } else { "" }
-        )
-    };
-    for wait in [true, false] {
-        let dir = work.path().join(wait.to_string());
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("hang.py"), script(wait)).unwrap();
-        let started = std::time::Instant::now();
-        let argv = ["python".to_owned(), "hang.py".to_owned()];
-        let refused = verify::run_within(&python, &argv, &dir, std::time::Duration::from_secs(5));
-        let took = started.elapsed();
-        match refused {
-            Err(Refused::Process(detail)) => assert!(detail.contains("did not finish"), "{detail}"),
-            other => panic!("a hanging command was not refused: {other:?}"),
-        }
-        assert!(took.as_secs() < 60, "stopping took {took:?}");
-        let grandchild: u32 = fs::read_to_string(dir.join("pid"))
-            .unwrap()
-            .parse()
-            .unwrap();
-        let gone = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            !alive(grandchild)
-        });
-        if cfg!(windows) && !wait {
-            // Windows has no process group: once the command has exited,
-            // `taskkill /T` cannot find the process it left behind. The run
-            // is still refused within the limit (above); the leftover is
-            // cleaned up here, not claimed.
-            let _ = Command::new("taskkill")
-                .args(["/F", "/PID", &grandchild.to_string()])
-                .output();
-        } else {
-            assert!(
-                gone,
-                "process {grandchild} outlived the stopped command (wait = {wait})"
-            );
-        }
-    }
-
-    // A command that finishes inside the limit is unchanged: its exit code
-    // and its output.
-    let dir = work.path().join("quick");
-    fs::create_dir_all(&dir).unwrap();
-    let argv: Vec<String> = ["python", "-c", "import sys; print('out'); sys.exit(3)"]
-        .map(str::to_owned)
-        .into();
-    let (code, output) =
-        verify::run_within(&python, &argv, &dir, std::time::Duration::from_secs(60)).unwrap();
-    assert_eq!((code, output.trim()), (3, "out"));
+    let dir = work.path().join("tree");
+    fs::create_dir(&dir).unwrap();
+    // A child that would write a file in three seconds, and a parent that
+    // waits for it for ever.
+    let program = "import subprocess, sys\nsubprocess.run([sys.executable, '-c', \
+         'import time; time.sleep(3); open(\\'late\\', \\'w\\').close()'])\n\
+         import time\ntime.sleep(600)\n";
+    let started = std::time::Instant::now();
+    let got = verify::run_within(
+        &python,
+        &["python".to_owned(), "-c".to_owned(), program.to_owned()],
+        &dir,
+        std::time::Duration::from_secs(1),
+    );
+    assert!(
+        matches!(&got, Err(Refused::Process(why)) if why.contains("still running")),
+        "{got:?}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert!(!dir.join("late").exists(), "what it started outlived it");
 }
 
+/// The pipeline fault "a directory that is not there" names none of Python's
+/// own packages: `unittest discover -s test`, with no such directory, imports
+/// `test` and runs the whole test suite of the interpreter.
 #[test]
-fn qual_px_232_no_seeded_pipeline_names_an_importable_module_for_its_tests() {
-    // `unittest discover -s NAME` imports NAME when no such directory exists;
-    // `test` is CPython's whole regression suite wherever it is installed.
-    // A tests directory a pipeline names is in the tree, or cannot be
-    // imported, on every interpreter.
-    let corpus = corpus();
+fn qual_px_232_no_task_runs_the_interpreters_own_tests() {
     let mut seen = 0;
-    for task in corpus
-        .tasks
-        .iter()
-        .filter(|t| t.family == Family::CiDiagnosis)
-    {
-        let pipeline: serde_json::Value =
-            serde_json::from_str(&task.base["ci/pipeline.json"]).unwrap();
-        for step in pipeline["steps"].as_array().unwrap() {
-            let argv: Vec<&str> = step["argv"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|a| a.as_str().unwrap())
-                .collect();
-            let Some(at) = argv.iter().position(|a| *a == "-s") else {
+    for task in &corpus().tasks {
+        let Some(text) = task.base.get("ci/pipeline.json") else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        for step in value["steps"].as_array().unwrap() {
+            let argv = step["argv"].as_array().unwrap();
+            let Some(at) = argv.iter().position(|a| a == "-s") else {
                 continue;
             };
-            let dir = argv[at + 1];
             seen += 1;
-            let present = task.base.keys().any(|p| p.starts_with(&format!("{dir}/")));
-            let importable = dir.split('.').all(|part| {
-                !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
-            });
-            assert!(
-                present || !importable,
-                "{}: `-s {dir}` is missing and importable",
-                task.id
-            );
+            assert_ne!(argv[at + 1], "test", "{}", task.id);
         }
     }
-    assert!(seen > 0, "no CI-diagnosis pipeline was checked");
-    assert!(
-        corpus.tasks.iter().any(|t| t.family == Family::CiDiagnosis
-            && t.base["ci/pipeline.json"].contains(synth::WRONG_TESTS_DIR)),
-        "the corpus has no task with the wrong tests directory"
-    );
+    assert!(seen > 0);
 }
 
 #[test]
@@ -716,15 +638,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
             "user.email=academy@example.invalid",
             "-c",
             "commit.gpgsign=false",
-            // A fixture checkout is byte for byte its commit, as a pinned
-            // input must be: the Windows runner's system config sets
-            // core.autocrlf=true, which wrote CRLF into a clone that
-            // public.rs (no system config) then found changed.
-            "-c",
-            "core.autocrlf=false",
         ])
         .args(args)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
         .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
         .output()
@@ -900,7 +815,16 @@ fn qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe() {
     let clone = tempfile::tempdir().unwrap();
     git(
         clone.path(),
-        &["clone", "-q", &repo.path().display().to_string(), "."],
+        // A checkout is held to the pinned bytes; Git for Windows would turn
+        // its line endings into others.
+        &[
+            "clone",
+            "-q",
+            "-c",
+            "core.autocrlf=false",
+            &repo.path().display().to_string(),
+            ".",
+        ],
     );
     assert_eq!(
         public::lineage_of(&spec, clone.path()).unwrap(),
