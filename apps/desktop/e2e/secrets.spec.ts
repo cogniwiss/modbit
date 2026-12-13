@@ -58,6 +58,24 @@ async function launch(dataDir: string): Promise<{ app: ElectronApplication; page
 }
 
 
+/**
+ * Read `f`, waiting while another process holds a whole-file lock on it. On
+ * Windows the broker's `execd.lock` refuses reads (EBUSY) until the broker,
+ * which exits once its Core is gone, has let go; a broker that never exits
+ * fails here.
+ */
+async function readWhenReleased(f: string): Promise<Buffer> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    try {
+      return readFileSync(f);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EBUSY" || Date.now() > deadline) throw e;
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+
 /** Every file under `dir`, recursively. */
 function files(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : []));
@@ -91,7 +109,7 @@ test("keychain custody: ciphertext only at rest and restored after a restart, or
     // Nothing in the profile holds the key's text or its base64, whatever the branch.
     const b64 = Buffer.from(key).toString("base64");
     for (const f of files(dataDir)) {
-      const bytes = readFileSync(f);
+      const bytes = await readWhenReleased(f);
       expect(bytes.includes(key) || bytes.includes(b64), `${f} holds the key`).toBe(false);
     }
     // A restarted app hands a kept key back to its Core; a key never kept is gone.
