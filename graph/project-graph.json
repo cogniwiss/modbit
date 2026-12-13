@@ -42630,8 +42630,13 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-230",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "NOT_STARTED",
-   "evidence": []
+   "status": "REAL_TESTING",
+   "evidence": [
+    "commit:ab5b1db1",
+    "run:48987642602",
+    "artifact:evidence/m11/PX-230/mutation-check-2026-12-11.txt"
+   ],
+   "status_changed_on": "2026-12-13T05:38:19Z"
   },
   {
    "id": "PX-231",
