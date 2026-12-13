@@ -200,6 +200,58 @@ fn qual_px_232_every_hidden_test_fails_before_the_reference_change_and_passes_af
     }
 }
 
+/// A command that does not end is refused, with what it started, and not
+/// waited for.
+#[test]
+fn qual_px_232_a_command_that_hangs_is_refused_and_ended() {
+    let python = verify::python().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path().join("tree");
+    fs::create_dir(&dir).unwrap();
+    // A child that would write a file in three seconds, and a parent that
+    // waits for it for ever.
+    let program = "import subprocess, sys\nsubprocess.run([sys.executable, '-c', \
+         'import time; time.sleep(3); open(\\'late\\', \\'w\\').close()'])\n\
+         import time\ntime.sleep(600)\n";
+    let started = std::time::Instant::now();
+    let got = verify::run_within(
+        &python,
+        &["python".to_owned(), "-c".to_owned(), program.to_owned()],
+        &dir,
+        std::time::Duration::from_secs(1),
+    );
+    assert!(
+        matches!(&got, Err(Refused::Process(why)) if why.contains("still running")),
+        "{got:?}"
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(60));
+    std::thread::sleep(std::time::Duration::from_secs(4));
+    assert!(!dir.join("late").exists(), "what it started outlived it");
+}
+
+/// The pipeline fault "a directory that is not there" names none of Python's
+/// own packages: `unittest discover -s test`, with no such directory, imports
+/// `test` and runs the whole test suite of the interpreter.
+#[test]
+fn qual_px_232_no_task_runs_the_interpreters_own_tests() {
+    let mut seen = 0;
+    for task in &corpus().tasks {
+        let Some(text) = task.base.get("ci/pipeline.json") else {
+            continue;
+        };
+        let value: serde_json::Value = serde_json::from_str(text).unwrap();
+        for step in value["steps"].as_array().unwrap() {
+            let argv = step["argv"].as_array().unwrap();
+            let Some(at) = argv.iter().position(|a| a == "-s") else {
+                continue;
+            };
+            seen += 1;
+            assert_ne!(argv[at + 1], "test", "{}", task.id);
+        }
+    }
+    assert!(seen > 0);
+}
+
 #[test]
 fn qual_px_232_a_task_solvable_without_a_change_is_refused() {
     let python = verify::python().unwrap();
@@ -763,7 +815,16 @@ fn qual_px_232_a_public_input_is_used_only_approved_pinned_and_as_a_recipe() {
     let clone = tempfile::tempdir().unwrap();
     git(
         clone.path(),
-        &["clone", "-q", &repo.path().display().to_string(), "."],
+        // A checkout is held to the pinned bytes; Git for Windows would turn
+        // its line endings into others.
+        &[
+            "clone",
+            "-q",
+            "-c",
+            "core.autocrlf=false",
+            &repo.path().display().to_string(),
+            ".",
+        ],
     );
     assert_eq!(
         public::lineage_of(&spec, clone.path()).unwrap(),

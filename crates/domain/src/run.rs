@@ -98,6 +98,11 @@ pub enum RunEvent {
         owner_location: OwnerLocation,
         /// Owning lease generation.
         kernel_lease_generation: u64,
+        /// Digest of the harness configuration the run executes under
+        /// (REQ-PX-230): the content address of its canonical form. Empty on
+        /// a run recorded before the configuration existed.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        harness_digest: String,
     },
     /// `RunStarted`.
     RunStarted,
@@ -107,6 +112,11 @@ pub enum RunEvent {
     RunResumed {
         /// New owning lease generation.
         kernel_lease_generation: u64,
+        /// Digest of the harness configuration the run goes on under
+        /// (REQ-PX-230): a Core started with another one resumes it under
+        /// that. Empty on a record from before it was written.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        harness_digest: String,
     },
     /// `RunCompleted`.
     RunCompleted,
@@ -605,6 +615,7 @@ impl Run {
                 attempt,
                 owner_location,
                 kernel_lease_generation,
+                ..
             } => Ok(Self {
                 run_id,
                 task_id: *task_id,
@@ -643,6 +654,7 @@ impl Run {
             RunEvent::RunSuspended => Suspended,
             RunEvent::RunResumed {
                 kernel_lease_generation,
+                ..
             } => {
                 // Fencing (docs/13): a resume under an older lease generation is stale.
                 if *kernel_lease_generation < self.kernel_lease_generation {
@@ -718,6 +730,7 @@ mod tests {
                 attempt: 1,
                 owner_location: OwnerLocation::Local,
                 kernel_lease_generation: 5,
+                harness_digest: String::new(),
             },
             Timestamp(1),
         )
@@ -728,6 +741,7 @@ mod tests {
             .apply(
                 &RunEvent::RunResumed {
                     kernel_lease_generation: 4,
+                    harness_digest: String::new(),
                 },
                 Timestamp(4),
             )
@@ -737,6 +751,7 @@ mod tests {
         r.apply(
             &RunEvent::RunResumed {
                 kernel_lease_generation: 6,
+                harness_digest: String::new(),
             },
             Timestamp(5),
         )

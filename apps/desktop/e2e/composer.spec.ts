@@ -315,8 +315,16 @@ test("PX-054: the slash menu lists the Core's inventory in its order with a divi
     await accessible(page, "the slash menu with an untrusted skill");
     await page.getByTestId("slash-option").nth(1).click({ force: true });
     await expect(page.getByTestId("skill-chip")).toHaveCount(0);
+    // Moving onto a row does not move the rows: the detail beside them changes height with the active row, and the menu is
+    // anchored at its bottom (a click aimed at the trusted skill once landed 186 px off it).
+    const trusted = page.getByTestId("slash-option").nth(0);
+    await expect(page.getByTestId("slash-option").nth(1)).toHaveAttribute("data-active", "true");
+    const rowAt = await trusted.boundingBox();
+    await trusted.hover();
+    await expect(trusted).toHaveAttribute("data-active", "true");
+    expect((await trusted.boundingBox())?.y, "the row under the cursor holds still").toBe(rowAt?.y);
     // The trusted skill is chosen as a chip and runs with the run it starts.
-    await page.getByTestId("slash-option").nth(0).click();
+    await trusted.click();
     await expect(page.getByTestId("skill-chip")).toHaveText(/core-guide/);
     await expect(input).toHaveValue("");
     await input.fill("Tell me how this works");

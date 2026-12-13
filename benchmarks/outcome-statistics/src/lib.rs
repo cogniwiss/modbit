@@ -530,7 +530,11 @@ pub fn samples_from_baseline(
                         .map(|s| (s.name.clone(), s.content_hash.clone()))
                         .collect::<Vec<_>>(),
                 ),
-                harness: harness.clone(),
+                harness: if t.harness_version.is_empty() {
+                    harness.clone()
+                } else {
+                    t.harness_version.clone()
+                },
             },
             success: t.verified,
             // Cost stays unknown unless the provider reported the usage it was

@@ -186,7 +186,7 @@ fn evaluate(
         assurance_available: shape.assurance_available,
         manual_pin: None,
         include_reviewer: shape.assurance_available,
-        harness: crate::baseline::harness_version(),
+        harness: crate::baseline::harness_version(core),
         policy_version: core.gateway.policy().version(),
         profiler_version: "none".into(),
         gate_version: "gate-1".into(),
