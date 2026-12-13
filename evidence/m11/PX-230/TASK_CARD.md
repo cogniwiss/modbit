@@ -52,7 +52,7 @@ Mutation check: 57 deliberate breakages, all caught (`mutation-check-2026-12-11.
 
 Review: two adversarial multi-agent rounds (12 agents); every confirmed finding is fixed or listed below.
 
-Regression: hosted CI on the pull request.
+Regression: hosted CI run 48987642602 on the pull request's head fd46b3f3 passed all 19 checks, the Rust suites on Ubuntu, macOS and Windows and the desktop E2E on all three (the Windows desktop job on a rerun of an unrelated palette Escape race, fixed separately in #283). Merged to main as ab5b1db1 (#277).
 
 ## Remaining gaps
 
@@ -62,10 +62,10 @@ Regression: hosted CI on the pull request.
 - **Some paths still set their own no-progress bound**: an automation and the cloud worker send 6.
 - **Not proven by a test of their own**: the deeper compaction after an overflow, a specialist's lowered budget as a ceiling on a spawn, the context specialist's and the program catalog's tool descriptions (the catalog's one-line summaries are fixed text), and the digest on a real reviewer's run (unit-tested).
 - **Byte identity is compared on the parsed request body**, which is what the stand-in records, so object key order on the wire is not compared.
-- **The tool list in the baseline is macOS's.** If a platform offers a different list, the comparison will say so when hosted CI runs; on Linux.
+- **The tool list in the baseline is macOS's.** Hosted Linux and macOS ran the byte-identity comparison and passed; the test file is Unix only, so Windows did not run it.
 - Nothing writes a configuration yet: proposing, qualifying and publishing one is PX-231.
 - The test file is Unix only.
 
 ## Next safe action
 
-Read hosted CI's three platforms, then walk PX-230 past REAL_TESTING with the run id.
+PX-230 is at REAL_TESTING (sealed 2026-12-13 with run:48987642602). E2E_PROVEN needs PX-E2E-230 on a packaged, production-equivalent build with an evidence bundle (doc 93), and the gaps above closed or accepted; the next build step is PX-231.
