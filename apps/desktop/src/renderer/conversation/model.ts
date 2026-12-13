@@ -473,3 +473,16 @@ export function turnStartMs(rows: readonly TranscriptRowView[]): number {
   }
   return rows.find((r) => r.atMs > 0)?.atMs ?? 0;
 }
+
+/**
+ * REQ-PX-047: a Core restart reaches the same state. A transcript read that fails because the Core is restarting
+ * (main has no client yet) or the connection closed under it is read again; the renderer's connection state can
+ * still say "connected" when main's client is already gone, so waiting for that state to change is not enough.
+ * Any other failure (a refused argument, an unknown task) is shown and not retried.
+ */
+export const isTransientReadError = (message: string): boolean => /\b(CORE_UNAVAILABLE|DISCONNECTED)\b/.test(message);
+/** Delay before the next read after a transient failure: 250 ms, doubling, at most 2 s. */
+export const READ_RETRY_MAX_MS = 2_000;
+export const readRetryDelayMs = (attempt: number): number => Math.min(READ_RETRY_MAX_MS, 250 * 2 ** Math.max(0, attempt));
+/** Reads after a transient failure before the error stays on screen (about a minute at the cap). */
+export const READ_RETRY_LIMIT = 32;
