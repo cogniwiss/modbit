@@ -41268,7 +41268,8 @@
     "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided",
     "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was",
     "artifact:evidence/m10/PX-189/mutation-check-2026-12-10.txt",
-    "artifact:evidence/m10/PX-189/flake-2026-12-12.txt"
+    "artifact:evidence/m10/PX-189/flake-2026-12-12.txt",
+    "commit:ab5b1db1"
    ],
    "notes": [
     {
@@ -41282,10 +41283,16 @@
      "from": "COMPLETE",
      "to": "COMPLETE",
      "note": "Correction 2026-12-12: the reviewed-candidate test was intermittent (main CI run 48757224265; about 1 in 3 locally). Product race: accounting::derive counted a reviewer's report (ReviewerResultRecorded, appended while the reviewer still runs) as the review's conclusion, so between the report and the decision conclude_review appends later, a BLOCKed request read verified_success:true and the trace producer could seal it VERIFIED. derive now keeps review_pending while the latest reviewer result has no decision after it. Reproduced deterministically with a 1.5 s injected delay, mutation-checked, 20/20 local runs; evidence/m10/PX-189 (TASK_CARD, flake-2026-12-12.txt). Open: a Core stop between report and decision leaves the request open until a person decides."
+    },
+    {
+     "at": "2026-12-13T05:31:37Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction 2026-12-12, superseding the note above: the report-without-decision correction that is kept is #277's (28e462fa, merged as ab5b1db1), which is scoped to the current revision and has a unit test; PR #280's duplicate condition was dropped in favour of it. The real-Core proof is in evidence/m10/PX-189/flake-2026-12-12.txt: with a 1.5 s delay injected before the reviewer's decision, #277's version passes, and its mutation fails with the CI symptom."
     }
    ],
    "owner_agent": "claude",
-   "status_changed_on": "2026-12-12T09:40:24Z"
+   "status_changed_on": "2026-12-13T05:31:37Z"
   },
   {
    "id": "PX-192",

@@ -57,21 +57,22 @@
 ## Correction 2026-12-12: a reviewer's report is not its decision
 
 - Finding: `px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided` was intermittent: main CI run 48757224265 (rust CI_COMPATIBLE, ubuntu-latest, base 87650cd7) and about 1 run in 3 locally on macOS. It failed at the final assertion with `BLOCK: the trace says what the record says`, trace `VERIFIED`, record `verified_success:false, review_pending:false`.
-- Cause: a race in the product, not in the test. `review.report` appends `ReviewerResultRecorded` on the candidate while the reviewer is still running. The decision it leads to (`ReviewDecisionRecorded` ACCEPT or RETURN, a revision) is appended later, by `critique::conclude_review` once the review task has ended and its environment has been disposed. `accounting::derive` counted a reported leg as no longer pending. With no RETURN on the log yet, the request read `verified_success:true, final_outcome:"pass"`. If the trace producer ticked in that window, it sealed the BLOCKed candidate `VERIFIED`. The record then settled to FAILED, but the sealed trace stayed `VERIFIED`. Any other reader of the record in that window (the request outcome, the delegation outcome) saw the same false pass.
+- Cause: a race in the product, not in the test. `review.report` appends `ReviewerResultRecorded` on the candidate while the reviewer is still running. The decision it leads to (`ReviewDecisionRecorded` ACCEPT or RETURN, a revision) is appended later, by `critique::conclude_review` once the review task has ended and its environment has been disposed. `accounting::derive` counted a reported leg as no longer pending. With no RETURN on the log yet, the request read `verified_success:true, final_outcome:"pass"`. If the trace producer ticked in that window, it sealed the BLOCKed candidate `VERIFIED`. The record then settled to FAILED, but the sealed trace stayed `VERIFIED`. Any other reader of the record in that window saw the same false pass.
 - Classification before: BROKEN-DRIFTED (evidence semantics). First missing link: `derive` treated a reviewer result as the review's conclusion.
-- Evidence tier: release-critical (evidence semantics). Canonical owner: `accounting::derive`, the one definition of a request's outcome (EPR-010). There is no change to the producer, the reviewer or the test's assertions.
+- Evidence tier: release-critical (evidence semantics). Canonical owner: `accounting::derive`, the one definition of a request's outcome (EPR-010).
 
-### Built
+### Correction landed in #277 (28e462fa, merged as ab5b1db1)
 
-- `services/modbit-core/src/accounting.rs` `derive`: `review_pending` also holds while the latest reviewer result has no review decision after it, whether the reviewer's own or a person's. The trace producer already holds a run whose request is pending and seals it when the record settles. It now waits for the decision.
+- Two corrections were made independently: PR #280 (aeba25a4) and #277. #277's is the one kept. In `accounting::derive`, `review_pending` also holds while the reviewer's report on the candidate's current revision has no review decision after it (the reviewer's own or a person's), unless the request is terminal. #277 adds the unit test `a_reported_review_is_pending_until_its_decision_is_recorded`. #280 merged main and dropped its own condition. It now carries only this real-Core proof.
+- No test assertion was changed. The producer and the reviewer are unchanged.
 
 ### Proof (local, macOS arm64; real Core, real socket, real git repositories, real verification engine through `modbit-execd`, real isolated review, real lab; scripted model)
 
-- Reproduction: a temporary 1.5 s sleep in `conclude_review` before the decision is appended widens the window, and the base code then fails every time with the CI message (`flake-2026-12-12.txt`, BEFORE).
-- The same delay with the correction: both `px_189_trace_outcome` tests pass, as do `px_214_reviewer_findings`, `px_220_delegation_outcome` (3) and `qual_epr_010_…` in `surface_protocol` (AFTER).
-- Mutation check: the delay kept and the correction neutralised (`|| undecided_report` → `|| false`). The test fails with `left: "VERIFIED" right: "FAILED"`, the CI symptom (MUTATION).
-- Delay removed, correction in place: 20 consecutive runs of the reviewed-candidate test pass (LOOP).
-- Probe delay and diagnostics were removed before commit. The committed diff is `accounting.rs` only.
+All of it is in `flake-2026-12-12.txt`:
+- BEFORE: a temporary 1.5 s sleep in `conclude_review` before the decision is appended widens the window. The base code (87650cd7) then fails every run with the CI message.
+- The independent correction (aeba25a4), with the same delay: both `px_189_trace_outcome` tests pass, as do `px_214_reviewer_findings`, `px_220_delegation_outcome` (3) and `qual_epr_010_…`. Its mutation check (condition neutralised, delay kept) fails with `left: "VERIFIED"`. With the delay removed, 20 consecutive runs pass.
+- #277's correction (PR head 775f92ca), with the same delay: both `px_189_trace_outcome` tests pass. Its mutation check (`|| (!rec.request.terminal` → `|| (false && !rec.request.terminal`, delay kept) fails with `left: "VERIFIED" right: "FAILED"`, the CI symptom. So #277's version kills the race.
+- The probe delay and diagnostics were never committed.
 
 ### Remaining gaps
 

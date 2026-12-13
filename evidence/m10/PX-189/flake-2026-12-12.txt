@@ -17,7 +17,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; 
 
 exit=101
 
-=== AFTER: correction + the same 1500 ms sleep
+=== AFTER: the independent correction (aeba25a4, superseded by #277) + the same 1500 ms sleep
 test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... ok
 test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... ok
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.83s
@@ -34,7 +34,7 @@ test qual_epr_010_the_request_record_reconciles_to_provider_usage_and_keeps_legs
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 209 filtered out; finished in 5.80s
 epr010 exit=0
 
-=== MUTATION (delay 1500ms injected before conclude_review's decision; fix neutralised: '|| undecided_report' -> '|| false')
+=== MUTATION of the independent correction (delay 1500ms injected before conclude_review's decision; fix neutralised: '|| undecided_report' -> '|| false')
 (sed matched 1 line)
 test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
 
@@ -46,7 +46,7 @@ test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; 
 mutation exit=101
 === RESTORED fix; removing the probe delay and the test diagnostics
 
-=== LOOP: correction, probe delay removed, 20 consecutive runs
+=== LOOP: the independent correction (aeba25a4), probe delay removed, 20 consecutive runs
 run 1 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.17s
 run 2 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.03s
 run 3 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 18.23s
@@ -68,3 +68,20 @@ run 18 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filt
 run 19 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.75s
 run 20 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.79s
 LOOPDONE
+
+=== #277's correction (the one kept on main; PR head 775f92ca, merged as ab5b1db1), same 1500 ms sleep, then its mutation check
+=== #277 head 775f92ca + 1500 ms delay before conclude_review's decision
+test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... ok
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.10s
+exit=0
+=== MUTATION: #277's report-without-decision clause neutralised ('|| (!rec.request.terminal' -> '|| (false && !rec.request.terminal'), delay kept
+sed matched: 1
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (78748920) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:591:9:
+  left: "VERIFIED"
+ right: "FAILED"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 9.95s
+exit=101
+=== restored
+(accounting.rs, critique.rs, skills.rs and px_189_trace_outcome.rs are byte-identical between 775f92ca and main's ab5b1db1: git diff --stat is empty.)
