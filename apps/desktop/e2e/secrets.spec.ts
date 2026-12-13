@@ -62,7 +62,8 @@ async function launch(dataDir: string): Promise<{ app: ElectronApplication; page
  * Read `f`, waiting while another process holds a whole-file lock on it. On
  * Windows the broker's `execd.lock` refuses reads (EBUSY) until the broker,
  * which exits once its Core is gone, has let go; a broker that never exits
- * fails here.
+ * fails here. A file removed meanwhile (the exiting broker deletes its ready
+ * file) is empty: it can hold nothing.
  */
 async function readWhenReleased(f: string): Promise<Buffer> {
   const deadline = Date.now() + 15_000;
@@ -70,7 +71,9 @@ async function readWhenReleased(f: string): Promise<Buffer> {
     try {
       return readFileSync(f);
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EBUSY" || Date.now() > deadline) throw e;
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return Buffer.alloc(0);
+      if (code !== "EBUSY" || Date.now() > deadline) throw e;
       await new Promise((r) => setTimeout(r, 200));
     }
   }
@@ -108,6 +111,9 @@ test("keychain custody: ciphertext only at rest and restored after a restart, or
     await closeApp(first.app);
     // Nothing in the profile holds the key's text or its base64, whatever the branch.
     const b64 = Buffer.from(key).toString("base64");
+    // Let the exiting broker finish with the profile before walking it.
+    const lock = join(dataDir, "execd", "execd.lock");
+    if (existsSync(lock)) await readWhenReleased(lock);
     for (const f of files(dataDir)) {
       const bytes = await readWhenReleased(f);
       expect(bytes.includes(key) || bytes.includes(b64), `${f} holds the key`).toBe(false);
