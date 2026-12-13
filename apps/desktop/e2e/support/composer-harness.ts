@@ -81,10 +81,13 @@ export function sequencedModel(script: SeqReply[]): Promise<SeqModel> {
   });
 }
 
-/** Creates a task from the home composer, which starts it and opens its conversation. */
+/**
+ * Creates a task from the home composer, which starts it and opens its conversation.
+ * A run that ends at once may be at its review before the conversation has loaded: the app opens the review by itself (docs/39 step 5) in the conversation's place.
+ */
 export async function startAndOpen(page: Page, goal: string, repo: string): Promise<string> {
   const taskId = await runTask(page, goal, repo);
-  await expect(page.getByTestId("conversation")).toHaveAttribute("data-loaded", "true");
+  await expect(page.locator('[data-testid="conversation"][data-loaded="true"], [data-testid="review"]').first()).toBeVisible();
   return taskId;
 }
 

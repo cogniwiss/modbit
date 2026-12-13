@@ -14,3 +14,5 @@ benchmarks/agent-engineering/suites/memory-ranking/** -text
 # PX-232: the academy corpus is named by digest; its templates, inputs and lock are the same bytes on every platform.
 benchmarks/agent-engineering/src/academy/templates/** -text
 benchmarks/agent-engineering/suites/academy/** -text
+# PX-230: the prompts of the build before the harness configuration are compared byte for byte.
+services/modbit-core/tests/fixtures/px_230/** -text

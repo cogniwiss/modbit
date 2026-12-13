@@ -486,7 +486,8 @@ pub(crate) struct RequestOutcome {
     /// Human interventions (steer, input, pause, cancel, answers, patches,
     /// approvals).
     pub human_interventions: u32,
-    /// An independent review is under way.
+    /// An independent review is under way, or has reported and is not yet
+    /// decided.
     pub review_pending: bool,
 }
 
@@ -1393,7 +1394,27 @@ pub(crate) fn derive_until(
                             TaskState::Completed | TaskState::Cancelled | TaskState::Failed
                         )
                     })
-        });
+        })
+        // A report is not yet a decision: the reviewer's run ends and its
+        // verdict is applied to the candidate after it. Read in between, a
+        // candidate its reviewer blocked would be a verified one, so the
+        // review is pending until a decision follows its report (the
+        // reviewer's, or a person's when the Core stopped first). A report
+        // on a revision the candidate has left holds nothing.
+        || (!rec.request.terminal
+            && reviewer_results
+                .iter()
+                .rev()
+                .find(|(_, r)| {
+                    Some(u(&r["candidate_revision"])) == rec.request.candidate_revision
+                })
+                .is_some_and(|(reported_at, _)| {
+                    !reviewer_decisions
+                        .iter()
+                        .map(|(o, _)| o)
+                        .chain(decisions_by_person.iter().map(|(o, _, _)| o))
+                        .any(|o| o > reported_at)
+                }));
     let candidate_stands = matches!(task_state, "ReadyForReview" | "Completed");
     rec.request.verified_success =
         candidate_stands && verification == "PASSED" && !gate_rejects && !reviewer_returned;
@@ -2562,6 +2583,7 @@ mod tests {
                         attempt: 1,
                         owner_location: OwnerLocation::Local,
                         kernel_lease_generation: 1,
+                        harness_digest: String::new(),
                     },
                     core.clone(),
                 ),
@@ -2617,6 +2639,125 @@ mod tests {
         assert_eq!(price_at(&dear, &usage(100, 100, 0, 0)), 100);
         // Subsets larger than the total are clamped, never negative.
         assert_eq!(price_at(&e, &usage(10, 40, 40, 0)), 1);
+    }
+
+    /// A review is settled by the decision its report led to, not by the
+    /// report: between the two the request is open, whatever the verdict, so
+    /// that a candidate its reviewer blocked never reads as a verified one.
+    #[test]
+    fn a_reported_review_is_pending_until_its_decision_is_recorded() {
+        let ready = Pending {
+            task_state: "ReadyForReview",
+            stop: String::new(),
+            review_pending: false,
+        };
+        for (verdict, decision, provenance, settled) in [
+            ("BLOCK", "RETURN", "independent_reviewer", "partial"),
+            ("PASS", "ACCEPT", "independent_reviewer", "pass"),
+            // A person may settle it, when the Core never got to.
+            ("PASS", "ACCEPT", "user_review", "pass"),
+        ] {
+            let mut f = fixture();
+            let tenant = f.tenant;
+            let core = Actor::Core("test".into());
+            let decide = |f: &mut Fixture, core: &Actor| {
+                f.append(
+                    tenant,
+                    AggregateType::Task,
+                    false,
+                    vec![ev(
+                        "ReviewDecisionRecorded",
+                        &TaskEvent::ReviewDecisionRecorded {
+                            decision: decision.into(),
+                            candidate_revision: 3,
+                            accepted: vec![],
+                            rejected: vec![],
+                            commit: None,
+                            note: String::new(),
+                            provenance: provenance.into(),
+                        },
+                        core.clone(),
+                    )],
+                )
+                .unwrap();
+            };
+            let report = |f: &mut Fixture, core: &Actor, revision: u64| {
+                f.append(
+                    tenant,
+                    AggregateType::Task,
+                    false,
+                    vec![ev(
+                        "ReviewerResultRecorded",
+                        &TaskEvent::ReviewerResultRecorded {
+                            review_task_id: TaskId::new(),
+                            env_id: "env-1".into(),
+                            candidate_revision: revision,
+                            verdict: verdict.into(),
+                            confidence: 85,
+                            result_ref: String::new(),
+                            validated_findings: 0,
+                            unsupported_findings: 0,
+                            highest_severity: "NONE".into(),
+                            summary: String::new(),
+                        },
+                        core.clone(),
+                    )],
+                )
+                .unwrap();
+            };
+            let at = |f: &Fixture, p: &Pending| {
+                derive(&f.store, f.tenant, f.task, Some(p)).unwrap().request
+            };
+            f.append(
+                tenant,
+                AggregateType::Run,
+                true,
+                vec![ev(
+                    "VerificationRunRecorded",
+                    &RunEvent::VerificationRunRecorded {
+                        verification_run_id: "v-1".into(),
+                        stage: "COMPLETION".into(),
+                        plan_ref: String::new(),
+                        candidate_revision: "3".into(),
+                        environment_digest: String::new(),
+                        status: "PASSED".into(),
+                        report_refs: vec![],
+                        checks: vec![modbit_domain::run::CheckSummary {
+                            check_id: "gate".into(),
+                            kind: "tests".into(),
+                            status: "PASS".into(),
+                            duration_ms: 1,
+                            error_class: None,
+                            message_fingerprint: None,
+                            path: None,
+                        }],
+                    },
+                    core.clone(),
+                )],
+            )
+            .unwrap();
+            // An earlier decision settles an earlier review, not this one.
+            decide(&mut f, &core);
+            // A report nothing decided, on a revision the candidate has left.
+            report(&mut f, &core, 2);
+            let r = at(&f, &ready);
+            assert!(!r.review_pending, "{verdict}: an old revision's: {r:?}");
+            report(&mut f, &core, 3);
+            let r = at(&f, &ready);
+            assert_eq!(r.verification, "PASSED", "{verdict}: the premise: {r:?}");
+            assert!(r.review_pending, "{verdict}: {r:?}");
+            assert_eq!(r.final_outcome, "open", "{verdict}: {r:?}");
+            // A request that is over waits for nothing.
+            let over = Pending {
+                task_state: "Completed",
+                ..ready.clone()
+            };
+            assert!(!at(&f, &over).review_pending, "{verdict}");
+            decide(&mut f, &core);
+            let r = at(&f, &ready);
+            assert!(!r.review_pending, "{verdict}: {r:?}");
+            assert_eq!(r.final_outcome, settled, "{verdict}: {r:?}");
+        }
     }
 
     #[test]

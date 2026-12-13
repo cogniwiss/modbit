@@ -56,10 +56,14 @@ pub(crate) struct Specialist {
 fn projection(
     core: &Core,
     task: &Task,
+    model: &str,
     lease: Option<&modbit_domain::lease::CapabilityLease>,
 ) -> Vec<ToolProjection> {
-    core.tools
-        .visible_specs(Some(&task.execution_profile), lease)
+    let mut specs = core
+        .tools
+        .visible_specs(Some(&task.execution_profile), lease);
+    core.describe(task, model, &mut specs);
+    specs
         .into_iter()
         .filter(|s| {
             harness::specialist_may_invoke(&s.name)
@@ -173,7 +177,7 @@ async fn run_inner(
         .leases_for_task(&task.task_id)
         .ok()
         .and_then(|l| l.into_iter().next());
-    let tools = projection(core, task, lease.as_ref());
+    let tools = projection(core, task, model, lease.as_ref());
     let mut out = Specialist::default();
     if tools.is_empty() {
         out.note = "no retrieval tool is available to this task's profile".into();

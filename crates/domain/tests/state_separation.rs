@@ -50,6 +50,7 @@ fn a_failed_command_step_does_not_fail_the_turn_the_run_the_task_or_the_session(
             attempt: 1,
             owner_location: OwnerLocation::Local,
             kernel_lease_generation: 1,
+            harness_digest: String::new(),
         },
         at,
     )

@@ -3,9 +3,13 @@
 //! reference change does not satisfy them, or whose reference change breaks
 //! an invariant is refused.
 
+// PX-168 lint policy: this file runs a task's hidden tests; new spawns need review.
+#![allow(clippy::disallowed_methods)]
+
 use std::fs;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::{Invariant, Refused, Task, Tree};
 
@@ -50,9 +54,24 @@ pub fn materialize(tree: &Tree, dir: &Path) -> Result<(), Refused> {
     Ok(())
 }
 
+/// How long one command of a task may run. Each takes a second or so; one that
+/// is still running after this is refused, so that it cannot hang a run.
+pub const COMMAND_LIMIT: Duration = Duration::from_secs(300);
+
 /// Run `argv` in `dir` with `python` for the word `python`. The exit code
-/// (`-1` when a signal ended it) and the combined output.
+/// (`-1` when a signal ended it) and the combined output. Refused when it is
+/// still running after [`COMMAND_LIMIT`].
 pub fn run(python: &str, argv: &[String], dir: &Path) -> Result<(i32, String), Refused> {
+    run_within(python, argv, dir, COMMAND_LIMIT)
+}
+
+/// [`run`], with a limit of its own.
+pub fn run_within(
+    python: &str,
+    argv: &[String],
+    dir: &Path,
+    limit: Duration,
+) -> Result<(i32, String), Refused> {
     let (program, rest) = argv
         .split_first()
         .ok_or_else(|| Refused::Process("an empty command".to_owned()))?;
@@ -63,18 +82,63 @@ pub fn run(python: &str, argv: &[String], dir: &Path) -> Result<(i32, String), R
             w.clone()
         }
     };
-    let out = Command::new(word(program))
+    let failed = |e: std::io::Error| Refused::Process(format!("{program}: {e}"));
+    // To a file beside the tree, not a pipe: a grandchild that outlives the
+    // command would hold a pipe open and block the reader past the limit.
+    let log = dir.with_extension("out");
+    let sink = fs::File::create(&log).map_err(failed)?;
+    let mut command = Command::new(word(program));
+    command
         .args(rest.iter().map(word))
         .current_dir(dir)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env_remove("PYTHONPATH")
         .env_remove("PYTHONSTARTUP")
         .stdin(Stdio::null())
-        .output()
-        .map_err(|e| Refused::Process(format!("{program}: {e}")))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
-    Ok((out.status.code().unwrap_or(-1), text))
+        .stdout(sink.try_clone().map_err(failed)?)
+        .stderr(sink);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(failed)?;
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(failed)? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            kill_tree(&mut child);
+            return Err(Refused::Process(format!(
+                "`{}` was still running after {} s",
+                argv.join(" "),
+                limit.as_secs()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let text = String::from_utf8_lossy(&fs::read(&log).map_err(failed)?).into_owned();
+    Ok((status.code().unwrap_or(-1), text))
+}
+
+/// End a command and what it started.
+fn kill_tree(child: &mut Child) {
+    let id = child.id().to_string();
+    let mut command = if cfg!(windows) {
+        let mut c = Command::new("taskkill");
+        c.args(["/T", "/F", "/PID", &id]);
+        c
+    } else {
+        // The command leads its own process group.
+        let mut c = Command::new("kill");
+        c.args(["-KILL", "--", &format!("-{id}")]);
+        c
+    };
+    let _ = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Whether `invariants` hold of the repository at `dir`, whose base was `base`.
