@@ -27,6 +27,7 @@ fn outcome(id: &str, verified: bool, usage: Usage) -> TaskOutcome {
         endpoint: "openai".into(),
         skills: vec![],
         effort: String::new(),
+        harness_version: String::new(),
     }
 }
 

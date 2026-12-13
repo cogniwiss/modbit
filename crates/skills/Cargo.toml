@@ -33,4 +33,5 @@ owner = "skills"
 canonical = []
 capabilities = [
   { id = "skills.packages", requirements = ["REQ-EV-0209", "REQ-EV-0061"] },
+  { id = "harness.configuration", requirements = ["REQ-PX-230"] },
 ]

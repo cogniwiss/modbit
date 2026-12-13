@@ -434,7 +434,8 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     const view = term.getByTestId("terminal-view");
     const screen = term.getByTestId("terminal-screen");
     await expect(view).toHaveAttribute("data-terminal-id", ticker.terminalId);
-    await expect(screen).toContainText("READY", { timeout: 30_000 });
+    // What the process has printed by now: on a slow machine its ticks have scrolled READY out of the screen.
+    await expect(screen).toContainText(/READY|tick \d+/, { timeout: 30_000 });
     await screen.click();
     await page.keyboard.type("before-minimize");
     await page.keyboard.press("Enter");

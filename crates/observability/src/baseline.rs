@@ -119,6 +119,10 @@ pub struct TaskOutcome {
     /// provider's default (and not in the digest).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub effort: String,
+    /// The harness version its runs executed under, when that is not the
+    /// bundle's (REQ-PX-230); empty (and not in the digest) when it is.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub harness_version: String,
 }
 
 /// One skill a task ran with (EPR-013).
