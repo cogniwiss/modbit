@@ -1,0 +1,95 @@
+=== BASELINE
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.15s
+exit=0
+=== M1 revise: TaskWaiting pushed whatever the state (defect 1)
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings has been running for over 60 seconds
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... FAILED
+never: the reviewer's decision; the log: ["SessionCreated ", "SessionLeaseAcquired ", "TaskCreated 52525252525252525252525252525252", "TaskQueued 52525252525252525252525252525252", "CapabilityLeaseGranted 52525252525252525252525252525252", "CapacityTicketGrant
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 130.13s
+exit=101 (KILLED)
+=== M2 revise: a run at work is treated as a waiting candidate
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... FAILED
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+assertion `left == right` failed: the run at work is the person's, not a revision of the plan's bound
+  left: 1
+ right: 0
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.09s
+exit=101 (KILLED)
+=== M3 revise: a REVISE of a replaced candidate returns the new one
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... FAILED
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.50s
+exit=101 (KILLED)
+=== M4 handle_report: stamped with the latest gate revision (defect 2)
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... FAILED
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... FAILED
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... FAILED
+assertion `left == right` failed
+  left: Number(4)
+ right: Number(3)
+assertion `left == right` failed: "PASS": a report is on the revision its leg was activated for
+  left: Number(4)
+ right: Number(3)
+assertion `left == right` failed: the premise: {"candidate_revision":4,"escalations":0,"final_outcome":"partial","first_pass_success":false,"human_interventions":1,"repair_turns":0,"review_pending":false,"revisions":0,"stop":"","task_state":"ReadyForReview","t
+  left: Bool(false)
+ right: true
+test result: FAILED. 2 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.91s
+exit=101 (KILLED)
+=== M5 a stale PASS evaluates the gate
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... FAILED
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+assertion `left == right` failed: the last gate record is the standing candidate's
+  left: Number(3)
+ right: Number(4)
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.07s
+exit=101 (KILLED)
+=== M6 latest_result: the last report wins whatever its revision
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... FAILED
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+assertion `left == right` failed: ReviewBundle { task_id: Some(Id { value: [82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82, 82] }), task_state: "ReadyForReview", workspace_revision: 4, base_commit: "6b0e2d7061365da764a32977fa1b72dd12553619", worksp
+  left: "PASS"
+ right: "BLOCK"
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.81s
+exit=101 (KILLED)
+=== M7 trace_of_run: judged by the whole task (defect 3)
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... FAILED
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+assertion `left == right` failed: the blocked run
+  left: "VERIFIED"
+ right: "FAILED"
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.45s
+exit=101 (KILLED)
+=== BASELINE AGAIN
+test a_revision_asked_of_a_candidate_already_returned_carries_its_findings ... ok
+test a_revision_asked_of_a_candidate_at_work_again_does_not_stop_it ... ok
+test a_returned_runs_trace_does_not_take_the_next_runs_result ... ok
+test a_late_pass_on_the_returned_candidate_does_not_override_a_block_on_the_next ... ok
+test a_revision_asked_of_a_replaced_candidate_leaves_the_new_one_standing ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.29s
+exit=0

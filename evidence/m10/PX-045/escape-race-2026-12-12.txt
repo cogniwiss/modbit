@@ -1,0 +1,58 @@
+PX-045 correction 2026-12-12: an open modal closes on Escape from its first commit
+================================================================================
+
+Failure seen
+------------
+Hosted Windows, CI run 48987642602, job 150674706767 (PR #277 at fd46b3f3, which does not touch the palette or the layer code).
+QUAL-PX-208 (apps/desktop/e2e/px-208-review-settings.spec.ts), the Shortcuts sweep: probe 25 of the global rows, `/`
+(key-keys:search), was dispatched on document.body. The palette was in the DOM about 10 ms later. settle() then pressed three
+real Escapes 3-4 ms apart. The palette stayed open for 15 s:
+  expect(locator('[role="dialog"], [data-testid="palette"]')).toHaveCount(0)  -> received 1 (33 x resolved to 1 element)
+The probe was identified from the trace (desktop-e2e-traces-windows-latest): 26 pressTaken calls, the 26th followed by 3 Escapes;
+the global probe list on non-macOS has `/` at index 25.
+
+Path
+----
+`/` -> runKeyCommand("search") -> requestNav({kind:"palette"}) (the key's own, sync render) -> the shell's passive effect on
+navRequest calls setPaletteOpen(true). That update is made inside a passive-effect flush, so React gives it a default (not sync)
+lane. The palette's render and commit then happen in a later scheduler task, and the passive effects of that commit run in a
+task after that. Dialog registered its layer (useLayer) and its blocking key scope (useKeyScope) in passive effects. Between the
+palette's commit (on screen) and that task, the layer stack was empty. ⌘/Ctrl+K opens the palette directly in the key's own
+sync render, whose passive effects React flushes at the end of the commit, so it had no window.
+
+Reproduction (local, macOS 27.2.1 arm64, Electron 44.3.0, real Core from `cargo build --workspace --locked` at 87650cd7)
+------------------------------------------------------------------------------------------------------------------
+New spec apps/desktop/e2e/layer-escape.spec.ts: a MutationObserver dispatches one Escape the moment the palette is in the DOM,
+before any of its effects can run; then `/` is dispatched on document.body.
+
+BEFORE (base 87650cd7, hooks.ts unchanged):
+  1 failed  "Escape at the palette's first commit (opened by /) closes it"  expect(locator).toHaveCount(expected) failed
+Diagnostic run (temporary, not committed: the stack exposed on window, console probes in the observer):
+  PROBE layers before=[]
+  PROBE escape consumed=true focused=BODY
+  PROBE later focused=palette-input
+Which hypothesis:
+  (a) HOLDS: the layer stack is empty at the palette's first commit.
+  (b) does not: there is no stale layer; the stack is [].
+  (c) only as a consequence of (a): the Escape is consumed (defaultPrevented) by the shell's key dispatcher, which maps
+      Escape to "back" (apps/desktop/src/renderer/keyboard.ts) because no layer took it first. "back" does not know the
+      palette, so it stays open. With the layer registered, useEscapeLayers takes the key first and stops it.
+
+Fix
+---
+packages/ui/src/hooks.ts: useLayer and useKeyScope push in useLayoutEffect instead of useEffect, so a layer (and a dialog's
+blocking key scope) exists in the same commit that puts the component on screen. No test assertion was changed.
+
+AFTER (fix):
+  layer-escape.spec.ts            1 passed; then --repeat-each 5: 5 passed
+MUTATION (fix kept for useKeyScope, useLayer put back on useEffect):
+  1 failed  Error: Escape at the palette's first commit (opened by /) closes it   (the CI symptom: palette left open)
+Fix restored (hooks.ts touched, dist rebuilt): 5 passed.
+
+Suites with the fix
+-------------------
+packages/ui  pnpm test: pass 11, fail 0; pnpm typecheck: exit 0
+apps/desktop pnpm test: pass 491, fail 0; pnpm typecheck: exit 0
+apps/desktop e2e (real Core, built Electron app), 17 passed (1.6m):
+  gallery-controls, keyboard, layer-escape, px-206-inbox, px-208-review-settings (QUAL-PX-208), px-209-search,
+  review-escape, shell (10 tests, incl. PX-045 palette/registry/Escape and the modal-keeps-focus test)
