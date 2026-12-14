@@ -100,3 +100,18 @@ wrong; real socket: Elapsed). Restored, and the sources touched before rebuildin
   read in flight), and the at-close page shows no error: a command held on the Core's ordered line, which is the
   head-of-line stall #278 fixes. Locally (macOS arm64, this branch): PX-062 alone 3 of 3 passed; the whole
   qual-gaps spec 14 passed. Not reproduced locally; not fixed here.
+
+== Hosted run 49093161433 at 3dca75c1 (2026-12-13), windows-latest ==
+
+Read side proven on Windows: an_acknowledged_writes_cursor_is_where_the_input_landed
+... ok, a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing ... ok,
+both framing unit tests ok. Ubuntu and macOS Rust legs succeeded.
+
+Write-side test precondition failed on Windows: "expected the send to stall, got
+Ok(Ok(()))". A tokio named pipe client copies a whole write into its own buffer and
+completes it with overlapped IO, so the first 2 MiB send returned at once; only a
+later write stalls. The fix was not at fault; the test assumed Unix socket
+buffering. The test now sends 2 MiB frames until one stalls (at most 8), drops that
+send, and the broker must read every frame whole and in order, then the small one.
+Local: 5/5 pass. Mutation (leading finish() removed from MessageWriter::send):
+fails at "the broker read every frame"; restored: passes.

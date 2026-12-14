@@ -142,52 +142,70 @@ async fn a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing() {
 }
 
 /// A send dropped while the broker is not reading is finished by the next
-/// send: the broker reads both frames whole, in order.
+/// send: the broker reads every frame whole, in order.
+///
+/// A Unix socket stalls the first big send. A Windows named pipe client takes
+/// a whole write into its own buffer and stalls only the write after it, so
+/// the client sends until one stalls and drops that one.
 #[tokio::test]
 async fn a_send_cancelled_part_way_leaves_no_half_frame_on_the_wire() {
     const BIG: usize = 2 * 1024 * 1024;
+    const MOST: usize = 8;
     let (endpoint, accepted, _dir) = listen().await;
     let (go, wait) = tokio::sync::oneshot::channel::<()>();
     let peer = tokio::spawn(async move {
         let mut s = accepted.await.unwrap();
         hello(&mut s).await;
-        // Read nothing until the client has given up on its first send.
+        // Read nothing until the client has given up on a send.
         wait.await.unwrap();
         let mut got = Vec::new();
-        for _ in 0..2 {
+        loop {
             match read_message::<_, ExecFrame>(&mut s).await {
                 Ok(Some(ExecFrame {
                     body: Some(Body::Stdin(w)),
-                })) => got.push((w.session_id, w.data.len())),
+                })) => {
+                    let last = w.session_id == "small";
+                    got.push((w.session_id, w.data.len()));
+                    if last || got.len() > MOST + 1 {
+                        return Ok(got);
+                    }
+                }
                 other => return Err(format!("after {got:?}: {other:?}")),
             }
         }
-        Ok(got)
     });
     let mut c = ExecClient::connect(&endpoint, b"secret").await.unwrap();
 
-    // Far more than a socket or pipe buffers: the send stalls part way.
-    let stalled = tokio::time::timeout(
-        Duration::from_millis(200),
-        c.write_stdin("big", &vec![b'x'; BIG]),
-    )
-    .await;
-    assert!(
-        stalled.is_err(),
-        "expected the send to stall, got {stalled:?}"
-    );
+    // Far more than a socket or pipe buffers: a send stalls part way.
+    let mut sent = 0;
+    loop {
+        assert!(
+            sent < MOST,
+            "no send stalled in {MOST} sends of {BIG} bytes"
+        );
+        let id = format!("big{sent}");
+        let send = tokio::time::timeout(
+            Duration::from_millis(200),
+            c.write_stdin(&id, &vec![b'x'; BIG]),
+        )
+        .await;
+        sent += 1;
+        match send {
+            Err(_) => break,
+            Ok(r) => r.expect("a send the broker has not refused"),
+        }
+    }
 
     go.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), c.write_stdin("small", b"hi"))
         .await
-        .expect("the second send finished")
+        .expect("the last send finished")
         .unwrap();
     let got = tokio::time::timeout(Duration::from_secs(10), peer)
         .await
-        .expect("the broker read two frames")
+        .expect("the broker read every frame")
         .unwrap();
-    assert_eq!(
-        got,
-        Ok(vec![("big".to_owned(), BIG), ("small".to_owned(), 2)])
-    );
+    let mut want: Vec<_> = (0..sent).map(|i| (format!("big{i}"), BIG)).collect();
+    want.push(("small".to_owned(), 2));
+    assert_eq!(got, Ok(want));
 }
