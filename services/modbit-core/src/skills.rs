@@ -1283,7 +1283,7 @@ const TRACE_TEXT_CHARS: usize = 2_000;
 /// nothing — and seals one trace into the lab with every text passed through
 /// the one redactor. A completed run whose request still awaits its
 /// independent review is held (in memory, bounded) and sealed when the
-/// request's record settles. The lab proposes only; nothing it writes reaches a run,
+/// request's record settles, or when its candidate is sent back to work. The lab proposes only; nothing it writes reaches a run,
 /// the registry, memory or policy.
 pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
     let Some(dir) = std::env::var_os("MODBIT_SKILL_LAB_DIR").map(PathBuf::from) else {
@@ -1384,7 +1384,17 @@ fn trace_of_run(
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default()
     };
-    let events = store.read_session(&t.session_id, 0, usize::MAX).ok()?;
+    let mut events = store.read_session(&t.session_id, 0, usize::MAX).ok()?;
+    // A candidate sent back to work: what the request came to after that is
+    // the next run's, and no part of this one's trace.
+    let returned = events
+        .iter()
+        .skip_while(|e| !(e.envelope.run_id == Some(run) && e.envelope.event_type == end))
+        .find(|e| e.envelope.task_id == Some(task) && e.envelope.event_type == "TaskReturnedToWork")
+        .map(|e| e.offset);
+    if let Some(at) = returned {
+        events.retain(|e| e.offset <= at);
+    }
     let mut steps: Vec<([u8; 16], TraceStep)> = Vec::new();
     let mut memory: BTreeSet<String> = BTreeSet::new();
     let (mut config, mut snapshot, mut model) = (String::new(), String::new(), String::new());
@@ -1497,12 +1507,30 @@ fn trace_of_run(
     // reviewer turned it down at that revision, and no review is pending. A
     // second definition here once sealed a candidate as VERIFIED the moment
     // its run ended, and left it so when its reviewer returned it.
-    let record = crate::accounting::derive(store, core.tenant_id, task, None);
+    //
+    // The record is the whole request's. A run whose candidate was sent back
+    // is judged by it as of then: no candidate of this run stands, and the
+    // result of a later run is not its own.
+    let record = match returned {
+        Some(at) => crate::accounting::derive_until(
+            store,
+            core.tenant_id,
+            task,
+            Some(&crate::accounting::Pending {
+                task_state: "Running",
+                stop: String::new(),
+                review_pending: false,
+            }),
+            at,
+        ),
+        None => crate::accounting::derive(store, core.tenant_id, task, None),
+    };
     let request = record.as_ref().map(|r| &r.request);
     let verified = request.is_some_and(|r| r.verified_success && r.final_outcome == "pass");
     // A completed run whose request is open is not yet either: the caller
     // holds it until the record settles.
-    let pending = end == "RunCompleted" && request.is_some_and(|r| r.review_pending);
+    let pending =
+        end == "RunCompleted" && returned.is_none() && request.is_some_and(|r| r.review_pending);
     if let Some(r) = request.filter(|r| !r.verification.is_empty()) {
         verification.clone_from(&r.verification);
     }

@@ -34,3 +34,13 @@ Named tests (run on macOS, Linux and Windows by `.github/workflows/ci.yml`):
 
 - `evidence.json` in this directory (commits, hosted CI run, test names)
 - CI run json copy alongside
+
+## Correction 2026-12-11: a candidate returned while its reviewer runs
+
+Each was reproduced on the real Core before it was changed. Evidence tier: release-critical (effects, evidence semantics). Owner unchanged: `core-runtime`.
+
+- A late `REVISE` lost its findings. `revise` always appended `TaskWaiting`; on a candidate a person had already returned (`Waiting`) the whole append was refused, the error was dropped, and a new attempt started without the decision or the findings. Now the task is read under the lock the events are written under, `TaskWaiting` is written only for a candidate it returns itself, and nothing starts unless the append landed. A refused append is reported and asks for a person.
+- Found while reproducing it: on a candidate already at work again the same code parked the running task (`Waiting` with a live loop) and reported `TASK_ALREADY_RUNNING`. Now that run is left alone and takes the findings as an input; the plan's revision bound is not spent.
+- A late report was stamped with the candidate's latest gate revision. A `PASS` of the returned candidate became an `ACCEPT` of the next one and overrode its reviewer's `BLOCK`. Now a report carries the revision its `ReviewLegActivated` names; a `PASS` of a revision the candidate has left records no gate result; a `REVISE` of one leaves the new candidate standing and goes to a person; and the result shown for a candidate is the one on its current revision, when there is one.
+- Proof: `services/modbit-core/tests/review_return_race.rs` (5 tests, unix); mutation check in `../../m10/PX-189/mutation-check-2026-12-11.txt` (M1 to M6).
+- Remaining gap: an environment admitted by `AdmitReviewEnvironment`, with no leg on the log, is still stamped with the candidate's latest gate revision. A review under way is not cancelled when its candidate is returned.

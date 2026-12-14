@@ -53,3 +53,9 @@
 - A decision by a person after the trace is sealed does not change the sealed trace.
 - `task_class` is still the constant `agent-run`; `repository_revision` and `environment_revision` are still empty (docs/26).
 - Scripted provider transport; no live-provider leg.
+
+## Correction 2026-12-11: a returned run's trace is that run's
+
+- Finding: a run held for its review was judged by `accounting::derive` of the whole request. When a person returned the candidate and the run after it passed, the returned run was sealed `VERIFIED` on the later run's result. Evidence tier: release-critical (evidence semantics). Owner unchanged: `skills`.
+- Built: `trace_of_run` ends a run's trace at the `TaskReturnedToWork` that follows the run's end and takes the record as of that event (`accounting::derive_until`), where no candidate of the run stands. Such a run is sealed `FAILED` when its candidate is sent back, instead of waiting for the review. A run whose candidate was not sent back is judged as before.
+- Proof: `services/modbit-core/tests/review_return_race.rs::a_returned_runs_trace_does_not_take_the_next_runs_result`, on the real Core; `mutation-check-2026-12-11.txt` (M7). The same file covers the review path's two corrections, on the EPR-007 card.
