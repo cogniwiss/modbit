@@ -36289,10 +36289,20 @@
    "evidence": [
     "run:40018683027",
     "commit:f790ed1182c0cff0be35a67969e2102c22bab466",
-    "artifact:evidence/m10/PX-045/evidence.json"
+    "artifact:evidence/m10/PX-045/evidence.json",
+    "artifact:evidence/m10/PX-045/escape-race-2026-12-12.txt",
+    "test:apps/desktop/e2e/layer-escape.spec.ts"
+   ],
+   "notes": [
+    {
+     "at": "2026-12-12T18:16:18Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction 2026-12-12: an Escape between a dialog's commit and its passive effects found an empty layer stack and fell through to the shell's Back (seen as QUAL-PX-208 failing on hosted Windows, CI run 48987642602, palette opened by /). useLayer and useKeyScope now push in useLayoutEffect. New real-app spec layer-escape.spec.ts, mutation check and runs in evidence/m10/PX-045 (TASK_CARD correction section). CI run and merge commit to be recorded at the seal."
+    }
    ],
    "owner_agent": "claude",
-   "status_changed_on": "2026-10-23T21:36:06Z"
+   "status_changed_on": "2026-12-12T18:16:18Z"
   },
   {
    "id": "PX-046",
