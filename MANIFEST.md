@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-13 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-14 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -545,7 +545,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-099/evidence.json` | retained evidence | 1484 | `6f5e382a877e71f9391af8ce0898dde8c0908cdcefce80690b8f06f1cda50720` |
 | `evidence/m10/PX-099/mutation-check-2026-11-08.txt` | retained evidence | 1633 | `61f5145e2ceb8587f55294dfb7d9e62821a8a2e1690f0fed5827b72182ff4f74` |
 | `evidence/m10/PX-099/rust-tests-2026-11-08.txt` | retained evidence | 2709 | `87664b96fe7016748befd32ee3cf03880f9b318b3381621cecef12e6b87ab15a` |
-| `evidence/m10/PX-099/windows-framing-2026-12-12.txt` | retained evidence | 8402 | `6415e3e3d62bcee59b67c5d90093f83d812d9497669451793cfd2e0df7ba303c` |
+| `evidence/m10/PX-099/windows-framing-2026-12-12.txt` | retained evidence | 9336 | `ba05354a8fedfa3df2d1eb3ed7a13919a461986a63e7a78b9b679b9a18b66d21` |
 | `evidence/m10/PX-101/SEAL.md` | retained evidence | 1145 | `e9ab1c4fa589becce3b23de8b985ceca649022d2627d91fd8cccdbe3c18de7ce` |
 | `evidence/m10/PX-101/ci-run-45265480804.json` | retained evidence | 65329 | `862106ffa216005ff334af48da4456f4fa89dd52b1092ed1768d1785ae4a3af5` |
 | `evidence/m10/PX-101/live-core-run-45221342126.json` | retained evidence | 5586 | `c0e8dd1763d2d4d90b18add55f67ff6144287a5ad90b373908ff4eb9fc1d8860` |
@@ -2738,8 +2738,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `c2f0fbc978fd8b309537644a092e135b78349cdd23fc2638b5f39c11959eeb9f` |
-| `graph/project-graph.json` | project driver graph with live status | 2798725 | `b30b6fa15b69820b1da8fc63dd087bd2609b334d9eef89ef147d7a9fc7976b0c` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `4033e606e760de572a28e8f022d33ecac3f6383241c21711061d9d031398f3e7` |
+| `graph/project-graph.json` | project driver graph with live status | 2798725 | `ace89c61b6d57fc3c0879139ef4de8caaa628ff0b7f297ec8456e343cef406cf` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 70304 | `f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |

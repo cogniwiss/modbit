@@ -2,7 +2,7 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-13",
+  "generated_on": "2026-12-14",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
@@ -3010,8 +3010,8 @@
     },
     {
       "path": "evidence/m10/PX-099/windows-framing-2026-12-12.txt",
-      "bytes": 8402,
-      "sha256": "6415e3e3d62bcee59b67c5d90093f83d812d9497669451793cfd2e0df7ba303c"
+      "bytes": 9336,
+      "sha256": "ba05354a8fedfa3df2d1eb3ed7a13919a461986a63e7a78b9b679b9a18b66d21"
     },
     {
       "path": "evidence/m10/PX-101/SEAL.md",
@@ -13976,12 +13976,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49423,
-      "sha256": "c2f0fbc978fd8b309537644a092e135b78349cdd23fc2638b5f39c11959eeb9f"
+      "sha256": "4033e606e760de572a28e8f022d33ecac3f6383241c21711061d9d031398f3e7"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2798725,
-      "sha256": "b30b6fa15b69820b1da8fc63dd087bd2609b334d9eef89ef147d7a9fc7976b0c"
+      "sha256": "ace89c61b6d57fc3c0879139ef4de8caaa628ff0b7f297ec8456e343cef406cf"
     },
     {
       "path": "tools/build_graph.py",
