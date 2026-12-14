@@ -808,7 +808,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-188/evidence.json` | retained evidence | 1178 | `a6d876a55060a979fb4394e436af513cc29268c7a279841b1db608e54d6ce810` |
 | `evidence/m10/PX-188/mutation-check-2026-12-10.txt` | retained evidence | 2680 | `5320ea6ec52fc480cc1151fd479e8f12585d8fbfe469314e3c7aa0b2407e1b0a` |
 | `evidence/m10/PX-188/mutation-check.txt` | retained evidence | 439 | `7aed120e40a44fe0551f97da892650bf91ae96843d7673e2c6448db5686e683a` |
-| `evidence/m10/PX-189/TASK_CARD.md` | retained evidence | 7307 | `2fd2b6d457f311ed4e139bf0428eeb01551654cc74696023955a1a4633de9aee` |
+| `evidence/m10/PX-189/TASK_CARD.md` | retained evidence | 7504 | `b7d4a9b4e016e5c28c5b27564241b85097e9cacc2d3a13b93e38805d3df8c993` |
 | `evidence/m10/PX-189/ci-run-40636280892.json` | retained evidence | 59119 | `5201482c3c45b3561c33ca6dd4443873eb58bf1a4042f5f39ca1b9675cae4b12` |
 | `evidence/m10/PX-189/evidence.json` | retained evidence | 781 | `8426974a8e1ff2df4b610a1a52e7ddc3e891444fa1ebc388f1f18a15a6c63071` |
 | `evidence/m10/PX-189/mutation-check-2026-12-10.txt` | retained evidence | 2529 | `35f6b18748ca40a1acce72b1bdf2c6b35f2b58779847be287c5c769f7037174d` |
@@ -2306,7 +2306,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m5/M5.7/TASK_CARD.md` | retained evidence | 5123 | `7abbdee460d3305eb51cbb832fbeaf910d1be6d4a91aa4f52ca991b7d500ca42` |
 | `evidence/m5/M5.7/ci-run-34688570289.json` | retained evidence | 37317 | `a6f26542156e123d6bf75d879df1b47566f5ff0e9f431e8732e2cd07444ceab6` |
 | `evidence/m5/M5.7/evidence.json` | retained evidence | 3079 | `b1cc522f037f2027058b574b63c7d8850743f09d35598a95af92a761965bd37b` |
-| `evidence/m6/EPR-007/TASK_CARD.md` | retained evidence | 6037 | `3d8469098c4241ce920d912473e97c6fa4e5af0128488caafb5c9379da8158f4` |
+| `evidence/m6/EPR-007/TASK_CARD.md` | retained evidence | 6234 | `4076c843361243d48bb99250828d6f3b8e24df41108bd88b87520c67635cd15e` |
 | `evidence/m6/EPR-007/ci-run-34751685250.json` | retained evidence | 39186 | `6343ad21fe55a9dfbe514e38fa3f4194bc04e2fbfd112fa2d172db81a3674ff5` |
 | `evidence/m6/EPR-007/evidence.json` | retained evidence | 2360 | `e7b69349fffaff99c11643ad9b803966487d588370a7272cf55fa82d145119df` |
 | `evidence/m6/EPR-018/TASK_CARD.md` | retained evidence | 3866 | `17388937ea96e4278741045915d342618a4ab181c12fdc61060c86c485c35bce` |
