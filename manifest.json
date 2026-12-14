@@ -7,8 +7,8 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2624,
-    "docs_bytes": 2489843
+    "root_and_tooling": 2630,
+    "docs_bytes": 2506495
   },
   "sections": [
     {
@@ -671,8 +671,8 @@
       "section": "delivery",
       "section_title": "Delivery and operations",
       "title": "CI/CD, Release Engineering, and Supply Chain",
-      "bytes": 3502,
-      "sha256": "a2cc865ecdd804938d638d5ffc3ba66581249787c1f452dfc69b45d27757a706"
+      "bytes": 10744,
+      "sha256": "0fcda795a9f5e288bf0ca09f6c9b50c804776a3c6e50837c68403773987b6e7f"
     },
     {
       "path": "docs/71_OPERATIONS_RUNBOOK.md",
@@ -689,8 +689,8 @@
       "section": "delivery",
       "section_title": "Delivery and operations",
       "title": "Risk Register and Open Technical Decisions",
-      "bytes": 9116,
-      "sha256": "9e4f22e5d977b82b8d059a1a829e783a2dabbc1662569a3d581d0e2a6b4ba47e"
+      "bytes": 11027,
+      "sha256": "73e6cf41aafb616302abfbb6d52953bd59d54c0bd3b2496a27bed73aec0b7d5c"
     },
     {
       "path": "docs/73_RELEASE_BLOCKERS_AND_STOP_THE_LINE_RULES.md",
@@ -707,8 +707,8 @@
       "section": "delivery",
       "section_title": "Delivery and operations",
       "title": "Package Integrity and Build Coverage",
-      "bytes": 7127,
-      "sha256": "85851341df7ac162d48c6eb7f32c64cdc178e3dffd593568d7a52625efe9c1a9"
+      "bytes": 7678,
+      "sha256": "a339095b308f468a49e8a93634920689e9f964d83728b2ec20b349931847b7ab"
     },
     {
       "path": "docs/75_PHASED_RELEASE_PLAN_AND_READINESS.md",
@@ -734,8 +734,8 @@
       "section": "delivery",
       "section_title": "Delivery and operations",
       "title": "Release Zero Execution Goal",
-      "bytes": 24286,
-      "sha256": "0f63b3942a3186f316dd95c7d562c05e832b85276fe09d507682827f905b1d04"
+      "bytes": 24555,
+      "sha256": "98ccaa526d56f993299bcf881b4db9d7e775bf1da4151492bd5cc39b6c5148f7"
     },
     {
       "path": "docs/78_DESKTOP_SHELL_PLATFORM_INTEGRATION_SPECIFICATION.md",
@@ -914,8 +914,8 @@
       "section": "governance",
       "section_title": "Agent process and governance",
       "title": "Dossier maintenance log",
-      "bytes": 157919,
-      "sha256": "a13ab7e5b81fd0340fdf940a47c666dfe8d443c00cc26b03c868814b84c9457c"
+      "bytes": 164598,
+      "sha256": "2710b5c6549b8b94e9197d54c19845c4579d57eca1d9208f3b2e0a0d4b2d5338"
     },
     {
       "path": "docs/98_BUILD_MANIFEST.md",
@@ -955,8 +955,8 @@
     },
     {
       "path": "SKILLS.md",
-      "bytes": 18835,
-      "sha256": "2f441310c0e2909afde84cab80226a1e3b4452adbd6a627967e60debd8455b71"
+      "bytes": 19138,
+      "sha256": "b7ea128dd7ca75eabd02fbf6035fd6efe31c17f4cf52a86a7bf820871145cad1"
     },
     {
       "path": "docs/decisions/DR-GOV-2026-10-30-008-bind-trajectory-metrics-to-px-189.md",
@@ -967,6 +967,11 @@
       "path": "docs/decisions/DR-GOV-2026-11-11-009-withdraw-the-workspace-editor.md",
       "bytes": 5653,
       "sha256": "0542dd30c46ce9fb8bc9086322dddef438a13ea5ead181d1836e80fed5f6bd6b"
+    },
+    {
+      "path": "docs/decisions/DR-GOV-2026-12-14-010-seals-land-by-pull-request.md",
+      "bytes": 8546,
+      "sha256": "d4646cf5b3af31ae826c9d0d38449c658aa092bd9e727e826f5b9059d627fe52"
     },
     {
       "path": "docs/decisions/DR-M0-002-locked-architecture-file-guard.md",
@@ -1145,8 +1150,8 @@
     },
     {
       "path": "docs/decisions/README.md",
-      "bytes": 12865,
-      "sha256": "44a5c986123f6a1d2c614c782afa3a3a4d0624f0b72bfbfbbc4648132e87eab8"
+      "bytes": 13242,
+      "sha256": "e78b1824f7bb4c72eefd63f29a37f44892081d7c0af472a213ac0150221f6806"
     },
     {
       "path": "evidence/dossier-epr-v1.1/baseline.json",
@@ -1302,6 +1307,26 @@
       "path": "evidence/dossier-gov-009/validation.json",
       "bytes": 3724,
       "sha256": "67f1c48e14749b95569263b8b7cacf6201111945f0f0a91554b9fec5c1d5650f"
+    },
+    {
+      "path": "evidence/dossier-gov-010/baseline.json",
+      "bytes": 1751,
+      "sha256": "87bc580a7d1d5ef370a49886e18fc774eb8ae26342183dff0fbc4a5acb3876c9"
+    },
+    {
+      "path": "evidence/dossier-gov-010/seal-scope-replay.txt",
+      "bytes": 4027,
+      "sha256": "c082b042cec53b9f9672f622357beb3738fcb75631c316e54a77cae21f64f274"
+    },
+    {
+      "path": "evidence/dossier-gov-010/tests.log",
+      "bytes": 8178,
+      "sha256": "27db344fde9a13bfb8f87dfcf9b33418fc7ed197075590c3d62b2389105b3810"
+    },
+    {
+      "path": "evidence/dossier-gov-010/validation.json",
+      "bytes": 4844,
+      "sha256": "7f2208280287e398e7f64792b3674e46b9088c311da4363cc4cbb42224b69715"
     },
     {
       "path": "evidence/dossier-gov/baseline.json",
@@ -13985,18 +14010,18 @@
     },
     {
       "path": "graph/PROJECT_GRAPH.md",
-      "bytes": 49423,
-      "sha256": "4033e606e760de572a28e8f022d33ecac3f6383241c21711061d9d031398f3e7"
+      "bytes": 49556,
+      "sha256": "971f34ee64a2d76bac8aa39736295d1581717c83018baabba18d5e6d7e7ee5e9"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2799769,
-      "sha256": "5b7da7713faee01fe8b61cf8f557b108e70e288ec04d957e5e76cae3efbe55bb"
+      "bytes": 2803529,
+      "sha256": "95c6ec0bc0101d6c1c52bb53de018ad622e7f245ce6735c2b2254371cd09da93"
     },
     {
       "path": "tools/build_graph.py",
-      "bytes": 70304,
-      "sha256": "f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70"
+      "bytes": 71994,
+      "sha256": "9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25"
     },
     {
       "path": "tools/build_manifest.py",
@@ -14039,14 +14064,19 @@
       "sha256": "413fa4b02d659f391a6abd5740096f45fa9e09417bdaa6f478182a655c520b56"
     },
     {
+      "path": "tools/seal_scope.py",
+      "bytes": 7705,
+      "sha256": "8e3b4131b1b3ad42239d747b8f03a72d43cc28607f85d257e0288079568afc13"
+    },
+    {
       "path": "tools/support_claims.py",
       "bytes": 6653,
       "sha256": "0e208c363d38a5f0466bf60a5f3121a7ed60a34c9ad662118d7d1d46bb5bbc00"
     },
     {
       "path": "tools/test_dossier.py",
-      "bytes": 102626,
-      "sha256": "367b8d689bc1e98298cf7486b649847e683c27e049f161726ec7e8a500e3a634"
+      "bytes": 104766,
+      "sha256": "36dc332df7a66dd0fd8d40e86a73aae3d2b7be4010e60d470c76ce8569441ce2"
     }
   ],
   "renames_v3_to_v3_1": {

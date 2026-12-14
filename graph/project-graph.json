@@ -48338,6 +48338,50 @@
    "status_changed_on": "2026-11-19T06:58:37Z"
   },
   {
+   "id": "DR-GOV-2026-12-14-010",
+   "type": "change_record",
+   "title": "Approved landing rule: main protected for administrators, seals by pull request held to seal files, owner-only break-glass",
+   "status": "APPROVED",
+   "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md"
+  },
+  {
+   "id": "DOC-GOV-010",
+   "type": "dossier_task",
+   "title": "Seals land by pull request; main protected for administrators (DR-GOV-2026-12-14-010)",
+   "subsystem": "governance",
+   "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md",
+   "acceptance": "DR-GOV-2026-12-14-010 accepted with the owner's instruction recorded; docs 70, 72, 74 and 77 and SKILLS.md state the pull-request landing rule and the break-glass procedure; tools/seal_scope.py holds a seal/ pull request to seal files and runs in the dossier integrity job; this task's own seal is generated, opened as a seal/ pull request, passes every required check, merges and leaves main's integrity job green; administrator enforcement and a required pull request are then on and a direct push to main by the administrator account is refused, with the record retained; no requirement row, owner, gate, pinned count or product code changes; full integrity gate passes; no product proof",
+   "status": "REAL_TESTING",
+   "evidence": [],
+   "notes": [
+    {
+     "at": "2026-12-14T05:16:41Z",
+     "from": "NOT_STARTED",
+     "to": "AUDITING",
+     "note": "Seal history, landing text, CI gates and locked-file rule read; baseline recorded"
+    },
+    {
+     "at": "2026-12-14T05:16:41Z",
+     "from": "AUDITING",
+     "to": "IMPLEMENTING",
+     "note": "Scope check, CI step, docs 70/72/74/77, SKILLS, record, builder, tests, log entry"
+    },
+    {
+     "at": "2026-12-14T05:16:41Z",
+     "from": "IMPLEMENTING",
+     "to": "WIRED",
+     "note": "Graph and manifests regenerated through the CLIs"
+    },
+    {
+     "at": "2026-12-14T05:16:41Z",
+     "from": "WIRED",
+     "to": "REAL_TESTING",
+     "note": "check_dossier --manifest, copied-package suite, seal_scope self-test and replay over 60 earlier seals (56 pass, 4 refused)"
+    }
+   ],
+   "status_changed_on": "2026-12-14T05:16:41Z"
+  },
+  {
    "id": "ALPHA",
    "type": "release",
    "title": "Local coding loop and recovery spine",
@@ -50507,8 +50551,33 @@
    "type": "references"
   },
   {
+   "from": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "to": "72_RISK_REGISTER_AND_OPEN_DECISIONS.md",
+   "type": "references"
+  },
+  {
+   "from": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "to": "74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md",
+   "type": "references"
+  },
+  {
+   "from": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "to": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "type": "references"
+  },
+  {
+   "from": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "to": "98_BUILD_MANIFEST.md",
+   "type": "references"
+  },
+  {
    "from": "72_RISK_REGISTER_AND_OPEN_DECISIONS.md",
    "to": "64_VERIFICATION_EXECUTION_CONTRACTS.md",
+   "type": "references"
+  },
+  {
+   "from": "72_RISK_REGISTER_AND_OPEN_DECISIONS.md",
+   "to": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
    "type": "references"
   },
   {
@@ -50523,12 +50592,22 @@
   },
   {
    "from": "74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md",
+   "to": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "type": "references"
+  },
+  {
+   "from": "74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md",
    "to": "93_STATUS_VOCABULARY_AND_LIFECYCLE.md",
    "type": "references"
   },
   {
    "from": "74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md",
    "to": "96_DOSSIER_GOVERNANCE_MAINTENANCE_TASK_AND_HANDOFF.md",
+   "type": "references"
+  },
+  {
+   "from": "74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md",
+   "to": "98_BUILD_MANIFEST.md",
    "type": "references"
   },
   {
@@ -51614,6 +51693,11 @@
   {
    "from": "97_DOSSIER_MAINTENANCE_LOG.md",
    "to": "69_EXTENSION_MARKETPLACE_AND_CUSTOMIZE_SPECIFICATION.md",
+   "type": "references"
+  },
+  {
+   "from": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "to": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
    "type": "references"
   },
   {
@@ -85189,6 +85273,36 @@
   {
    "from": "DOC-GOV-009",
    "to": "DR-GOV-2026-11-11-009",
+   "type": "authorized_by"
+  },
+  {
+   "from": "DR-GOV-2026-12-14-010",
+   "to": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DOC-GOV-010",
+   "to": "DOC-GOV-009",
+   "type": "after"
+  },
+  {
+   "from": "DOC-GOV-010",
+   "to": "governance",
+   "type": "owned_by"
+  },
+  {
+   "from": "DOC-GOV-010",
+   "to": "97_DOSSIER_MAINTENANCE_LOG.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DOC-GOV-010",
+   "to": "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md",
+   "type": "specified_by"
+  },
+  {
+   "from": "DOC-GOV-010",
+   "to": "DR-GOV-2026-12-14-010",
    "type": "authorized_by"
   },
   {

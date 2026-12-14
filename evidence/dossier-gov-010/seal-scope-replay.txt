@@ -1,0 +1,70 @@
+tools/seal_scope.py replayed over every chore(dossier) commit on origin/main at 3b709aab
+PASS 3b709aab seal_scope: 4 changed files, all seal files
+PASS addd2456 seal_scope: 6 changed files, all seal files
+REFUSED b8000b0f
+    seal_scope: this is not a seal-only change set (docs/70, Landing on main):
+      M tools/test_dossier.py: not a seal file
+REFUSED 87650cd7
+    seal_scope: this is not a seal-only change set (docs/70, Landing on main):
+      M tools/test_dossier.py: not a seal file
+PASS 90b573b5 seal_scope: 13 changed files, all seal files
+PASS 05b77c9b seal_scope: 9 changed files, all seal files
+PASS c27691a4 seal_scope: 9 changed files, all seal files
+PASS 50c7e1c5 seal_scope: 8 changed files, all seal files
+PASS 99371870 seal_scope: 10 changed files, all seal files
+PASS 9bb7e455 seal_scope: 7 changed files, all seal files
+PASS 03f66b4b seal_scope: 6 changed files, all seal files
+PASS 4c68dabd seal_scope: 6 changed files, all seal files
+PASS 7979b3c2 seal_scope: 6 changed files, all seal files
+PASS 39068949 seal_scope: 13 changed files, all seal files
+PASS ecad24ee seal_scope: 6 changed files, all seal files
+PASS bbaeb596 seal_scope: 6 changed files, all seal files
+PASS 98180a4c seal_scope: 6 changed files, all seal files
+PASS b1fd48bd seal_scope: 6 changed files, all seal files
+PASS 011f237a seal_scope: 6 changed files, all seal files
+PASS ac9a6db1 seal_scope: 6 changed files, all seal files
+PASS 93307f67 seal_scope: 8 changed files, all seal files
+PASS 5a671bb2 seal_scope: 6 changed files, all seal files
+PASS 48e0d597 seal_scope: 4 changed files, all seal files
+PASS 5df0d43d seal_scope: 6 changed files, all seal files
+PASS 2af46425 seal_scope: 6 changed files, all seal files
+PASS 68f39e5e seal_scope: 6 changed files, all seal files
+PASS b5161ebf seal_scope: 6 changed files, all seal files
+PASS 5802b4a3 seal_scope: 6 changed files, all seal files
+PASS 978fe135 seal_scope: 6 changed files, all seal files
+PASS ddeda3bc seal_scope: 6 changed files, all seal files
+PASS 2a8f0424 seal_scope: 6 changed files, all seal files
+PASS f08378ac seal_scope: 6 changed files, all seal files
+REFUSED a1c0836c
+    seal_scope: this is not a seal-only change set (docs/70, Landing on main):
+      M docs/97_DOSSIER_MAINTENANCE_LOG.md: not a seal file
+      M docs/decisions/DR-PX-2026-11-11-021-measured-workspace.md: not a seal file
+PASS 5a5d3e5c seal_scope: 8 changed files, all seal files
+PASS 8634e2d0 seal_scope: 7 changed files, all seal files
+PASS ddd010c9 seal_scope: 4 changed files, all seal files
+PASS 72c5914a seal_scope: 7 changed files, all seal files
+PASS 08abaa77 seal_scope: 7 changed files, all seal files
+PASS f87a3305 seal_scope: 7 changed files, all seal files
+PASS d93533ce seal_scope: 7 changed files, all seal files
+PASS 3789e5d6 seal_scope: 6 changed files, all seal files
+PASS 458979fe seal_scope: 6 changed files, all seal files
+PASS 1ea0caeb seal_scope: 6 changed files, all seal files
+PASS aa483106 seal_scope: 19 changed files, all seal files
+PASS 71fedf81 seal_scope: 8 changed files, all seal files
+REFUSED 9915c074
+    seal_scope: this is not a seal-only change set (docs/70, Landing on main):
+      M docs/97_DOSSIER_MAINTENANCE_LOG.md: not a seal file
+PASS 666a9587 seal_scope: 15 changed files, all seal files
+PASS cd927f63 seal_scope: 4 changed files, all seal files
+PASS 3207cb21 seal_scope: 6 changed files, all seal files
+PASS f80e5978 seal_scope: 6 changed files, all seal files
+PASS 2f614026 seal_scope: 6 changed files, all seal files
+PASS 865afb74 seal_scope: 7 changed files, all seal files
+PASS 6afac411 seal_scope: 7 changed files, all seal files
+PASS be7e63ac seal_scope: 6 changed files, all seal files
+PASS d0d47744 seal_scope: 6 changed files, all seal files
+PASS c93a625f seal_scope: 6 changed files, all seal files
+PASS ffb9e218 seal_scope: 24 changed files, all seal files
+PASS 5b17f473 seal_scope: 10 changed files, all seal files
+PASS c48afabf seal_scope: 12 changed files, all seal files
+PASS 379163bb seal_scope: 10 changed files, all seal files
