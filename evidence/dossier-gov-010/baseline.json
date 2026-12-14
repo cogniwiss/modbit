@@ -1,0 +1,24 @@
+{
+ "revision": "gov/doc-gov-010-seal-by-pr at origin/main 3b709aab, before DOC-GOV-010 (seals land by pull request; main protected for administrators)",
+ "git": {
+  "remote": "https://github.com/cogniwiss/modbit.git",
+  "baseline_commit": "3b709aab715f6a28c0affb87a858ded5beaa1af9",
+  "branch": "gov/doc-gov-010-seal-by-pr"
+ },
+ "files": {
+  "SKILLS.md": "2f441310c0e2909afde84cab80226a1e3b4452adbd6a627967e60debd8455b71",
+  "docs/70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md": "a2cc865ecdd804938d638d5ffc3ba66581249787c1f452dfc69b45d27757a706",
+  "docs/72_RISK_REGISTER_AND_OPEN_DECISIONS.md": "9e4f22e5d977b82b8d059a1a829e783a2dabbc1662569a3d581d0e2a6b4ba47e",
+  "docs/74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md": "85851341df7ac162d48c6eb7f32c64cdc178e3dffd593568d7a52625efe9c1a9",
+  "docs/77_RELEASE_ZERO_EXECUTION_GOAL.md": "0f63b3942a3186f316dd95c7d562c05e832b85276fe09d507682827f905b1d04",
+  "docs/97_DOSSIER_MAINTENANCE_LOG.md": "a13ab7e5b81fd0340fdf940a47c666dfe8d443c00cc26b03c868814b84c9457c",
+  "docs/decisions/README.md": "44a5c986123f6a1d2c614c782afa3a3a4d0624f0b72bfbfbbc4648132e87eab8",
+  "tools/build_graph.py": "f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70",
+  "tools/test_dossier.py": "367b8d689bc1e98298cf7486b649847e683c27e049f161726ec7e8a500e3a634",
+  ".github/workflows/ci.yml": "303f3c1e874fb84f7bcd397132c42e2b6f260167a515ae7e79c24b9df2addccc",
+  "graph/project-graph.json": "5b7da7713faee01fe8b61cf8f557b108e70e288ec04d957e5e76cae3efbe55bb",
+  "graph/PROJECT_GRAPH.md": "4033e606e760de572a28e8f022d33ecac3f6383241c21711061d9d031398f3e7",
+  "MANIFEST.md": "46ae3eb1ceafefdbeb3d3ddce306d92f56009572edf606734f81281a5ec8ccac",
+  "manifest.json": "6f9eb6abbd6d646c77b0f830ba48eb569dc144d34eb3b715457361f5715475c2"
+ }
+}

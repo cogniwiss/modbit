@@ -568,9 +568,25 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          # Two commits: on a pull request the checkout is the merge commit, and
+          # the seal scope step below diffs it against its first parent (main).
+          fetch-depth: 2
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
+      - name: Seal scope check behaves as specified (DR-GOV-2026-12-14-010)
+        run: python3 tools/seal_scope.py --self-test
+      # A pull request from a seal/ branch is a dossier seal: the record of work
+      # that already landed. It may change the graph, the manifest, the docs/98
+      # row and evidence/, and nothing else (docs/70, Landing on main). HEAD is
+      # the merge commit, so HEAD^1..HEAD is exactly what would land. The check
+      # that judges it is main's copy (HEAD^1), never the pull request's own.
+      - name: A seal pull request changes only seal files (DR-GOV-2026-12-14-010)
+        if: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'seal/') }}
+        run: |
+          git show HEAD^1:tools/seal_scope.py > "$RUNNER_TEMP/seal_scope.py"
+          python3 "$RUNNER_TEMP/seal_scope.py" --base HEAD^1 --head HEAD
       - name: Manifest, graph and traceability integrity (REQ→IMP→QUAL, owners, qualifying evidence; M0.4)
         run: python3 tools/check_dossier.py --manifest
       - name: Dossier self-tests
