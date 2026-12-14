@@ -321,6 +321,12 @@ class DossierTests(unittest.TestCase):
         out = self.run_tool("graph", "show", "DOC-GOV-009")
         for required in ("DOC-GOV-008", "DR-GOV-2026-11-11-009", "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md", "97_DOSSIER_MAINTENANCE_LOG.md", "governance"):
             self.assertIn(required, out)
+        out = self.run_tool("graph", "show", "DOC-GOV-010")
+        for required in ("DOC-GOV-009", "DR-GOV-2026-12-14-010", "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md", "97_DOSSIER_MAINTENANCE_LOG.md", "governance"):
+            self.assertIn(required, out)
+        landing = (ROOT / "docs" / "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md").read_text(encoding="utf-8")
+        for required in ("## Landing on `main` (DR-GOV-2026-12-14-010)", "## Emergency break-glass (DR-GOV-2026-12-14-010)", "tools/seal_scope.py", "Administrator enforcement is required", "What this does not stop"):
+            self.assertIn(required, landing)
         out = self.run_tool("graph", "show", "DOC-GOV-001")
         for required in ("DOC-EPR-002", "DR-GOV-2026-09-05", "96_DOSSIER_GOVERNANCE_MAINTENANCE_TASK_AND_HANDOFF.md", "governance"):
             self.assertIn(required, out)
@@ -328,6 +334,28 @@ class DossierTests(unittest.TestCase):
         for node in g["nodes"]:
             for ref in node.get("evidence") or []:
                 self.assertRegex(ref, r"^(run|test|commit|revision|build|env|artifact|event|effect|checkpoint):\S+$", node["id"])
+
+    def test_seal_scope_holds_a_seal_to_seal_files(self):
+        """DR-GOV-2026-12-14-010: the check a seal/ pull request runs, exercised in the copied package."""
+        self.run_tool("seal_scope", "--self-test", contains="behave as specified")
+
+        def scope(lines, ok):
+            result = subprocess.run([sys.executable, "tools/seal_scope.py", "--stdin"], input=lines,
+                                    cwd=self.root, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+            return result.stdout
+
+        seal = "M\tgraph/project-graph.json\nM\tgraph/PROJECT_GRAPH.md\nM\tMANIFEST.md\nM\tmanifest.json\nA\tevidence/m10/PX-000/ci-run-1.json\n"
+        scope(seal, True)
+        scope(seal + "M\tdocs/98_BUILD_MANIFEST.md\n", True)
+        for extra in ("M\ttools/test_dossier.py", "M\ttools/seal_scope.py", "M\t.github/workflows/ci.yml", "M\tAGENTS.md",
+                      "M\tdocs/97_DOSSIER_MAINTENANCE_LOG.md", "A\tdocs/decisions/DR-GOV-2099-01-01-999-x.md",
+                      "M\tcrates/core-runtime/src/lib.rs", "D\tevidence/m10/PX-000/TASK_CARD.md", "A\tevidence/../tools/x.py"):
+            self.assertIn(extra.split("\t")[1], scope(seal + extra + "\n", False))
+        scope("", False)
+        scope("D\tmanifest.json\n", False)
+        for mode in ("120000", "160000", "100755"):
+            self.assertIn("regular non-executable", scope(seal + "A\tevidence/m10/PX-000/x\t000000\t" + mode + "\n", False))
 
     # The fifth field is the record's status: "accepted", "proposed", or "rejected" (009, DR-GOV-2026-11-11-009: its rows PX-077..081 are
     # withdrawn DEFERRED rows with no task, so the row-by-row checks below skip them).

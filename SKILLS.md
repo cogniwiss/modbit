@@ -92,7 +92,7 @@ python3 tools/graph.py set <id> <STATE> [--evidence <ref> ...]
 python3 tools/graph.py status            # milestone roll-up
 python3 tools/check_dossier.py           # must pass
 ```
-`--evidence` values must follow the docs/93 grammar and `artifact:` paths must exist in the package; the tool rejects free text. Status moves one step at a time; `BLOCKED` and backward moves require `--note`. Update the milestone row in `docs/98_BUILD_MANIFEST.md` only from the roll-up. Never bulk-mark a milestone because its directories exist. If evidence expired (architecture/dependency/protocol change), move the node back to `REAL_TESTING`.  
+`--evidence` values must follow the docs/93 grammar and `artifact:` paths must exist in the package; the tool rejects free text. Status moves one step at a time; `BLOCKED` and backward moves require `--note`. Update the milestone row in `docs/98_BUILD_MANIFEST.md` only from the roll-up. Never bulk-mark a milestone because its directories exist. If evidence expired (architecture/dependency/protocol change), move the node back to `REAL_TESTING`. The update lands on `main` in a pull request, never by a direct push: with the change it belongs to, or afterwards as a seal pull request from a `seal/` branch that changes only the graph, the manifest, the `docs/98` row and `evidence/` (`docs/70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md`, Landing on `main`).  
 **Outputs:** consistent graph + manifest.  
 **Governed by:** `docs/87_HANDOFF_AND_MANIFEST_PROTOCOL.md`, `docs/98_BUILD_MANIFEST.md`, `docs/93_STATUS_VOCABULARY_AND_LIFECYCLE.md`.
 
