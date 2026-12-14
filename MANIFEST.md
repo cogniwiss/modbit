@@ -432,7 +432,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-044/TASK_CARD.md` | retained evidence | 943 | `3ae58dafb7714b6b8f23ed9aef430c58a26db7b34590241782ca5e81d03e1842` |
 | `evidence/m10/PX-044/ci-run-39960289486.json` | retained evidence | 46978 | `a8dbcd6ad3f3d474c37e6bf506048288320694cbf9e882e0a9124bb70a7480dd` |
 | `evidence/m10/PX-044/evidence.json` | retained evidence | 891 | `1aa97cbf7ccc292b941d7198dc0a43777ec1178d210b539a90bfa572d9a425d9` |
-| `evidence/m10/PX-045/TASK_CARD.md` | retained evidence | 4481 | `322f5df0428ddee530e6bd084fe8876a61d697419ead74ea4598998ac0e4f6a9` |
+| `evidence/m10/PX-045/TASK_CARD.md` | retained evidence | 4566 | `9b81e34d291496747835b471d55f6d864b1adc8b229cc2df57565b0b76cc989d` |
 | `evidence/m10/PX-045/ci-run-40018683027.json` | retained evidence | 46978 | `4c8f2b65e0e6636167fab16c719c969ad08b38234e126f8d31b52d77d3e8c10e` |
 | `evidence/m10/PX-045/escape-race-2026-12-12.txt` | retained evidence | 4009 | `216ee48ba92e2d76539e854dcce8af2fa5d21017fc0e2fcb5db7d07f794b749b` |
 | `evidence/m10/PX-045/evidence.json` | retained evidence | 2016 | `3a560df28f9b64ca68eb3bbbe39999bf70253105e64eda9f1ce0e9482840a6dc` |
@@ -2740,7 +2740,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
 | `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `4033e606e760de572a28e8f022d33ecac3f6383241c21711061d9d031398f3e7` |
-| `graph/project-graph.json` | project driver graph with live status | 2799430 | `20d87398063c5d324aadcb8d7de05ebe2f8b69a2622ec86b6046747cdac4c2d3` |
+| `graph/project-graph.json` | project driver graph with live status | 2799769 | `5b7da7713faee01fe8b61cf8f557b108e70e288ec04d957e5e76cae3efbe55bb` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 70304 | `f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |
