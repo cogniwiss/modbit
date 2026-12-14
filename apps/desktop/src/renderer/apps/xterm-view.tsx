@@ -23,6 +23,22 @@ function themeFromTokens() {
   return { background: css("--mb-color-sunken", "#101010"), foreground: css("--mb-color-text", "#f0f0f0"), cursor: css("--mb-color-text", "#f0f0f0"), selectionBackground: css("--mb-color-selected", "#444444") };
 }
 
+/** The host element's read of the view's whole buffer (`terminal-screen`): a function returning every line, scrollback first. */
+export const BUFFER_TEXT = "modbitBufferText";
+
+function bufferText(term: Terminal): string {
+  const b = term.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < b.length; i++) {
+    const line = b.getLine(i);
+    if (!line) continue;
+    // A wrapped row continues the line before it.
+    if (line.isWrapped && lines.length > 0) lines[lines.length - 1] += line.translateToString(true);
+    else lines.push(line.translateToString(true));
+  }
+  return lines.join("\n");
+}
+
 export interface XtermViewProps {
   sessionId: string;
   terminal: TerminalViewJson;
@@ -55,6 +71,9 @@ export function XtermView({ sessionId, terminal, onLeave, onState, onNotice, onR
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
+    // What the view holds, scrollback included (the rendered rows are only the last screenful): read by the E2E, which must
+    // see a line that scrolled up as still held. Not enumerable and gone with the view.
+    Object.defineProperty(el, BUFFER_TEXT, { configurable: true, enumerable: false, value: () => bufferText(term) });
     const controller = new TerminalController(
       window.modbit,
       {
@@ -123,6 +142,7 @@ export function XtermView({ sessionId, terminal, onLeave, onState, onNotice, onR
     void controller.start(replayStart(terminal));
     return () => {
       if (releaser) releaser.current = null;
+      delete (el as unknown as Record<string, unknown>)[BUFFER_TEXT];
       el.removeEventListener("focusin", onFocusIn);
       el.removeEventListener("focusout", onFocusOut);
       el.removeEventListener("keydown", stop);

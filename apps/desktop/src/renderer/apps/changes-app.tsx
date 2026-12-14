@@ -10,6 +10,21 @@ import { useDelivered } from "./delivered.ts";
 import { approvalOutcome } from "./pull-request-model.ts";
 
 /**
+ * Diagnostic only: what this app did with a Commit and push that waits for its approval, for the console of the window it runs
+ * in. QUAL-PX-203 failed twice on hosted macOS with the approval card gone and the commit not gone on; the E2E prints these
+ * lines when that happens. Nothing reads them and nothing is decided from them. Each names ids, states and refusal codes only,
+ * never a message, a path or a refusal's detail.
+ */
+function noteCommit(what: string, facts: Record<string, unknown>): void {
+  console.info(`modbit changes: ${what} ${JSON.stringify(facts)}`);
+}
+/** The approval's own events this window was given (their types, in order): whether its decision reached the window at all. */
+const approvalEventsSeen = (events: readonly { eventType: string; aggregateId: string }[], approvalId: string): string[] => {
+  const key = approvalId.replace(/-/g, "").toLowerCase();
+  return events.filter((e) => e.aggregateId.replace(/-/g, "").toLowerCase() === key).map((e) => e.eventType);
+};
+
+/**
  * The Changes app (REQ-PX-048, PX-104's reachability half): the task's live,
  * revision-bound diff in every task state, with the actions on it. The file
  * list and hunks are the Core's review bundle; the index, the branch, the
@@ -87,6 +102,7 @@ export function ChangesApp({ sessionId, taskId, taskState: givenState, refreshKe
       setError(null);
     } catch (e) {
       if (mine === seq.current) setError((e as Error).message);
+      noteCommit("state read failed", { load: mine, current: mine === seq.current, code: parseRefusal(e).code });
     }
   }, [taskId]);
   // The diff follows the task: it is read again whenever the task moves (the caller's refresh key) and on demand.
@@ -168,6 +184,7 @@ export function ChangesApp({ sessionId, taskId, taskState: givenState, refreshKe
   /** Shows the approval card and fences off every state read before it: a load that was already running (or that `act` saw discarded) can predate the approval, and would clear the card as if the Core no longer held it. */
   const raise = (ack: CommitPushAckInfo) => {
     raisedAt.current = ++seq.current;
+    noteCommit("approval card raised", { approvalId: ack.approvalId, status: ack.status, raisedAt: raisedAt.current, elsewhere: !!approvalElsewhere });
     setCommit(ack);
     void load();
   };
@@ -203,6 +220,7 @@ export function ChangesApp({ sessionId, taskId, taskState: givenState, refreshKe
   useEffect(() => {
     if (!outcome || !commit || commit.status !== "APPROVAL_PENDING" || busy) return;
     const ack = commit;
+    noteCommit("approval decided elsewhere", { approvalId: ack.approvalId, outcome });
     if (outcome !== "approved") {
       setCommit({ ...ack, status: "DENIED", detail: outcome === "expired" ? "The approval expired; nothing was committed or pushed." : "The approval was denied; nothing was committed or pushed." });
       return;
@@ -211,10 +229,12 @@ export function ChangesApp({ sessionId, taskId, taskState: givenState, refreshKe
     void window.modbit
       .commitAndPush(sessionId, taskId, { message: ack.message, expectedHead: ack.headBefore, expectedStagedDigest: ack.stagedDigest })
       .then((r) => {
+        noteCommit("commit after the approval answered", { approvalId: ack.approvalId, status: r.status, code: r.code });
         setCommit(r);
         if (ack.pushOnly === false) setMessage("");
       })
       .catch((e) => {
+        noteCommit("commit after the approval refused", { approvalId: ack.approvalId, code: parseRefusal(e).code });
         setRefusal(parseRefusal(e));
         setCommit(null);
       })
@@ -226,7 +246,18 @@ export function ChangesApp({ sessionId, taskId, taskState: givenState, refreshKe
   // An approval card is shown only while the Core still holds that approval as pending: after a restart or a decision made elsewhere it goes, and the list below says how the attempt stands.
   useEffect(() => {
     if (approvalElsewhere && outcome) return;
-    if (state && commit?.status === "APPROVAL_PENDING" && loaded.current > raisedAt.current && !state.effects.some((e) => e.approvalId === commit.approvalId && e.state === "APPROVAL_PENDING")) setCommit(null);
+    if (state && commit?.status === "APPROVAL_PENDING" && loaded.current > raisedAt.current && !state.effects.some((e) => e.approvalId === commit.approvalId && e.state === "APPROVAL_PENDING")) {
+      noteCommit("approval card dropped: the state read does not list it as pending", {
+        approvalId: commit.approvalId,
+        loaded: loaded.current,
+        raisedAt: raisedAt.current,
+        effects: state.effects.map((e) => [e.approvalId, e.state]),
+        eventsSeen: approvalEventsSeen(given.events, commit.approvalId),
+      });
+      setCommit(null);
+    }
+    // `given` is read for the note only; the decision is the same without it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, commit, approvalElsewhere, outcome]);
 
   // The list's scroll is put back once, when the change set it scrolled is on screen again.

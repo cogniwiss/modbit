@@ -5,7 +5,7 @@
  * runner's own Node on a PTY, so no `sh` or `stty` is assumed), and the
  * renderer-side collectors the IPC-level specs use.
  */
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { createServer, type Server } from "node:http";
 
 export interface ModelReply {
@@ -158,4 +158,17 @@ export async function readTerminal(page: Page, a: { sessionId: string; taskId: s
     if (r.breaks.length) throw new Error(`the terminal stream was not contiguous from ${a.after}: ${r.breaks.slice(0, 5).join("; ")}`);
     return { bytes: r.bytes, head: r.head, maxInFlight: Number(r.maxInFlight), window: r.window };
   });
+}
+
+/**
+ * Everything a terminal view holds, scrollback included (`terminal-screen`'s text is only the rows on screen, so a line can
+ * scroll out of it while the view still holds it). Read through the view's own buffer (xterm-view.tsx `modbitBufferText`).
+ */
+export async function terminalBuffer(screen: Locator): Promise<string> {
+  const text = await screen.evaluate((el) => {
+    const read = (el as unknown as { modbitBufferText?: () => string }).modbitBufferText;
+    return typeof read === "function" ? read() : null;
+  });
+  if (text === null) throw new Error("the terminal view offers no buffer read (modbitBufferText)");
+  return text;
 }
