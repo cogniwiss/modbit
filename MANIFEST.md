@@ -432,8 +432,9 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-044/TASK_CARD.md` | retained evidence | 943 | `3ae58dafb7714b6b8f23ed9aef430c58a26db7b34590241782ca5e81d03e1842` |
 | `evidence/m10/PX-044/ci-run-39960289486.json` | retained evidence | 46978 | `a8dbcd6ad3f3d474c37e6bf506048288320694cbf9e882e0a9124bb70a7480dd` |
 | `evidence/m10/PX-044/evidence.json` | retained evidence | 891 | `1aa97cbf7ccc292b941d7198dc0a43777ec1178d210b539a90bfa572d9a425d9` |
-| `evidence/m10/PX-045/TASK_CARD.md` | retained evidence | 2091 | `2b67d21ff7e968b175197d1b83baa80341294e4d0dd4e94e51d0442f614ef7d0` |
+| `evidence/m10/PX-045/TASK_CARD.md` | retained evidence | 4481 | `322f5df0428ddee530e6bd084fe8876a61d697419ead74ea4598998ac0e4f6a9` |
 | `evidence/m10/PX-045/ci-run-40018683027.json` | retained evidence | 46978 | `4c8f2b65e0e6636167fab16c719c969ad08b38234e126f8d31b52d77d3e8c10e` |
+| `evidence/m10/PX-045/escape-race-2026-12-12.txt` | retained evidence | 4009 | `216ee48ba92e2d76539e854dcce8af2fa5d21017fc0e2fcb5db7d07f794b749b` |
 | `evidence/m10/PX-045/evidence.json` | retained evidence | 2016 | `3a560df28f9b64ca68eb3bbbe39999bf70253105e64eda9f1ce0e9482840a6dc` |
 | `evidence/m10/PX-048/TASK_CARD.md` | retained evidence | 6932 | `68655d548c47d69cc19e9705da0c45fba7d6abb9adf1fba15f1fe958eb138a9d` |
 | `evidence/m10/PX-048/read-leaves-index/mutations.log` | retained evidence | 2510 | `6736d5f6f697646065beec5a33fc0f9f252feb9e8321ffa4f0dbbe907f77a551` |
@@ -2738,7 +2739,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
 | `graph/PROJECT_GRAPH.md` | human view of the graph | 49423 | `c2f0fbc978fd8b309537644a092e135b78349cdd23fc2638b5f39c11959eeb9f` |
-| `graph/project-graph.json` | project driver graph with live status | 2798725 | `b30b6fa15b69820b1da8fc63dd087bd2609b334d9eef89ef147d7a9fc7976b0c` |
+| `graph/project-graph.json` | project driver graph with live status | 2799430 | `4254de8ed2bcb740b2296dcaa5538b1d08a9f4004359ef8cc13071e9b368dba3` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 70304 | `f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |
