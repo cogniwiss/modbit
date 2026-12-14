@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { layers } from "./layers.ts";
 import { isMacPlatform, keyScopes, type KeyScope } from "./keys.ts";
 
@@ -9,19 +9,24 @@ function useLatest<T>(value: T): RefObject<T> {
   return ref;
 }
 
-/** While `open`, this component is a layer: Escape closes the innermost one. */
+/**
+ * While `open`, this component is a layer: Escape closes the innermost one. The layer is pushed in a layout effect, in the
+ * same commit that puts the component on screen: a passive effect can run a task later (always for a render that is not a
+ * key's own, such as a dialog opened from another effect), and an Escape that arrived in between found no layer and fell
+ * through to the shell's Back while the dialog stayed open (CI run 48987642602).
+ */
 export function useLayer(open: boolean, id: string, modal: boolean, onClose: () => void): void {
   const latest = useLatest(onClose);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
     return layers.push({ id, modal, onClose: () => latest.current() });
   }, [open, id, modal, latest]);
 }
 
-/** While `active`, the scope is on the key-scope stack. */
+/** While `active`, the scope is on the key-scope stack; pushed at commit, like a layer, so a blocking scope blocks from the first frame it is shown. */
 export function useKeyScope(active: boolean, scope: KeyScope | null): void {
   const latest = useLatest(scope);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active || !latest.current) return;
     const s = latest.current;
     return keyScopes.push({ id: s.id, blocking: s.blocking, priority: s.priority ?? 0, resolve: (e, mac) => latest.current?.resolve(e, mac) ?? null });
