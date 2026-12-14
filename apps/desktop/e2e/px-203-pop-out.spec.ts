@@ -24,7 +24,7 @@ import { Gate } from "./support/stream-model.ts";
 import { nodeTerminal, terminalBuffer } from "./support/apps-harness.ts";
 import { routedModel, sessionOf, type ModelPart } from "./support/conversation-harness.ts";
 import { expectTaskState, openTask, runTask, showPane } from "./support/new-task.ts";
-import { accessible, appDir, closeApp, git, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
+import { accessible, appDir, closeApp, git, gitWhileWritten, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
 import { guardDrift, referenceDrift, windowFacts, type WindowFacts } from "./support/window-guard.ts";
 
 const SHOTS = process.env.MODBIT_SHOTS_DIR ?? "";
@@ -401,7 +401,7 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     await card.getByTestId("approval-run").click();
     if (await card.getByTestId("approval-confirm").isVisible().catch(() => false)) await card.getByTestId("approval-confirm-run").click();
     await expect.poll(async () => (await decidedFromPane([], page, sessionId, pending.approvalId)).length, { message: "a decided approval fails the check" }).toBeGreaterThan(0);
-    await expect.poll(() => git(repo, "remote", "-v").includes(bare), { timeout: 60_000, message: "the remote was added under the approval" }).toBe(true);
+    await expect.poll(async () => (await gitWhileWritten(repo, ["remote", "-v"])).includes(bare), { timeout: 60_000, message: "the remote was added under the approval" }).toBe(true);
     await expectTaskState(page, taskId, "ReadyForReview", 90_000);
 
     // ---- Closing each window brings its pane back to the dock as it was: the Terminal by its own Back to the dock, Changes by the window's close.
@@ -437,6 +437,11 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
 
     // ---- Commit and push from the Changes window: the approval is answered on the app window's card, and the commit goes on in the window.
     const commitWin = await nextPaneWindow(app, "changes", () => page.getByTestId("pane-popout-changes").click());
+    // Diagnostic only: the Changes app's notes on the waiting commit (QUAL-PX-203 failed twice on hosted macOS at the commit below).
+    const changesNotes: string[] = [];
+    commitWin.on("console", (m) => {
+      if (m.text().startsWith("modbit changes:")) changesNotes.push(m.text());
+    });
     await expect(commitWin.getByTestId("changes-diff"), "popped out again, it shows the file the dock showed").toHaveAttribute("data-path", "list.txt", { timeout: 30_000 });
     await expect(commitWin.getByTestId("changes-stage-all")).toBeEnabled({ timeout: 60_000 });
     await commitWin.getByTestId("changes-stage-all").click();
@@ -461,7 +466,17 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
       .poll(async () => ((await card.getByTestId("approval-confirm").isVisible().catch(() => false)) ? "confirm" : (await card.isVisible().catch(() => false)) ? "waiting" : "gone"), { message: "the card asks twice for a push, or is answered", timeout: 15_000 })
       .not.toBe("waiting");
     if (await card.getByTestId("approval-confirm").isVisible().catch(() => false)) await card.getByTestId("approval-confirm-run").click();
-    await expect(commitWin.getByTestId("changes-result"), "the commit went on in the window once allowed").toHaveAttribute("data-status", "COMPLETED", { timeout: 60_000 });
+    await expect(commitWin.getByTestId("changes-result"), "the commit went on in the window once allowed")
+      .toHaveAttribute("data-status", "COMPLETED", { timeout: 60_000 })
+      .catch(async (e: Error) => {
+        // The assertion is unchanged and still fails; this only says what the window did and what the Core holds now.
+        const effects = await commitWin.evaluate((t) => window.modbit.changesState(t).then((s) => s.effects.map((x) => [x.approvalId, x.state])), taskId).catch((x: Error) => x.message);
+        const pendingNow = await pendingOf(page, sessionId).then((l) => l.map((p) => p.approvalId), (x: Error) => x.message);
+        const report = [`approval answered on the card: ${commitApproval}`, ...changesNotes, `effects now: ${JSON.stringify(effects)}`, `pending approvals now: ${JSON.stringify(pendingNow)}`].join("\n");
+        console.log(`QUAL-PX-203 Changes window diagnostics:\n${report}`);
+        await test.info().attach("changes-window-diagnostics", { body: report, contentType: "text/plain" });
+        throw e;
+      });
     expect(git(bare, "branch", "--list").trim(), "the branch is on the remote").not.toBe("");
     await clickAndClose(commitWin, "pane-return");
     await expect.poll(() => windowCount(app)).toBe(1);
