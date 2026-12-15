@@ -115,3 +115,12 @@ buffering. The test now sends 2 MiB frames until one stalls (at most 8), drops t
 send, and the broker must read every frame whole and in order, then the small one.
 Local: 5/5 pass. Mutation (leading finish() removed from MessageWriter::send):
 fails at "the broker read every frame"; restored: passes.
+
+== Hosted run 49515425630 at dab0e9ac (2026-12-15), not a landing proof ==
+
+One failed test on windows-latest desktop E2E: apps-panel.spec.ts:407, "terminal-leave"
+not focused after Shift+Escape (229 others passed). Cause not proven. At the failure
+the terminal view was live with the expected output; the branch changes no desktop file;
+the test passed on Windows at 3dca75c1 with the same framing code; the spec repeated 8
+times on macOS passes (88/88). main then moved to f0cc269e, so the run is superseded by
+one on the new merge, which runs this test again.
