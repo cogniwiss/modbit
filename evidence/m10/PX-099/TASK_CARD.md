@@ -42,4 +42,7 @@ precondition was backpressure. Windows accepted the first 2 MiB write while
 the peer was idle. Reuse commit:c658c38b from the existing branch, which
 requires a stalled send within eight frames and verifies the complete ordered
 sequence after cancellation. See windows-framing-2026-12-12.txt for the
-original diagnosis and mutation check. Hosted Windows confirmation pending.
+original diagnosis and mutation check. Hosted Windows run:49515425630
+at revision:dab0e9ac, job 152443012759, passed both cancellation tests
+and an_acknowledged_writes_cursor_is_where_the_input_landed. The Windows
+desktop job failed separately on terminal keyboard focus (PX-048).

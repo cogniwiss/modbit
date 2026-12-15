@@ -2490,8 +2490,8 @@
     },
     {
       "path": "evidence/m10/PX-048/TASK_CARD.md",
-      "bytes": 6932,
-      "sha256": "68655d548c47d69cc19e9705da0c45fba7d6abb9adf1fba15f1fe958eb138a9d"
+      "bytes": 8096,
+      "sha256": "b0a3d104586a65d869cb9f6261af2c39f7301f17dcf5ae6d531716087f38b9a1"
     },
     {
       "path": "evidence/m10/PX-048/read-leaves-index/mutations.log",
@@ -3010,8 +3010,8 @@
     },
     {
       "path": "evidence/m10/PX-099/TASK_CARD.md",
-      "bytes": 3113,
-      "sha256": "53862355a6588ad5bcdd5c9000cba358965f21fd10f0ec986c66607740ade78d"
+      "bytes": 3318,
+      "sha256": "fc926b9b157996edbd3941ae5e62a3e4b22ce5a5cdd18236042c3ceeaca33bf8"
     },
     {
       "path": "evidence/m10/PX-099/ci-run-39960289486.json",
