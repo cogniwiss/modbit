@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-15 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-16 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -991,7 +991,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-202/ci-run-43691278961.json` | retained evidence | 65329 | `ddc15f1fb4621c385c951972dcfef66c08faeeb60391a6a50cb1d0142f40050d` |
 | `evidence/m10/PX-202/desktop-e2e-full-results.txt` | retained evidence | 40912 | `84ef70030296473cd5c45d2201c32ff5b6c3af87d1ece9b2f5cd2de1032ea6a1` |
 | `evidence/m10/PX-202/evidence.json` | retained evidence | 11784 | `b3d70c76ab999676b5199eb39bef5e4236c65ca2a72dc9b22b7c8f550fe86c2e` |
-| `evidence/m10/PX-203/TASK_CARD.md` | retained evidence | 20432 | `d5510d433bed8a258fd55603e2fff0ea842799e1ec4e43d3ccb7b9f12d05448f` |
+| `evidence/m10/PX-203/TASK_CARD.md` | retained evidence | 22043 | `4995d905fe92c153c0409b7b543911965fc56cfc925ec02a9dc115a3ce4499b3` |
 | `evidence/m10/PX-203/after/changes-popped-out-dark.png` | retained evidence | 152684 | `fe5475e1494c4100b1d6adfefb01240595e6333487fe85f672c4fedf3e3629aa` |
 | `evidence/m10/PX-203/after/changes-popped-out-light.png` | retained evidence | 153329 | `10f76fad5100cd91c212152061e65c064b5fc9b4fcce84921ee8b4262b2dfacf` |
 | `evidence/m10/PX-203/after/dock-without-them-dark.png` | retained evidence | 402860 | `f29530dbebb3cb0f6b4c57f80f6f6c4b52f18e47136a1cefa5d03d3dd63e6b9d` |
@@ -1016,7 +1016,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-204/ci-run-43762302238.json` | retained evidence | 65329 | `8f3b2cf1c666e0a2205e0b1ee4256ee06d470b3b287202e170096cf9de74b43c` |
 | `evidence/m10/PX-204/desktop-e2e-full-results.txt` | retained evidence | 42165 | `d450226fcdd54da228545a889141c9dd6d7821d06f6dc4c1c3970cfdc96bbb51` |
 | `evidence/m10/PX-204/evidence.json` | retained evidence | 6398 | `1213ff2e1a83c4220bf513c5a81843e38b5d36a8b049c4f6932d6d672a44a66c` |
-| `evidence/m10/PX-205/TASK_CARD.md` | retained evidence | 18005 | `9f7d2e7235126c9b5b8ea5de112f0050a33d5fcd4b693211c6b9eebf80af85fb` |
+| `evidence/m10/PX-205/TASK_CARD.md` | retained evidence | 19032 | `f9145cd31aafc3ebf2fe869ff1fae9647b3adc069909f0a3d453a301db18e1dd` |
 | `evidence/m10/PX-205/after/home-destructive-opens-task-comfortable-dark.png` | retained evidence | 263533 | `e3d1bf1c2a9ec449aa7d25f8c6e814f59d6f3d8f4573b86fa3639ac5013b5294` |
 | `evidence/m10/PX-205/after/home-destructive-opens-task-comfortable-light.png` | retained evidence | 264402 | `860f44ea7938ef1a010145b56b0d442e838fdf65c30ce0be309447f1a0fd648e` |
 | `evidence/m10/PX-205/after/home-destructive-opens-task-compact-dark.png` | retained evidence | 250353 | `e464ce4d8cc40f376059d948dd17bf8ec32290b25307d7de22a3c5628064e2e9` |
@@ -1036,7 +1036,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-205/ci-run-43821013355.json` | retained evidence | 65329 | `666ac9f738d878ad127054fd2f94e33c363b1a7bcbeb1a4d9b53fb05582c902f` |
 | `evidence/m10/PX-205/desktop-e2e-full-results.txt` | retained evidence | 42301 | `06218b382a9448ca492096250e7ce82608196c45925bb10a2c67adf4b99a017b` |
 | `evidence/m10/PX-205/evidence.json` | retained evidence | 7774 | `a0cfe49c794c0b3cb25e04707a00af8db23f185e4e2d0df64fa03cbb8de18779` |
-| `evidence/m10/PX-206/TASK_CARD.md` | retained evidence | 30318 | `f4b97b9870fc94bbe7bb0e74c4026cb169e7ea39cc443be44d2b83d5e8f9a9f5` |
+| `evidence/m10/PX-206/TASK_CARD.md` | retained evidence | 31346 | `76daaffb7e3e9a80f17b4b685e42a56fb24661bdf498ffb7955eb3a4b018fb72` |
 | `evidence/m10/PX-206/after/inbox-after-restart-comfortable-dark.png` | retained evidence | 294074 | `94ab6adf6c00cf390daa5c285d2fa834cc9eeadfce01e7c327fbe40a7ff00fcd` |
 | `evidence/m10/PX-206/after/inbox-after-restart-comfortable-light.png` | retained evidence | 294366 | `6932827941964e49b29e696d583534fdf4b02404e7e925332ff902bd2b1ba7c5` |
 | `evidence/m10/PX-206/after/inbox-after-restart-compact-dark.png` | retained evidence | 275642 | `7cadb0dbb9fae09f6604a5db6a82f281890de5749de7a6594f31bca5f10c4510` |
@@ -2744,8 +2744,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a` |
-| `graph/project-graph.json` | project driver graph with live status | 2804013 | `f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `e138c522d81a1c4ade3ddc978e6b2ffc8cd80dd37ec060f5ad4146f56c3353ea` |
+| `graph/project-graph.json` | project driver graph with live status | 2805187 | `377592a292480eb92f8fdb471e3f937a0eaa4db093837627c1c14b7e19ef5663` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 71994 | `9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |

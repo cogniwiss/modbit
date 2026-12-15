@@ -2,7 +2,7 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-15",
+  "generated_on": "2026-12-16",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
@@ -5240,8 +5240,8 @@
     },
     {
       "path": "evidence/m10/PX-203/TASK_CARD.md",
-      "bytes": 20432,
-      "sha256": "d5510d433bed8a258fd55603e2fff0ea842799e1ec4e43d3ccb7b9f12d05448f"
+      "bytes": 22043,
+      "sha256": "4995d905fe92c153c0409b7b543911965fc56cfc925ec02a9dc115a3ce4499b3"
     },
     {
       "path": "evidence/m10/PX-203/after/changes-popped-out-dark.png",
@@ -5365,8 +5365,8 @@
     },
     {
       "path": "evidence/m10/PX-205/TASK_CARD.md",
-      "bytes": 18005,
-      "sha256": "9f7d2e7235126c9b5b8ea5de112f0050a33d5fcd4b693211c6b9eebf80af85fb"
+      "bytes": 19032,
+      "sha256": "f9145cd31aafc3ebf2fe869ff1fae9647b3adc069909f0a3d453a301db18e1dd"
     },
     {
       "path": "evidence/m10/PX-205/after/home-destructive-opens-task-comfortable-dark.png",
@@ -5465,8 +5465,8 @@
     },
     {
       "path": "evidence/m10/PX-206/TASK_CARD.md",
-      "bytes": 30318,
-      "sha256": "f4b97b9870fc94bbe7bb0e74c4026cb169e7ea39cc443be44d2b83d5e8f9a9f5"
+      "bytes": 31346,
+      "sha256": "76daaffb7e3e9a80f17b4b685e42a56fb24661bdf498ffb7955eb3a4b018fb72"
     },
     {
       "path": "evidence/m10/PX-206/after/inbox-after-restart-comfortable-dark.png",
@@ -14006,12 +14006,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49771,
-      "sha256": "df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a"
+      "sha256": "e138c522d81a1c4ade3ddc978e6b2ffc8cd80dd37ec060f5ad4146f56c3353ea"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2804013,
-      "sha256": "f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0"
+      "bytes": 2805187,
+      "sha256": "377592a292480eb92f8fdb471e3f937a0eaa4db093837627c1c14b7e19ef5663"
     },
     {
       "path": "tools/build_graph.py",

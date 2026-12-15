@@ -3,7 +3,7 @@
  "product": "Modbit",
  "edition": "V3.3 EPR v1.1",
  "authority_date": "2026-09-05",
- "generated_on": "2026-12-15",
+ "generated_on": "2026-12-16",
  "generator": "tools/build_graph.py",
  "status_vocabulary": [
   "NOT_STARTED",
@@ -41750,9 +41750,19 @@
    "evidence": [
     "run:43709635767",
     "commit:7ec3f2b8",
-    "artifact:evidence/m10/PX-203/evidence.json"
+    "artifact:evidence/m10/PX-203/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-15T13:16:24Z"
+   "notes": [
+    {
+     "at": "2026-12-15T21:28:30Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, squash-merged as 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement. Still open: the macOS stall at px-203-pop-out.spec.ts:459 (runs 49215407977, 49229521048) was not reproduced and has no known cause; it is instrumented, not fixed."
+    }
+   ],
+   "status_changed_on": "2026-12-15T21:28:30Z"
   },
   {
    "id": "PX-204",
@@ -41809,9 +41819,19 @@
    "evidence": [
     "run:43821013355",
     "commit:1a8298f5",
-    "artifact:evidence/m10/PX-205/evidence.json"
+    "artifact:evidence/m10/PX-205/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-16T13:11:41Z"
+   "notes": [
+    {
+     "at": "2026-12-15T21:28:30Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement."
+    }
+   ],
+   "status_changed_on": "2026-12-15T21:28:30Z"
   },
   {
    "id": "PX-206",
@@ -41840,9 +41860,19 @@
    "evidence": [
     "run:44107179468",
     "commit:094d83f4",
-    "artifact:evidence/m10/PX-206/evidence.json"
+    "artifact:evidence/m10/PX-206/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-18T06:04:18Z"
+   "notes": [
+    {
+     "at": "2026-12-15T21:28:30Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement."
+    }
+   ],
+   "status_changed_on": "2026-12-15T21:28:30Z"
   },
   {
    "id": "PX-207",

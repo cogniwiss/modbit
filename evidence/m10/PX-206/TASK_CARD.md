@@ -131,3 +131,9 @@ None weakened. Each moved with its fact:
 - CI run 44107179468 on head b69163c0 (the branch with main fa40268f merged, after the supply-chain pins #226 and the advisory ignores #228): all 19 checks passed. The first attempt failed macOS `terminal-history.spec.ts:94` (seen on main before); two reruns got no macOS runner and were cancelled; the fourth attempt passed. Merged to main as 094d83f4 (moss101/modbit#225).
 - The owner reviewed the screenshots, asked "Fix the count first", reviewed the retaken screenshots with the badge equal to Needs you, and answered "Yes, seal when green" on 2026-11-18.
 - Left open at the seal: task-list rows still read "shell.exec asks for…" (PX-199's surface); OS notification bodies in Core words (PX-023's surface); Always allow and answering questions in place are not on Inbox (they open their task); the Inbox keeps the shield icon.
+
+## Correction (landed 2026-12-14, cogniwiss/modbit#289)
+
+- The same git poll as PX-203's, here `px-206-inbox.spec.ts:399`, changed as a precaution; it had not been seen failing. On Windows, git replaces `.git/config` by renaming its lock file over it, and a reader that opens it meanwhile is refused ("Permission denied"). `expect.poll` does not retry a value function that throws, so one refusal ended the wait. `gitWhileWritten` (`e2e/support/ui-harness.ts`) reads again on that refusal only, for at most 5 s; any other failure, or the same one lasting longer, still fails the test. The race is read from the failure and the code; it was not reproduced (no Windows machine).
+- Landed: squash-merged to main as 945c7ff4 from head b651df9f; hosted run 49269065465 passed all 19 jobs, `CI_COMPATIBLE summary` included. Status unchanged (COMPLETE).
+- Main's own run on 945c7ff4 (49386613448) is red on one other test, `awl.spec.ts:554` on Ubuntu (PX-194, PX-198). `px-203-pop-out`, `px-205-home` and `px-206-inbox` passed in it.
