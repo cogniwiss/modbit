@@ -14005,13 +14005,13 @@
     },
     {
       "path": "graph/PROJECT_GRAPH.md",
-      "bytes": 49556,
-      "sha256": "ea3d2eeffe7501361af3924b32c3c1ab0dfdb373687bff674182ae1de6f0cb5e"
+      "bytes": 49771,
+      "sha256": "df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2803529,
-      "sha256": "fb538aef2ed5b7eb87ffa70ba64c5d11af6b5c453f75e111aab94a72086c4e22"
+      "bytes": 2804013,
+      "sha256": "f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0"
     },
     {
       "path": "tools/build_graph.py",

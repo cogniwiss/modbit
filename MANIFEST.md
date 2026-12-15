@@ -2744,8 +2744,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49556 | `ea3d2eeffe7501361af3924b32c3c1ab0dfdb373687bff674182ae1de6f0cb5e` |
-| `graph/project-graph.json` | project driver graph with live status | 2803529 | `fb538aef2ed5b7eb87ffa70ba64c5d11af6b5c453f75e111aab94a72086c4e22` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a` |
+| `graph/project-graph.json` | project driver graph with live status | 2804013 | `f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 71994 | `9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |
