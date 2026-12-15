@@ -189,11 +189,13 @@ export class CoreSupervisor {
       child.stdout?.destroy();
       child.kill();
       // The Core is crash-safe (every accepted command is durable before its
-      // ack), so a quitting desktop escalates to SIGKILL almost at once: a Core
-      // that outlives the desktop would hold the profile lock against the next one.
+      // ack), so a quitting desktop escalates to SIGKILL soon: a Core that
+      // outlives the desktop would hold the profile lock against the next one.
+      // The bound leaves it time to stop its MCP servers, which it alone can
+      // (one that ignores its closed input is killed after a 400 ms grace).
       const escalate = setTimeout(() => {
         if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      }, 250);
+      }, 1500);
       escalate.unref();
     }
   }

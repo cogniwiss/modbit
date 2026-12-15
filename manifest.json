@@ -2,13 +2,13 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-14",
+  "generated_on": "2026-12-15",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
     "root_and_tooling": 2629,
-    "docs_bytes": 2506495
+    "docs_bytes": 2506932
   },
   "sections": [
     {
@@ -230,8 +230,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Terminal, Execution Router, and Sandbox Architecture",
-      "bytes": 30764,
-      "sha256": "7373d4480d7ff4165b57db3204cb2df9eb13d3df2050471f6838af1a67329f4f"
+      "bytes": 31201,
+      "sha256": "d293f396172ff507ed49f48f1bb963891e9f8da91b83541e192196afb1fffc47"
     },
     {
       "path": "docs/22_BROWSER_AND_COMPUTER_USE.md",
@@ -2745,8 +2745,8 @@
     },
     {
       "path": "evidence/m10/PX-065/TASK_CARD.md",
-      "bytes": 1924,
-      "sha256": "ad76884525dda5cf7bc24118b116fa81a9db693d5f6e0f51a37fc64a60d7c56e"
+      "bytes": 3117,
+      "sha256": "9b552040dcb5f29fb9508f4330e8c7572517a31ccc28a0efbbfb65c9b7d9a499"
     },
     {
       "path": "evidence/m10/PX-065/ci-run-39029466637.json",
@@ -14006,12 +14006,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49771,
-      "sha256": "56c418b86e489729cbf81350bece017cbb5bca1c87ce7574ea04ae49040d8ba3"
+      "sha256": "df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2804013,
-      "sha256": "a983a0ba24b27fe9bc2bad1ad17ba2050106beb65d44a0ff814d8d27cc52f8b8"
+      "sha256": "f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0"
     },
     {
       "path": "tools/build_graph.py",
