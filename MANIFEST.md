@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-14 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-15 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -206,6 +206,14 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/dossier-gov-009/tests.log` | retained evidence | 7781 | `1cc27e702cce8ef13f8f21c13be2418ec123f4dbccda03c07f8a66b1d9e601d5` |
 | `evidence/dossier-gov-009/validation.json` | retained evidence | 3724 | `67f1c48e14749b95569263b8b7cacf6201111945f0f0a91554b9fec5c1d5650f` |
 | `evidence/dossier-gov-010/baseline.json` | retained evidence | 1751 | `87bc580a7d1d5ef370a49886e18fc774eb8ae26342183dff0fbc4a5acb3876c9` |
+| `evidence/dossier-gov-010/enforcement/branch-public-after.json` | retained evidence | 3895 | `5d226d464e975d16c03c3a95fa09e355e8a75e169559d94fb264af1e0e6d1d05` |
+| `evidence/dossier-gov-010/enforcement/first-seal-main-run-49529813639.txt` | retained evidence | 159 | `4c291f00f96370887eb22a14f4ec424435bc140c8f3f413f72b65ec017807d8c` |
+| `evidence/dossier-gov-010/enforcement/first-seal-pr-290-scope-step.json` | retained evidence | 228 | `81e4604868bb5a117f9e071ea68e0fb8156aa3b7be91155315f627c8adc84a3e` |
+| `evidence/dossier-gov-010/enforcement/protection-after.json` | retained evidence | 4216 | `82e2253c38a956cd0ecc16fbb62fbcfc7526b0eedd970e185fc36c04c9e8ee50` |
+| `evidence/dossier-gov-010/enforcement/protection-before.json` | retained evidence | 3938 | `dfb80eaa54787b69ff3406a837162e6ec7e772c18403650c43d9272a35fb7dfc` |
+| `evidence/dossier-gov-010/enforcement/protection-stage1.json` | retained evidence | 3937 | `bb7ad5931da4cca71dfe518c90959a58ab6ee603977d65275438a7bb58a0d887` |
+| `evidence/dossier-gov-010/enforcement/refusal-1-admin-enforcement.txt` | retained evidence | 674 | `9f5d1e0d6061cb97a189538f614028540194957cd41460a09a9b60f43371b51a` |
+| `evidence/dossier-gov-010/enforcement/refusal-2-new-commit.txt` | retained evidence | 752 | `2ed311fdebe3550b884ac11484da1eed8c2e4bc7fc6ac303f24fed54eef57505` |
 | `evidence/dossier-gov-010/seal-scope-replay.txt` | retained evidence | 4027 | `c082b042cec53b9f9672f622357beb3738fcb75631c316e54a77cae21f64f274` |
 | `evidence/dossier-gov-010/tests.log` | retained evidence | 8178 | `27db344fde9a13bfb8f87dfcf9b33418fc7ed197075590c3d62b2389105b3810` |
 | `evidence/dossier-gov-010/validation.json` | retained evidence | 4844 | `7f2208280287e398e7f64792b3674e46b9088c311da4363cc4cbb42224b69715` |
@@ -2744,8 +2752,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `56c418b86e489729cbf81350bece017cbb5bca1c87ce7574ea04ae49040d8ba3` |
-| `graph/project-graph.json` | project driver graph with live status | 2804013 | `a983a0ba24b27fe9bc2bad1ad17ba2050106beb65d44a0ff814d8d27cc52f8b8` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a` |
+| `graph/project-graph.json` | project driver graph with live status | 2804013 | `f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 71994 | `9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |

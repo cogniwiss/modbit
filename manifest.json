@@ -2,12 +2,12 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-14",
+  "generated_on": "2026-12-15",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2629,
+    "root_and_tooling": 2637,
     "docs_bytes": 2506495
   },
   "sections": [
@@ -1312,6 +1312,46 @@
       "path": "evidence/dossier-gov-010/baseline.json",
       "bytes": 1751,
       "sha256": "87bc580a7d1d5ef370a49886e18fc774eb8ae26342183dff0fbc4a5acb3876c9"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/branch-public-after.json",
+      "bytes": 3895,
+      "sha256": "5d226d464e975d16c03c3a95fa09e355e8a75e169559d94fb264af1e0e6d1d05"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/first-seal-main-run-49529813639.txt",
+      "bytes": 159,
+      "sha256": "4c291f00f96370887eb22a14f4ec424435bc140c8f3f413f72b65ec017807d8c"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/first-seal-pr-290-scope-step.json",
+      "bytes": 228,
+      "sha256": "81e4604868bb5a117f9e071ea68e0fb8156aa3b7be91155315f627c8adc84a3e"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-after.json",
+      "bytes": 4216,
+      "sha256": "82e2253c38a956cd0ecc16fbb62fbcfc7526b0eedd970e185fc36c04c9e8ee50"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-before.json",
+      "bytes": 3938,
+      "sha256": "dfb80eaa54787b69ff3406a837162e6ec7e772c18403650c43d9272a35fb7dfc"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-stage1.json",
+      "bytes": 3937,
+      "sha256": "bb7ad5931da4cca71dfe518c90959a58ab6ee603977d65275438a7bb58a0d887"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/refusal-1-admin-enforcement.txt",
+      "bytes": 674,
+      "sha256": "9f5d1e0d6061cb97a189538f614028540194957cd41460a09a9b60f43371b51a"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/refusal-2-new-commit.txt",
+      "bytes": 752,
+      "sha256": "2ed311fdebe3550b884ac11484da1eed8c2e4bc7fc6ac303f24fed54eef57505"
     },
     {
       "path": "evidence/dossier-gov-010/seal-scope-replay.txt",
@@ -14006,12 +14046,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 49771,
-      "sha256": "56c418b86e489729cbf81350bece017cbb5bca1c87ce7574ea04ae49040d8ba3"
+      "sha256": "df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2804013,
-      "sha256": "a983a0ba24b27fe9bc2bad1ad17ba2050106beb65d44a0ff814d8d27cc52f8b8"
+      "sha256": "f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0"
     },
     {
       "path": "tools/build_graph.py",

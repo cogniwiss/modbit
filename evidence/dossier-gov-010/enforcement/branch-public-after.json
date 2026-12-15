@@ -1,0 +1,111 @@
+{
+ "source": "unauthenticated GET /repos/cogniwiss/modbit/branches/main",
+ "name": "main",
+ "commit_sha": "f0cc269e64ed896a1b2341842789de8ced0f05a0",
+ "protected": true,
+ "protection": {
+  "enabled": true,
+  "required_status_checks": {
+   "enforcement_level": "everyone",
+   "contexts": [
+    "CI_COMPATIBLE summary (not release-grade)",
+    "cloud CI_COMPATIBLE (ubuntu-latest, real Postgres and S3-compatible storage)",
+    "desktop E2E — real Electron app against real modbit-core (macos-latest)",
+    "desktop E2E — real Electron app against real modbit-core (ubuntu-latest)",
+    "desktop E2E — real Electron app against real modbit-core (windows-latest)",
+    "dossier integrity",
+    "locked architecture files require a Decision Record (DR-M0-002)",
+    "node CI_COMPATIBLE (macos-latest)",
+    "node CI_COMPATIBLE (ubuntu-latest)",
+    "node CI_COMPATIBLE (windows-latest)",
+    "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (macos-latest)",
+    "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (ubuntu-latest)",
+    "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (windows-latest)",
+    "protocol Rust<->TS round trip and generated-code freshness (M0.3)",
+    "release supply chain — SBOMs, license gate, npm audit, reproducible build (M10.2, docs/70)",
+    "rust CI_COMPATIBLE (macos-latest)",
+    "rust CI_COMPATIBLE (ubuntu-latest)",
+    "rust CI_COMPATIBLE (windows-latest)",
+    "supply chain (advisories, licenses, unused crates; PX-167)"
+   ],
+   "checks": [
+    {
+     "context": "CI_COMPATIBLE summary (not release-grade)",
+     "app_id": 15368
+    },
+    {
+     "context": "cloud CI_COMPATIBLE (ubuntu-latest, real Postgres and S3-compatible storage)",
+     "app_id": 15368
+    },
+    {
+     "context": "desktop E2E — real Electron app against real modbit-core (macos-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "desktop E2E — real Electron app against real modbit-core (ubuntu-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "desktop E2E — real Electron app against real modbit-core (windows-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "dossier integrity",
+     "app_id": 15368
+    },
+    {
+     "context": "locked architecture files require a Decision Record (DR-M0-002)",
+     "app_id": 15368
+    },
+    {
+     "context": "node CI_COMPATIBLE (macos-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "node CI_COMPATIBLE (ubuntu-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "node CI_COMPATIBLE (windows-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (macos-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (ubuntu-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "packaged desktop (UNSIGNED test build) — starts its own Core, runs the packaged subset, updates itself (windows-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "protocol Rust<->TS round trip and generated-code freshness (M0.3)",
+     "app_id": 15368
+    },
+    {
+     "context": "release supply chain — SBOMs, license gate, npm audit, reproducible build (M10.2, docs/70)",
+     "app_id": 15368
+    },
+    {
+     "context": "rust CI_COMPATIBLE (macos-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "rust CI_COMPATIBLE (ubuntu-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "rust CI_COMPATIBLE (windows-latest)",
+     "app_id": 15368
+    },
+    {
+     "context": "supply chain (advisories, licenses, unused crates; PX-167)",
+     "app_id": 15368
+    }
+   ]
+  }
+ }
+}
