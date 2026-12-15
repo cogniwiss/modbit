@@ -23,7 +23,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { agentRow, expectTaskState, setDensity, toNewTask } from "./support/new-task.ts";
-import { accessible, appDir, box, closeApp, git, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
+import { accessible, appDir, box, closeApp, gitWhileWritten, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
 
 const SHOTS = process.env.MODBIT_SHOTS_DIR ?? "";
 const URL1 = "https://example.invalid/one.git";
@@ -492,7 +492,7 @@ test("PX-205 waiting: a protected write is decided from home's list with a real 
     await expect(page.getByTestId("home-waiting-note")).toHaveAttribute("data-kind", "ok");
     await expect(page.getByTestId("home-waiting-note")).toContainText(`Allowed once: “${ADD}”`);
     await expect.poll(() => page.evaluate((s) => window.modbit.dockApprovals(s).then((l) => l.map((a) => a.approvalId)), sid)).toEqual([destructive.approvalId]);
-    await expect.poll(() => git(repo, "remote").trim().split(/\s+/), { timeout: 60_000 }).toContain("origin1");
+    await expect.poll(async () => (await gitWhileWritten(repo, ["remote"])).trim().split(/\s+/), { timeout: 60_000 }).toContain("origin1");
     await expect(items).toHaveCount(1);
     // The destructive effect is still waiting, still undecided, and the file it would delete is still there.
     expect(await destructiveDecidedFromHome(page, sid, destructive.approvalId)).toEqual([]);

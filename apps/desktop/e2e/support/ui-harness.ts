@@ -129,6 +129,29 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
+/** Git's refusal to read a config file that is being replaced: on Windows, a reader that opens it while it is renamed over is refused. */
+const CONFIG_IN_REPLACEMENT = /unable to access '[^']*config': Permission denied/;
+
+/**
+ * `git` for a read that polls a repository the app is writing to at the same time. Git writes `.git/config` by renaming
+ * `config.lock` over it, and on Windows a reader that opens the file during that rename is refused ("unable to access
+ * '.git/config': Permission denied", then "fatal: unknown error occurred while reading the configuration files"). That refusal
+ * is read again for up to `settleMs`; any other failure, or the same refusal lasting longer, is thrown as `git` throws it.
+ * `expect.poll` does not retry a value function that throws, so a poll of `git` alone ends at the first such refusal.
+ */
+export async function gitWhileWritten(cwd: string, args: string[], settleMs = 5_000): Promise<string> {
+  const until = Date.now() + settleMs;
+  for (;;) {
+    try {
+      return git(cwd, ...args);
+    } catch (e) {
+      const stderr = String((e as { stderr?: unknown }).stderr ?? "");
+      if (!CONFIG_IN_REPLACEMENT.test(stderr) || Date.now() >= until) throw e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
+
 /** A repository with a check, so a task can complete (FIX-03). */
 export function makeRepo(repo: string): string {
   writeFileSync(join(repo, "notes.txt"), "line 1\nline 2\nline 3\n");

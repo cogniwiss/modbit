@@ -20,7 +20,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentRow, expectTaskState, gearMenu, setDensity, toNewTask } from "./support/new-task.ts";
-import { accessible, closeApp, git, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
+import { accessible, closeApp, git, gitWhileWritten, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
 
 const SHOTS = process.env.MODBIT_SHOTS_DIR ?? "";
 const tmp = (name: string) => mkdtempSync(join(tmpdir(), `modbit-e2e-px206-${name}-`));
@@ -396,7 +396,7 @@ test("PX-206 Inbox: Needs you decides approvals and proposals, a destructive eff
     await writeCard.getByTestId("inbox-approval-allow").click();
     await expect(page.getByTestId("inbox-note")).toContainText(`Allowed once: “${ADD}” runs it now.`);
     await expect.poll(() => page.evaluate((s) => window.modbit.dockApprovals(s).then((l) => l.map((a) => a.approvalId)), sid), { timeout: 30_000 }).toEqual([destructive.approvalId]);
-    await expect.poll(() => git(repo, "remote").trim().split(/\s+/), { timeout: 60_000 }).toContain("origin1");
+    await expect.poll(async () => (await gitWhileWritten(repo, ["remote"])).trim().split(/\s+/), { timeout: 60_000 }).toContain("origin1");
     expect(git(repo, "remote").trim().split(/\s+/)).not.toContain("origin2");
     await expect(cards).toHaveCount(1);
     await expectNeeds(page, sid, 1);

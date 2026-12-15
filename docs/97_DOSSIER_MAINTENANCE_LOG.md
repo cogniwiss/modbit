@@ -1351,3 +1351,54 @@ Accepted on the owner's chat instruction of 2026-12-10 ("Accept as recommended")
 - **Corrections made before registration, under rows the ledger already owned:** PX-189 (a trace was sealed VERIFIED while its review was pending; pull request 270) and PX-188 (a memory item could be changed from outside its scope chain by its full id; pull request 271). Neither is merged at this entry: GitHub Actions could not start jobs.
 - **Not done here:** the product behaviour of PX-220..238. No live spending is authorised: the legs of PX-233 and PX-238 that need a real model, and the candidate search of PX-231, wait for a cap the owner names. PX-222 waits for PX-189's correction to merge only in the sense that its corpus should be sealed by the corrected producer; the graph prerequisite PX-189 is COMPLETE.
 - **Next safe action:** wave 1 of the record's section 9: PX-220, PX-223, PX-230, PX-232 and PX-236, each through the AGENTS.md loop.
+
+## DOC-GOV-010 — Seals land by pull request; `main` protected for administrators (2026-12-14)
+
+### Identity and authority
+
+- Task: DOC-GOV-010 (`dossier_task`); owner: governance; prerequisite: DOC-GOV-009 COMPLETE; outside product roll-ups.
+- Decision Record: DR-GOV-2026-12-14-010 (`decisions/DR-GOV-2026-12-14-010-seals-land-by-pull-request.md`), accepted on the owner's chat instruction of 2026-12-14: "Decision: APPROVED — administrator enforcement is mandatory, subject to successful migration of the dossier-sealing workflow."
+- Scope: the landing rule and the break-glass procedure in doc 70; the seal step of doc 77 section 6; one paragraph in doc 74; one sentence in `../SKILLS.md`; a risk section in doc 72; `../tools/seal_scope.py` and its step in the dossier integrity job of `.github/workflows/ci.yml`; the change record and DOC-GOV-010 node in `../tools/build_graph.py`; assertions in `../tools/test_dossier.py`; the ledger row; this entry. No requirement row, disposition, owner, task, qualification, gate, release rule, pinned count or product status changes. `../AGENTS.md`, docs 02, 40/41/42, 49, 62 and every earlier Decision Record stay byte-identical.
+- Revision before change: `../evidence/dossier-gov-010/baseline.json`.
+
+### Decision Record (change-control fields)
+
+| Field | Content |
+|---|---|
+| Trigger / evidence | `main` had no branch protection; during the hosted-CI outage of 2026-12-09 to 2026-12-11 seven pull requests merged without a hosted run and `main` stayed red for about 44 hours. Protection was set on 2026-12-14 with 19 required checks and administrators unbound, because all 60 earlier seals were direct pushes. The owner then required administrators to be bound once sealing no longer needs a push. |
+| Current behavior | AUDIT (history and code read): 60 `chore(dossier)` commits on `main`, none through a pull request; doc 77 section 6 step 5 says "a seal commit on `main`"; no workflow writes to the repository; no text describes branch protection as configured or any emergency procedure. Four seals changed files that are not a record of landed work (`tools/test_dossier.py` twice, this log twice, one accepted Decision Record). |
+| Replacement | A seal is a pull request from a `seal/` branch that passes the same 19 required checks; `tools/seal_scope.py` holds it to the graph, the manifest, the doc 98 row and `evidence/`; administrator enforcement and a required pull request are turned on once this task's seal has gone through that path; an owner-only break-glass procedure is recorded. |
+| Migration | Sessions with an unsealed landing open a `seal/` pull request. Earlier seals stay as history. Enforcement is turned on only after this task's own seal has gone through the new path. |
+| Compatibility | Graph schema 1.2 unchanged; no pinned count changes; consistent with doc 70's existing "Protected `main`; short-lived PR branches". The manifest hashes file contents, so a squash changes no hash. |
+| Security impact | Tightening: required checks bind the administrator account; no bypass identity exists. Residual risks are listed in doc 72. |
+| Test impact | `tools/seal_scope.py --self-test` and a new test in `../tools/test_dossier.py` that runs the check in the copied package, both ways; the governance chain test covers DOC-GOV-010 and the two doc 70 sections. Replay over the 60 earlier seals: 56 pass, the four named above are refused. No assertion is removed or loosened. |
+| Rollback | Turn administrator enforcement off, revert the change commit by pull request and rerun the reseal, or restore the inventory below to the hashes in `baseline.json`. |
+| Explicit user approval | The owner's chat instruction of 2026-12-14 quoted above, with its ten conditions (the record's section 3). |
+
+### Stage applicability
+
+| Stage | DOC-GOV-010 execution |
+|---|---|
+| AUDITING | Every statement in the dossier about how a seal lands, the 60 earlier seals and the files they changed, the three cheap CI jobs and the locked-file rule were read. Baseline hashes recorded. |
+| IMPLEMENTING | The scope check, its CI step, the doc edits, the record, the builder wiring, the tests, this entry |
+| WIRED | Graph and manifests regenerated through the real CLIs |
+| REAL_TESTING | `check_dossier --manifest`, the copied-package suite, the scope check's self-test and its replay over the earlier seals |
+| E2E_PROVEN | The change pull request green on hosted CI and landed on `main`. Set by this task's first seal, which is the proof: generated on a `seal/` branch, opened as a pull request, green on hosted CI with the scope step executed, merged, `main`'s integrity job green on its landing commit |
+| COMPLETE | After that proof: administrator enforcement and the required pull request turned on, a direct push by the administrator account refused (a new commit, and a commit with green checks), the record retained in the bundle. Set by a second seal, the first under enforcement, which is not itself recorded |
+| Product qualification | Non-applicable: no product behavior, status or evidence claim changes. |
+
+### Status and handoff
+
+- **Evidence:** the `../evidence/dossier-gov-010/` bundle (baseline, tests.log, validation.json, the replay of the scope check over the earlier seals).
+- **Outside the package:** the repository's protection settings are not files. Turning administrator enforcement on, and the refused direct pushes that show it, happen after this task's first seal has merged; their record is added to the bundle by the second seal, which completes the task.
+- **Remaining:** the open owner decisions of doc 72 (a merge queue or up-to-date branches; a pinned workflow or second reviewer for `.github/`; a separate account for build agents).
+- **Next safe action:** land the change, take DOC-GOV-010 to E2E_PROVEN through a `seal/` pull request, turn enforcement on, show the refusals, complete it through a second seal.
+
+### Exact file inventory for this change
+
+| Action | Path |
+|---|---|
+| Added | `tools/seal_scope.py`, `docs/decisions/DR-GOV-2026-12-14-010-seals-land-by-pull-request.md`, `evidence/dossier-gov-010/baseline.json`, `tests.log`, `validation.json`, `seal-scope-replay.txt` |
+| Changed | `docs/70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md`, `docs/72_RISK_REGISTER_AND_OPEN_DECISIONS.md`, `docs/74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md`, `docs/77_RELEASE_ZERO_EXECUTION_GOAL.md`, `docs/97_DOSSIER_MAINTENANCE_LOG.md`, `docs/decisions/README.md` (ledger row), `SKILLS.md` |
+| Changed | `tools/build_graph.py`, `tools/test_dossier.py`, `.github/workflows/ci.yml` (outside the manifest) |
+| Changed | `MANIFEST.md`, `manifest.json`, `graph/PROJECT_GRAPH.md`, `graph/project-graph.json` |
