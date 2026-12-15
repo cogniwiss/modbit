@@ -27,12 +27,21 @@ struct Fx {
 }
 
 async fn fixture(servers: Value, env: &[(&str, &str)], profile: &str) -> Fx {
+    fixture_with_args(servers, env, profile, &[]).await
+}
+
+async fn fixture_with_args(
+    servers: Value,
+    env: &[(&str, &str)],
+    profile: &str,
+    args: &[&str],
+) -> Fx {
     let (repo, root) = plain_repo(&[("README.md", "# demo\n")]);
     let dir = tempfile::tempdir().unwrap();
     let servers_json = servers.to_string();
     let mut all: Vec<(&str, &str)> = vec![("MODBIT_MCP_SERVERS", servers_json.as_str())];
     all.extend_from_slice(env);
-    let core = CoreProcess::spawn_with_env(dir.path(), &all);
+    let core = CoreProcess::spawn_with_args(dir.path(), &all, args);
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x20).await;
     let task = create_task(&mut c, &session, g, &root, 0x21, profile, "external tools").await;
@@ -492,6 +501,63 @@ async fn qual_px_115_a_server_that_ignores_the_shutdown_is_killed_after_the_grac
         &events[..3],
         ["STARTED", "REAPED_KILLED", "STARTED"],
         "{events:?}"
+    );
+    // The fixture ends the Core with a kill, after which nothing reaps the
+    // second one.
+    let second = pid_of(&pid).unwrap();
+    assert_ne!(first, second, "a fresh process");
+    assert!(
+        eventually(20, || !process_exists(second)).await,
+        "the stubborn server {second} outlived the grace period"
+    );
+}
+
+/// Ends a server a failed assertion would leave running.
+struct KillOnDrop(u32);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        if process_exists(self.0) {
+            kill_9(self.0);
+        }
+    }
+}
+
+/// A Core whose supervising client is gone stops its servers, the ones that
+/// ignore their closed input included, and ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_115_a_core_whose_client_is_gone_leaves_no_server_behind() {
+    let logs = tempfile::tempdir().unwrap();
+    let pid = logs.path().join("stubborn.pid");
+    let servers = json!([server_entry(
+        "stubborn",
+        json!({
+            "MODBIT_MCP_TESTSRV_PIDFILE": pid.to_string_lossy(),
+            "MODBIT_MCP_TESTSRV_MODE": "stubborn",
+        }),
+        &["search"],
+        "TRUSTED",
+    )]);
+    let mut fx = fixture_with_args(servers, &[], "", &["--tether-stdin"]).await;
+    let r = fx
+        .call(
+            1,
+            "external.call",
+            json!({"server": "stubborn", "tool": "search", "arguments": {"q": "a"}}),
+        )
+        .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+    let server = pid_of(&pid).unwrap();
+    let _end = KillOnDrop(server);
+    assert!(process_exists(server));
+    fx.core.close_stdin();
+    assert!(
+        eventually(10, || fx.core.has_exited()).await,
+        "the Core outlived its client"
+    );
+    assert!(
+        eventually(5, || !process_exists(server)).await,
+        "the stubborn server {server} outlived its Core"
     );
 }
 

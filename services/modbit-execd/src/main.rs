@@ -31,6 +31,7 @@ use std::process::ExitCode;
 
 mod broker;
 mod job;
+mod leftover;
 mod listeners;
 #[cfg(target_os = "linux")]
 mod seccomp_net;
@@ -128,12 +129,18 @@ fn main() -> ExitCode {
     };
     // Parent tether (docs/17): the Core holds our stdin; EOF means the Core is
     // gone and the broker must not outlive it.
+    let tether_lost = std::sync::Arc::new(tokio::sync::Notify::new());
     if tether_stdin {
-        std::thread::spawn(|| {
+        let tether_lost = std::sync::Arc::clone(&tether_lost);
+        std::thread::spawn(move || {
             use std::io::Read;
             let mut sink = [0u8; 64];
             let mut stdin = std::io::stdin();
             while matches!(stdin.read(&mut sink), Ok(n) if n > 0) {}
+            // The broker stops its processes and ends; this exit is for one
+            // that cannot.
+            tether_lost.notify_one();
+            std::thread::sleep(std::time::Duration::from_secs(5));
             std::process::exit(0);
         });
     }
@@ -153,6 +160,7 @@ fn main() -> ExitCode {
         object_dir: object_dir.unwrap_or_else(|| data_dir.join("objects")),
         data_dir,
         orphan_grace,
+        tether_lost,
         limits,
     };
     match rt.block_on(broker::run(config)) {

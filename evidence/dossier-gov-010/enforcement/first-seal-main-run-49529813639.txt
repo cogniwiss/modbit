@@ -1,3 +1,4 @@
 run 49529813639 (push to main, f0cc269e)
 locked architecture files require a Decision Record (DR-M0-002)	completed	success
 dossier integrity	completed	success
+run conclusion: failure, from one job outside the dossier: desktop E2E (windows-latest), e2e/session-end.spec.ts:117 (PX-049), 197 ms measured where at least 1900 ms is required

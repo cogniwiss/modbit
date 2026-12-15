@@ -109,12 +109,16 @@ test("PX-062: a checkpoint of another task is refused and nothing changes; a Con
   const plan = { call: { name: "plan.update", args: { outcome: "write a.txt", expected_files: ["a.txt"] } } };
   const create = { call: { name: "change.apply", args: { path: "a.txt", op: "create", content: "alpha\n" } } };
   const done = { call: { name: "task.complete", args: { summary: "done", self_review: { findings: [] } } } };
-  const model = await sequencedModel([{ parts: ["Planning.", plan] }, { parts: ["A.", create] }, { parts: [done] }]);
+  // The model holds its first reply until the conversation has read the Core: a scripted run can reach
+  // review (which replaces the conversation) before the first read, and the wait below would then never end.
+  const opened = new Gate();
+  const model = await sequencedModel([{ parts: [{ wait: opened }, "Planning.", plan] }, { parts: ["A.", create] }, { parts: [done] }]);
   const { app, page } = await launch(mkdtempSync(join(tmpdir(), "modbit-e2e-gap-ckpt-")), { env: { MODBIT_OPENAI_BASE_URL: model.url } });
   try {
     await setContentSize(app, page, 1280, 800);
     const taskB = await createTask(page, "task B is untouched", repoB);
     const taskA = await startAndOpen(page, "task A writes a file", repoA);
+    opened.open();
     await expect(page.getByTestId("review")).toBeVisible({ timeout: 120_000 });
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("turn-checkpoint")).toHaveCount(3, { timeout: 60_000 });
