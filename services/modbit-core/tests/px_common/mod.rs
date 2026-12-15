@@ -27,9 +27,20 @@ pub struct CoreProcess {
 
 impl CoreProcess {
     pub fn spawn_with_env(data_dir: &std::path::Path, env: &[(&str, &str)]) -> Self {
+        Self::spawn_with_args(data_dir, env, &[])
+    }
+
+    /// With more arguments; its stdin is a pipe [`Self::close_stdin`] closes.
+    pub fn spawn_with_args(
+        data_dir: &std::path::Path,
+        env: &[(&str, &str)],
+        args: &[&str],
+    ) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_modbit-core"))
             .arg("--data-dir")
             .arg(data_dir)
+            .args(args)
+            .stdin(Stdio::piped())
             .envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())))
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -75,6 +86,11 @@ impl CoreProcess {
         )
         .await
         .unwrap()
+    }
+
+    /// What a tethered Core sees when its supervising client is gone.
+    pub fn close_stdin(&mut self) {
+        drop(self.child.stdin.take());
     }
 
     /// Whether the process has exited (an injected abort, a crash).
