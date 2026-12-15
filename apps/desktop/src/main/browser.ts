@@ -209,9 +209,11 @@ export class BrowserHost {
   private readonly client: () => CoreClient | null;
   private readonly notify: (channel: string, payload: unknown) => void;
   /** M7.8: the broker's secret for a handle, only for a page at the bound origin; null otherwise. */
-  private readonly secretFor: (handle: string, pageOrigin: string) => string | null;
+  private readonly secretFor: (handle: string, pageOrigin: string) => Promise<string | null>;
   /** Every secret value in the broker's custody (redacted from what the page logs). */
   private readonly secretValues: () => string[];
+  /** Reads the stored secrets; awaited before a page exists, so `secretValues` is complete for everything a page logs. */
+  private readonly unlockSecrets: () => Promise<void>;
   /** How the proxies resolve names (the system's, with the operator's static answers). */
   private readonly resolver: Resolver;
 
@@ -219,15 +221,17 @@ export class BrowserHost {
     window: () => BrowserWindow | null,
     client: () => CoreClient | null,
     notify: (channel: string, payload: unknown) => void,
-    secretFor: (handle: string, pageOrigin: string) => string | null = () => null,
+    secretFor: (handle: string, pageOrigin: string) => Promise<string | null> = async () => null,
     options: HostOptions = { dataDir: "", env: process.env },
     secretValues: () => string[] = () => [],
+    unlockSecrets: () => Promise<void> = async () => {},
   ) {
     this.window = window;
     this.client = client;
     this.notify = notify;
     this.secretFor = secretFor;
     this.secretValues = secretValues;
+    this.unlockSecrets = unlockSecrets;
     this.resolver = resolverWithOverrides(options.env.MODBIT_BROWSER_HOSTS);
     const dir = options.dataDir;
     this.policy = new PolicyStore(dir ? join(dir, "browser-policy.json") : null, { targets: options.env.MODBIT_BROWSER_ALLOW_TARGETS, origins: options.env.MODBIT_BROWSER_ALLOW_ORIGINS });
@@ -239,6 +243,7 @@ export class BrowserHost {
   async open(sessionId: string, taskId: string): Promise<{ browserSessionId: string; partition: string; leaseGeneration: string }> {
     const c = this.client();
     if (!c) throw new Error("CORE_UNAVAILABLE: the local Core is restarting");
+    await this.unlockSecrets();
     const opened = await c.openBrowserSession(sessionId, taskId);
     const existing = this.sessions.get(opened.browserSessionId);
     if (existing && !this.gone(existing)) {
@@ -1684,16 +1689,18 @@ export class BrowserHost {
         // M7.8 (docs/22 "Credentials"): the value comes from the broker's
         // custody for this page's origin only, goes into the field through
         // the same path a typed value takes, and is never returned or logged.
-        const pageOrigin = (() => {
+        const originNow = () => {
           try {
             const u = new URL(rec?.origin ? rec.origin : wc.getURL());
             return `${u.protocol}//${u.host}`.toLowerCase();
           } catch {
             return "";
           }
-        })();
-        const secret = credentialHandle ? this.secretFor(credentialHandle, pageOrigin) : null;
-        if (secret === null) return { kind: "error", code: "CREDENTIAL_UNAVAILABLE", message: `no credential ${credentialHandle ?? ""} for ${pageOrigin || "this page"}` };
+        };
+        const pageOrigin = originNow();
+        const secret = credentialHandle ? await this.secretFor(credentialHandle, pageOrigin) : null;
+        // Reading the secret takes time; a page that moved to another origin meanwhile gets nothing.
+        if (secret === null || originNow() !== pageOrigin) return { kind: "error", code: "CREDENTIAL_UNAVAILABLE", message: `no credential ${credentialHandle ?? ""} for ${pageOrigin || "this page"}` };
         const tag = await call(EDITABLE_CHECK);
         if (tag.result.value !== "ok") return { kind: "error", code: "TARGET_NOT_EDITABLE", message: `a credential is filled into a text field (${String(tag.result.value)})` };
         this.agentInputInFlight += 1;

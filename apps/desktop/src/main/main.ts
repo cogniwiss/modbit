@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { CoreSupervisor, freshId, type CoreClient, type CoreStatus } from "@modbit/ide-adapter-core";
 import { serializeEvent, type WireEvent } from "./events.js";
 import { BrowserHost } from "./browser.js";
-import { CredentialStore } from "./credentials.js";
+import { CredentialStore, type Decrypted } from "./credentials.js";
 import { platformState } from "./platform.js";
 import { headersView, observeStreamEvent, pullRequestView, registerConversationHandlers } from "./conversation-ipc.js";
 import { notificationTarget, UpdatesRecord, withReadState, type HeaderFacts } from "./inbox-record.js";
@@ -99,8 +99,15 @@ function keychainBackend(): string {
   if (process.platform === "win32") return "dpapi";
   return process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "unknown";
 }
-function keychainUsable(): boolean {
-  return safeStorage.isEncryptionAvailable() && keychainBackend() !== "basic_text" && keychainBackend() !== "unknown";
+async function keychainUsable(): Promise<boolean> {
+  return keychainBackend() !== "basic_text" && keychainBackend() !== "unknown" && (await safeStorage.isAsyncEncryptionAvailable().catch(() => false));
+}
+async function encryptSecret(plain: string): Promise<string> {
+  return (await safeStorage.encryptStringAsync(plain)).toString("base64");
+}
+async function decryptSecret(cipher: string): Promise<Decrypted> {
+  const d = await safeStorage.decryptStringAsync(Buffer.from(cipher, "base64"));
+  return { plain: d.result, stale: d.shouldReEncrypt };
 }
 type ProviderRecord = { provider: string; baseUrl: string; keyCiphertext: string };
 function loadProvider(): ProviderRecord | null {
@@ -110,15 +117,24 @@ function loadProvider(): ProviderRecord | null {
     return null;
   }
 }
-function storeProvider(provider: string, baseUrl: string, apiKey: string): { persisted: boolean } {
-  if (!keychainUsable()) return { persisted: false };
-  const keyCiphertext = safeStorage.encryptString(apiKey).toString("base64");
+/** The stored key as last read, with the ciphertext it came from. Read before the Core starts, so that a (re)started Core is
+ *  handed the key ahead of anything the renderer asks it. */
+let providerKey: { cipher: string; plain: string } | null = null;
+async function storeProvider(provider: string, baseUrl: string, apiKey: string): Promise<{ persisted: boolean }> {
+  if (!(await keychainUsable())) return { persisted: false };
+  const keyCiphertext = await encryptSecret(apiKey);
   writeFileSync(providerFile, JSON.stringify({ provider, baseUrl, keyCiphertext } satisfies ProviderRecord), { mode: 0o600 });
+  providerKey = { cipher: keyCiphertext, plain: apiKey };
   return { persisted: true };
 }
-function recallProviderKey(rec: ProviderRecord): string | null {
+async function recallProviderKey(rec: ProviderRecord): Promise<string | null> {
   try {
-    return keychainUsable() ? safeStorage.decryptString(Buffer.from(rec.keyCiphertext, "base64")) : null;
+    if (!(await keychainUsable())) return null;
+    const d = await decryptSecret(rec.keyCiphertext);
+    providerKey = { cipher: rec.keyCiphertext, plain: d.plain };
+    // The operating system's key was rotated: keep the record readable, unless it was replaced meanwhile.
+    if (d.stale && loadProvider()?.keyCiphertext === rec.keyCiphertext) await storeProvider(rec.provider, rec.baseUrl, d.plain).catch(() => {});
+    return d.plain;
   } catch {
     return null;
   }
@@ -128,7 +144,7 @@ function recallProviderKey(rec: ProviderRecord): string | null {
 async function handProviderToCore(c: CoreClient): Promise<void> {
   const rec = loadProvider();
   if (!rec) return;
-  const key = recallProviderKey(rec);
+  const key = providerKey?.cipher === rec.keyCiphertext ? providerKey.plain : await recallProviderKey(rec);
   if (key === null) return;
   await c.configureProvider(rec.provider, key, rec.baseUrl).catch(() => {});
 }
@@ -294,8 +310,8 @@ const HEX32 = /^[0-9a-f]{32}$/;
 // safeStorage custody, bound to an origin; the Core learns handles only.
 const credentials = new CredentialStore(join(dataDir, "credentials.enc"), {
   available: () => keychainUsable(),
-  encrypt: (p) => safeStorage.encryptString(p).toString("base64"),
-  decrypt: (c) => safeStorage.decryptString(Buffer.from(c, "base64")),
+  encrypt: encryptSecret,
+  decrypt: decryptSecret,
 });
 /** Register every handle with a (re)started Core: handle, label, origin, account name. */
 async function handCredentialsToCore(c: CoreClient): Promise<void> {
@@ -308,6 +324,7 @@ const browserHost = new BrowserHost(
   (handle, pageOrigin) => credentials.secretFor(handle, pageOrigin),
   { dataDir, env: process.env },
   () => credentials.secretValues(),
+  () => credentials.unlock(),
 );
 /** The session lease the mutating terminal calls need: taken over for this desktop when the connection has none yet. */
 async function ensureSessionLease(c: CoreClient, sessionId: string): Promise<void> {
@@ -994,7 +1011,7 @@ handle("credential:add", async (_e: IpcMainInvokeEvent, label: unknown, origin: 
   if (typeof origin !== "string" || origin.length > 2048) throw new Error("BAD_ARGUMENT: origin");
   if (typeof username !== "string" || username.length > 200) throw new Error("BAD_ARGUMENT: username");
   if (typeof secret !== "string" || secret.length === 0 || secret.length > 4096 || secret.includes("\0")) throw new Error("BAD_ARGUMENT: secret");
-  const h = credentials.add(label, origin, username, secret);
+  const h = await credentials.add(label, origin, username, secret);
   await requireClient().registerBrowserCredential({ handle: h.handle, label: h.label, origin: h.origin, username: h.username });
   return h;
 });
@@ -1021,7 +1038,7 @@ handle("onboarding:provider", async (_e: IpcMainInvokeEvent, provider: unknown, 
   // What the live call could not confirm is not left registered: the Core
   // forgets the endpoint and the credential with it.
   if (!ok) await c.configureProvider(provider, "", "").catch(() => {});
-  const stored = ok && apiKey.length > 0 ? storeProvider(provider, url, apiKey) : { persisted: false };
+  const stored = ok && apiKey.length > 0 ? await storeProvider(provider, url, apiKey) : { persisted: false };
   return {
     endpoint: configured.endpoint,
     model,
@@ -1029,7 +1046,7 @@ handle("onboarding:provider", async (_e: IpcMainInvokeEvent, provider: unknown, 
     errorCode: probe.errorCode,
     errorMessage: probe.errorMessage,
     persisted: stored.persisted,
-    keychainAvailable: keychainUsable(),
+    keychainAvailable: await keychainUsable(),
   };
 });
 handle("onboarding:providerStatus", async () => {
@@ -1038,7 +1055,7 @@ handle("onboarding:providerStatus", async () => {
   // what this profile will hand it on the next start.
   const endpoints = await requireClient().listProviders().catch(() => []);
   const ready = endpoints.filter((e) => e.credentialAvailable).map((e) => e.endpoint);
-  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: keychainUsable(), keychainBackend: keychainBackend() };
+  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: await keychainUsable(), keychainBackend: keychainBackend() };
 });
 handle("onboarding:trust", async (_e: IpcMainInvokeEvent, sessionId: unknown, workspaceRoot: unknown) => {
   const sid = requireSessionId(sessionId);
@@ -1404,6 +1421,8 @@ app.whenReady().then(async () => {
   });
   createAppWindow({ kind: "app" });
   updater.start();
+  const provider = loadProvider();
+  if (provider) await recallProviderKey(provider);
   await supervisor.start();
 });
 

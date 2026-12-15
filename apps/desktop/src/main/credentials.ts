@@ -8,6 +8,10 @@
  * those; the renderer sees those; the value is read back only by
  * `BrowserHost` to fill a field of a page at the bound origin, and it is
  * never logged, returned or put on the wire.
+ *
+ * The operating system's encryption is asynchronous. `unlock` reads what is
+ * stored into this process's memory, and the browser host awaits it before a
+ * page exists, so scrubbing what a page logs never has to wait for a secret.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,11 +30,15 @@ export function originOf(url: string): string | null {
   }
 }
 
-export type SecretCrypto = { available(): boolean; encrypt(plain: string): string; decrypt(cipher: string): string };
+/** `stale`: the operating system's key was rotated, so the value should be encrypted again. */
+export type Decrypted = { plain: string; stale: boolean };
+export type SecretCrypto = { available(): Promise<boolean>; encrypt(plain: string): Promise<string>; decrypt(cipher: string): Promise<Decrypted> };
 
 export class CredentialStore {
   /** Ciphertext records on disk; secrets in memory only when the OS offers no encryption. */
   private readonly memoryOnly = new Map<string, string>();
+  /** Stored secrets read back this run, by handle. */
+  private readonly unlocked = new Map<string, string>();
   private readonly memoryMeta = new Map<string, { label: string; origin: string; username: string }>();
   private readonly file: string;
   private readonly crypto: SecretCrypto;
@@ -64,16 +72,19 @@ export class CredentialStore {
 
   /** Add a credential bound to `origin` (an http(s) origin, exactly). The
    *  secret crosses this call once. */
-  add(label: string, origin: string, username: string, secret: string): CredentialHandle {
+  async add(label: string, origin: string, username: string, secret: string): Promise<CredentialHandle> {
     const bound = originOf(origin);
     if (bound === null || bound !== origin.trim().toLowerCase()) throw new Error(`BAD_ORIGIN: ${origin} is not an http(s) origin (scheme://host[:port])`);
     if (!label.trim()) throw new Error("BAD_LABEL: a label is required");
     if (!secret) throw new Error("BAD_SECRET: a secret is required");
     const handle = `cred_${randomBytes(6).toString("hex")}`;
-    if (this.crypto.available()) {
+    if (await this.crypto.available()) {
+      const secretCiphertext = await this.crypto.encrypt(secret);
+      // Read after the await: nothing another call saved meanwhile is lost.
       const records = this.load();
-      records.push({ handle, label: label.trim(), origin: bound, username, secretCiphertext: this.crypto.encrypt(secret) });
+      records.push({ handle, label: label.trim(), origin: bound, username, secretCiphertext });
       this.save(records);
+      this.unlocked.set(handle, secret);
       return { handle, label: label.trim(), origin: bound, username, persisted: true };
     }
     this.memoryOnly.set(handle, secret);
@@ -91,6 +102,7 @@ export class CredentialStore {
     const kept = records.filter((r) => r.handle !== handle);
     if (kept.length === records.length) return false;
     this.save(kept);
+    this.unlocked.delete(handle);
     return true;
   }
 
@@ -99,32 +111,45 @@ export class CredentialStore {
     return this.list().find((c) => c.handle === handle) ?? null;
   }
 
-  /** Every secret value in custody - for the host to scrub from what a page logs (PX-121); never returned to a renderer or the Core. */
-  secretValues(): string[] {
-    const out = [...this.memoryOnly.values()];
-    if (this.crypto.available()) {
-      for (const r of this.load()) {
-        try {
-          out.push(this.crypto.decrypt(r.secretCiphertext));
-        } catch {
-          // an undecryptable record holds nothing to scrub
-        }
-      }
+  /** Read every stored secret not read yet. One that cannot be read is left for the next call. */
+  async unlock(): Promise<void> {
+    const locked = this.load().filter((r) => !this.unlocked.has(r.handle));
+    if (locked.length === 0 || !(await this.crypto.available().catch(() => false))) return;
+    for (const r of locked) await this.read(r);
+  }
+
+  private async read(rec: StoredCredential): Promise<string | null> {
+    const known = this.unlocked.get(rec.handle);
+    if (known !== undefined) return known;
+    let d: Decrypted;
+    try {
+      d = await this.crypto.decrypt(rec.secretCiphertext);
+    } catch {
+      return null;
     }
-    return out;
+    const held = () => this.load().some((r) => r.handle === rec.handle);
+    // Removed while it was being read: it is no longer in custody.
+    if (!held()) return null;
+    this.unlocked.set(rec.handle, d.plain);
+    if (d.stale) {
+      const secretCiphertext = await this.crypto.encrypt(d.plain).catch(() => null);
+      if (secretCiphertext !== null && held()) this.save(this.load().map((r) => (r.handle === rec.handle ? { ...r, secretCiphertext } : r)));
+    }
+    return d.plain;
+  }
+
+  /** Every secret value in custody (stored ones once `unlock` has read them) - for the host to scrub from what a page logs (PX-121); never returned to a renderer or the Core. */
+  secretValues(): string[] {
+    return [...this.memoryOnly.values(), ...this.unlocked.values()];
   }
 
   /** The secret, for the host's fill only — and only when the page's origin
    *  is the bound one. Null when unknown, undecryptable or unbound. */
-  secretFor(handle: string, pageOrigin: string): string | null {
+  async secretFor(handle: string, pageOrigin: string): Promise<string | null> {
     const memory = this.memoryOnly.get(handle);
     if (memory !== undefined) return this.memoryMeta.get(handle)?.origin === pageOrigin ? memory : null;
     const rec = this.load().find((r) => r.handle === handle);
     if (!rec || rec.origin !== pageOrigin) return null;
-    try {
-      return this.crypto.available() ? this.crypto.decrypt(rec.secretCiphertext) : null;
-    } catch {
-      return null;
-    }
+    return (await this.crypto.available().catch(() => false)) ? this.read(rec) : null;
   }
 }
