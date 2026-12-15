@@ -48351,8 +48351,14 @@
    "subsystem": "governance",
    "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md",
    "acceptance": "DR-GOV-2026-12-14-010 accepted with the owner's instruction recorded; docs 70, 72, 74 and 77 and SKILLS.md state the pull-request landing rule and the break-glass procedure; tools/seal_scope.py holds a seal/ pull request to seal files and runs in the dossier integrity job; this task's own seal is generated, opened as a seal/ pull request, passes every required check, merges and leaves main's integrity job green; administrator enforcement and a required pull request are then on and a direct push to main by the administrator account is refused, with the record retained; no requirement row, owner, gate, pinned count or product code changes; full integrity gate passes; no product proof",
-   "status": "REAL_TESTING",
-   "evidence": [],
+   "status": "E2E_PROVEN",
+   "evidence": [
+    "run:gha-49218902708",
+    "commit:41f076287bf85ec0aa2b9a2d627ac01d60b0b54f",
+    "artifact:evidence/dossier-gov-010/validation.json",
+    "artifact:evidence/dossier-gov-010/tests.log",
+    "artifact:evidence/dossier-gov-010/seal-scope-replay.txt"
+   ],
    "notes": [
     {
      "at": "2026-12-14T05:16:41Z",
@@ -48377,9 +48383,15 @@
      "from": "WIRED",
      "to": "REAL_TESTING",
      "note": "check_dossier --manifest, copied-package suite, seal_scope self-test and replay over 60 earlier seals (56 pass, 4 refused)"
+    },
+    {
+     "at": "2026-12-14T20:40:07Z",
+     "from": "REAL_TESTING",
+     "to": "E2E_PROVEN",
+     "note": "Change pull request #288 green on hosted CI (run 49218902708, 19 required checks) and landed on main as 41f07628"
     }
    ],
-   "status_changed_on": "2026-12-14T05:16:41Z"
+   "status_changed_on": "2026-12-14T20:40:07Z"
   },
   {
    "id": "ALPHA",
