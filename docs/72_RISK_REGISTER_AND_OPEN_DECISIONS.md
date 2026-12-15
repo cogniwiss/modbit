@@ -84,6 +84,14 @@ Deferral means these do not block the core product and must not create placehold
 - **RISK:** media cost/context explosion; mitigation is byte/page/region/duration budgets and ArtifactRefs.
 - **RISK:** compatibility import can smuggle executable behavior; mitigation is quarantine/trust/signature/policy review.
 
+## Repository landing risks (DR-GOV-2026-12-14-010)
+
+- **RISK:** two pull requests that both change `manifest.json` can merge cleanly and leave its totals wrong on `main`, because a pull request is not required to contain the tip of `main`. Mitigation today is the landing rule of `70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md`, which is manual and applies to nearly every landing, and `main`'s own dossier integrity job. **OPEN DECISION (owner):** a merge queue, or requiring up-to-date branches, would make this mechanical at the price of one more full run per landing.
+- **RISK:** every seal now costs a full hosted run on its pull request and another on `main`. Mitigation is fewer, larger seals: one seal pull request may record several landed tasks. Skipping platform suites for a seal-only change would need its own Decision Record and is not adopted.
+- **RISK:** the required-check list names jobs by their exact names; a renamed job blocks every pull request until the list is updated. This fails closed.
+- **RISK:** the required checks, the seal scope step included, are defined by the workflow file of the pull request under test and `.github/workflows/ci.yml` is neither a locked path nor manifest payload; a pull request that rewrites it chooses its own checks, and `main` then runs the rewritten file. Mitigation today is review of a visible change by one trusted account. **OPEN DECISION (owner):** an organization rule that requires the workflow from a pinned ref, or a code-owner review of `.github/` by a second account.
+- **RISK:** the owner and the build agents act through one administrator account. Enforcement binds that account, but the same account can lift it. Mitigation is the break-glass procedure of doc 70 (owner only, evidence retained) and the public branch record, which shows whether enforcement is on. **OPEN DECISION (owner):** a separate lower-privilege account for build agents.
+
 ## EPR development and rollout risks
 
 | Risk | Owner and required resolution |

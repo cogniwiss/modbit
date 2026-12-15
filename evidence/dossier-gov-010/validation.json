@@ -1,0 +1,91 @@
+{
+ "task": "DOC-GOV-010",
+ "change_record": "DR-GOV-2026-12-14-010",
+ "edition": "V3.3 EPR v1.1",
+ "scope": "Seals land by pull request held to seal files; main protected for administrators; owner-only break-glass; dossier and repository process only",
+ "recorded_at_utc": "2026-12-14T05:16:57.621667+00:00",
+ "environment": {
+  "python": "3.9.6 (default, Oct 19 2026, 19:18:13) \n[Clang 21.0.0 (clang-2100.4.1.1)]",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "dependencies": "Python standard library only"
+ },
+ "git": {
+  "remote": "https://github.com/cogniwiss/modbit.git",
+  "branch": "gov/doc-gov-010-seal-by-pr",
+  "baseline_commit": "3b709aab715f6a28c0affb87a858ded5beaa1af9",
+  "change_commit": "recorded as commit: evidence on DOC-GOV-010 after the change lands"
+ },
+ "added_files": [
+  "tools/seal_scope.py",
+  "docs/decisions/DR-GOV-2026-12-14-010-seals-land-by-pull-request.md",
+  "evidence/dossier-gov-010/baseline.json",
+  "evidence/dossier-gov-010/tests.log",
+  "evidence/dossier-gov-010/validation.json",
+  "evidence/dossier-gov-010/seal-scope-replay.txt"
+ ],
+ "corrected_files": {
+  "SKILLS.md": {
+   "before_sha256": "2f441310c0e2909afde84cab80226a1e3b4452adbd6a627967e60debd8455b71",
+   "after_sha256": "b7ea128dd7ca75eabd02fbf6035fd6efe31c17f4cf52a86a7bf820871145cad1"
+  },
+  "docs/70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md": {
+   "before_sha256": "a2cc865ecdd804938d638d5ffc3ba66581249787c1f452dfc69b45d27757a706",
+   "after_sha256": "0fcda795a9f5e288bf0ca09f6c9b50c804776a3c6e50837c68403773987b6e7f"
+  },
+  "docs/72_RISK_REGISTER_AND_OPEN_DECISIONS.md": {
+   "before_sha256": "9e4f22e5d977b82b8d059a1a829e783a2dabbc1662569a3d581d0e2a6b4ba47e",
+   "after_sha256": "73e6cf41aafb616302abfbb6d52953bd59d54c0bd3b2496a27bed73aec0b7d5c"
+  },
+  "docs/74_PACKAGE_INTEGRITY_AND_BUILD_COVERAGE.md": {
+   "before_sha256": "85851341df7ac162d48c6eb7f32c64cdc178e3dffd593568d7a52625efe9c1a9",
+   "after_sha256": "a339095b308f468a49e8a93634920689e9f964d83728b2ec20b349931847b7ab"
+  },
+  "docs/77_RELEASE_ZERO_EXECUTION_GOAL.md": {
+   "before_sha256": "0f63b3942a3186f316dd95c7d562c05e832b85276fe09d507682827f905b1d04",
+   "after_sha256": "98ccaa526d56f993299bcf881b4db9d7e775bf1da4151492bd5cc39b6c5148f7"
+  },
+  "docs/97_DOSSIER_MAINTENANCE_LOG.md": {
+   "before_sha256": "a13ab7e5b81fd0340fdf940a47c666dfe8d443c00cc26b03c868814b84c9457c",
+   "after_sha256": "2710b5c6549b8b94e9197d54c19845c4579d57eca1d9208f3b2e0a0d4b2d5338"
+  },
+  "docs/decisions/README.md": {
+   "before_sha256": "44a5c986123f6a1d2c614c782afa3a3a4d0624f0b72bfbfbbc4648132e87eab8",
+   "after_sha256": "e78b1824f7bb4c72eefd63f29a37f44892081d7c0af472a213ac0150221f6806"
+  },
+  "tools/build_graph.py": {
+   "before_sha256": "f073b9e8bc024e87aff0281b1bae2131981db57d0e70843db2586955ef28be70",
+   "after_sha256": "9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25"
+  },
+  "tools/test_dossier.py": {
+   "before_sha256": "367b8d689bc1e98298cf7486b649847e683c27e049f161726ec7e8a500e3a634",
+   "after_sha256": "36dc332df7a66dd0fd8d40e86a73aae3d2b7be4010e60d470c76ce8569441ce2"
+  },
+  ".github/workflows/ci.yml": {
+   "before_sha256": "303f3c1e874fb84f7bcd397132c42e2b6f260167a515ae7e79c24b9df2addccc",
+   "after_sha256": "e870612e15067d3b4a821428578d16dba686c834eeca390c160184ffbe617852"
+  }
+ },
+ "graph_effect": {
+  "added_nodes": [
+   "DR-GOV-2026-12-14-010 (change_record, APPROVED)",
+   "DOC-GOV-010 (dossier_task)"
+  ],
+  "status_changes": "DOC-GOV-010 NOT_STARTED to REAL_TESTING; no other node changes status",
+  "pinned_counts_changed": "none"
+ },
+ "repository_settings_at_change": {
+  "note": "Not package files. Read from the hosting API on 2026-12-14 before this change: main protected, 19 required status checks (every job of the ci workflow), strict false, administrator enforcement off, no required pull request, force pushes and deletion refused. Enforcement and the required pull request are turned on after this task's first seal merges."
+ },
+ "checks": {
+  "seal_scope_self_test": "4 permitted and 25 refused change sets",
+  "seal_scope_replay": "60 earlier seals: 56 pass, 4 refused (b8000b0f, 87650cd7, a1c0836c, 9915c074); evidence/dossier-gov-010/seal-scope-replay.txt",
+  "seal_scope_real_git_probe": "scratch repository: a symbolic link and an executable bit under evidence/ are refused; a non-ASCII file name with a space is read correctly",
+  "check_dossier_manifest": "exit 0",
+  "test_dossier": "exit 0; evidence/dossier-gov-010/tests.log",
+  "example_runner": "exit 0",
+  "integration_gate": "exit 0",
+  "support_claims": "exit 0",
+  "actionlint_ci_yml": "exit 0",
+  "review": "three independent adversarial reviews before the first push; their findings (stale base, symlink and mode acceptance, self-judging check, wording untrue before enforcement, unworkable stale-manifest test, completion ladder) are applied in this change"
+ }
+}

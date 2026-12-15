@@ -63,6 +63,8 @@ GOV7_CHANGE = "DR-GOV-2026-09-25-007"
 GOV8_CHANGE = "DR-GOV-2026-10-30-008"
 # DOC-GOV-009 (docs/97): the Workspace Editor is withdrawn. DR-PX-2026-10-03-009 is rejected, REQ-PX-077..081 become withdrawn DEFERRED rows, MOD-SURF-002 and MOD-IDE-002 stand.
 GOV9_CHANGE = "DR-GOV-2026-11-11-009"
+# DOC-GOV-010 (docs/97): main is protected for administrators too and a seal lands by pull request, held to seal files.
+GOV10_CHANGE = "DR-GOV-2026-12-14-010"
 PX_STAGES = [("DOC-PX-001", "DOC-GOV-004", "Product extension stage A: authority, PX ledger tooling, phased releases, governance tiering"),
              ("DOC-PX-002", "DOC-PX-001", "Product extension stage B: client surfaces and source-control integration"),
              ("DOC-PX-003", "DOC-PX-002", "Product extension stage C: agent competence contracts and benchmarks"),
@@ -881,6 +883,17 @@ def build(previous=None):
     link("DOC-GOV-009", GOV_LOG_DOC, "specified_by")
     link("DOC-GOV-009", "62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md", "specified_by")
     link("DOC-GOV-009", GOV9_CHANGE, "authorized_by")
+    add({"id": GOV10_CHANGE, "type": "change_record", "title": "Approved landing rule: main protected for administrators, seals by pull request held to seal files, owner-only break-glass",
+         "status": "APPROVED", "source": "docs/" + GOV_LOG_DOC})
+    link(GOV10_CHANGE, GOV_LOG_DOC, "specified_by")
+    add({"id": "DOC-GOV-010", "type": "dossier_task", "title": "Seals land by pull request; main protected for administrators (DR-GOV-2026-12-14-010)",
+         "subsystem": "governance", "source": "docs/" + GOV_LOG_DOC,
+         "acceptance": "DR-GOV-2026-12-14-010 accepted with the owner's instruction recorded; docs 70, 72, 74 and 77 and SKILLS.md state the pull-request landing rule and the break-glass procedure; tools/seal_scope.py holds a seal/ pull request to seal files and runs in the dossier integrity job; this task's own seal is generated, opened as a seal/ pull request, passes every required check, merges and leaves main's integrity job green; administrator enforcement and a required pull request are then on and a direct push to main by the administrator account is refused, with the record retained; no requirement row, owner, gate, pinned count or product code changes; full integrity gate passes; no product proof"})
+    link("DOC-GOV-010", "DOC-GOV-009", "after")
+    link("DOC-GOV-010", "governance", "owned_by")
+    link("DOC-GOV-010", GOV_LOG_DOC, "specified_by")
+    link("DOC-GOV-010", "70_CI_CD_RELEASE_AND_SUPPLY_CHAIN.md", "specified_by")
+    link("DOC-GOV-010", GOV10_CHANGE, "authorized_by")
 
     # releases: derived projections over work items (docs/75) ----------------
     ms_of, owner_of = {}, {}

@@ -44,4 +44,4 @@
 
 ### Remaining gaps
 
-- Not yet re-run on hosted Windows; the PR's CI run is the first hosted run. `useFocusTrap` still moves focus in a passive effect: a key other than Escape typed in that window goes to the element that had focus, as before.
+- Hosted: PR #283 passed all 19 checks in CI run 49092067465 (desktop E2E on Windows, macOS and Ubuntu included) and was squash-merged as a60fe6d9 on 2026-12-14. `useFocusTrap` still moves focus in a passive effect: a key other than Escape typed in that window goes to the element that had focus, as before.

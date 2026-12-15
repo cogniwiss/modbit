@@ -32,3 +32,14 @@
 - runs: `rust-tests-2026-11-08.txt` (modbit-execd 39/39, terminal_stream 15/15, clippy clean)
 - state unchanged (COMPLETE); the clauses were met, this closes a race in the one that returns the reply
 - landed: CI run 42545674289 green; merged as ef06f6f1 (#190)
+
+## PX-030 compatibility regression on PR #281
+
+Release-critical verification, revision:3dca75c1, run:49093161433, job 151015237425.
+The write-side fixture was BROKEN-DRIFTED. ExecClient::write_stdin sends a
+frame through MessageWriter to the connected pipe. The first missing
+precondition was backpressure. Windows accepted the first 2 MiB write while
+the peer was idle. Reuse commit:c658c38b from the existing branch, which
+requires a stalled send within eight frames and verifies the complete ordered
+sequence after cancellation. See windows-framing-2026-12-12.txt for the
+original diagnosis and mutation check. Hosted Windows confirmation pending.

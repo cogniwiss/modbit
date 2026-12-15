@@ -1,7 +1,7 @@
 # Modbit Project Graph
 
 > Generated from `graph/project-graph.json` by `tools/graph.py render --write`. Do not edit by hand; edit the graph through `tools/graph.py set` or regenerate structure with `tools/build_graph.py`.  
-> Graph generated on 2026-12-14; view rendered on 2026-12-14.
+> Graph generated on 2026-12-15; view rendered on 2026-12-15.
 
 ## What the graph is
 
@@ -16,10 +16,10 @@ One JSON file that answers *what exists, what depends on what, what proves what,
 | `subsystem` | 23 | canonical single-owner boundary (docs/81); owns REQ rows and IMP tasks; delivered in a primary milestone |
 | `requirement` | 551 | REQ-EV from docs/40, additive REQ-EPR from docs/49 or additive REQ-PX from docs/62 |
 | `imp_task` | 496 | IMP-EV from docs/41, EPR from docs/49 or PX from docs/62; carries status and evidence |
-| `dossier_task` | 32 | governance package work outside product milestone roll-ups |
+| `dossier_task` | 33 | governance package work outside product milestone roll-ups |
 | `release_gate` | 7 | EPR promotion gate from docs/61; derived state OPEN/TASKS_COMPLETE/SATISFIED; carries attestation evidence, never a lifecycle status |
 | `source_patch` | 2 | immutable user-supplied patch provenance |
-| `change_record` | 28 | explicit approved dossier amendment |
+| `change_record` | 29 | explicit approved dossier amendment |
 | `qual_test` | 551 | QUAL-EV from docs/42, QUAL-EPR from docs/61 or QUAL-PX from docs/62 |
 | `release` | 4 | ALPHA / BETA / RELEASE_ZERO / RELEASE_ONE projection from docs/75; readiness derived from included work items and required gates, never stored |
 | `scenario` | 328 | E2E-nnn, WSK-E2E-nnn, MEDIA-E2E-nnn, EPR-E2E/FI-nnn or PX-E2E-nnn scenario, or FI-nn fault case |
@@ -28,14 +28,14 @@ One JSON file that answers *what exists, what depends on what, what proves what,
 | Edge type | Count | Meaning |
 |---|---:|---|
 | `in_section` | 97 | doc → section |
-| `references` | 572 | doc → doc (explicit filename mention) |
+| `references` | 580 | doc → doc (explicit filename mention) |
 | `depends_on` | 21 | milestone → milestone it requires COMPLETE first |
 | `part_of` | 78 | milestone_task → milestone |
-| `after` | 710 | work item → required COMPLETE work item, including cross-milestone EPR dependencies |
+| `after` | 711 | work item → required COMPLETE work item, including cross-milestone EPR dependencies |
 | `delivered_in` | 22 | subsystem → primary milestone |
-| `specified_by` | 652 | subsystem → doc |
+| `specified_by` | 655 | subsystem → doc |
 | `owned_by_req` | 551 | requirement → subsystem |
-| `owned_by` | 528 | imp_task → subsystem |
+| `owned_by` | 529 | imp_task → subsystem |
 | `scheduled_in` | 496 | imp_task → milestone |
 | `implemented_by` | 496 | requirement → imp_task |
 | `qualified_by` | 551 | requirement → qual_test |
@@ -44,7 +44,7 @@ One JSON file that answers *what exists, what depends on what, what proves what,
 | `constrains` | 64 | decision → subsystem |
 | `requires_task` | 27 | release gate → required implementation task |
 | `extends` | 399 | additive requirement → related preserved EV requirement |
-| `authorized_by` | 957 | adopted task/decision/requirement → approved change record |
+| `authorized_by` | 958 | adopted task/decision/requirement → approved change record |
 | `adopts` | 2 | change record → immutable source patch |
 | `supersedes` | 10 | new authority → prior authority, only within the recorded scope |
 | `refines` | 20 | v1.1 source/change → previous source/change; non-conflicting authority survives |
@@ -129,7 +129,7 @@ Each canonical subsystem is a single-owner boundary (`docs/81_ARCHITECTURE_GUARD
 ```mermaid
 flowchart TB
   subgraph M0["M0 — Repository and authority"]
-    governance["Architecture Governance & Product Scope<br/>38 tasks"]
+    governance["Architecture Governance & Product Scope<br/>39 tasks"]
   end
   subgraph M1["M1 — Durable local shell and Core"]
     domain_events["Domain Model, Event Store & Protocol State<br/>22 tasks"]
@@ -185,7 +185,7 @@ flowchart TB
 | `eval-bench` Eval Harness & Benchmarks | M3 | `benchmarks/retrieval`, `benchmarks/context-economics`, `benchmarks/agent-engineering`, `benchmarks/latency` | `53`, `61`, `63`, `38` | 39 | 34 | MOD-JIT-001, ADR-R-044, ADR-R-051, ADR-R-056 |
 | `extensions-hooks` Hook Bus, Extension System & Importers | M9 | `crates/tools (hooks)`, `crates/skills (import)` | `25` | 13 | 12 | — |
 | `external-tools` MCP Hub, Integrations & Web Gateway | M9 | `crates/tools (external.*)`, `crates/tools (forge.*)` | `16`, `29` | 10 | 9 | — |
-| `governance` Architecture Governance & Product Scope | M0 | `tools/architecture-lint`, `tools/evidence-check`, `docs/decisions` | `02`, `03`, `76`, `81`, `82` | 12 | 38 | MOD-PROD-001, MOD-IDE-001, MOD-IDE-002, MOD-COV-001 |
+| `governance` Architecture Governance & Product Scope | M0 | `tools/architecture-lint`, `tools/evidence-check`, `docs/decisions` | `02`, `03`, `76`, `81`, `82` | 12 | 39 | MOD-PROD-001, MOD-IDE-001, MOD-IDE-002, MOD-COV-001 |
 | `media` Media Pipeline & Artifact Store | M5 | `crates/tools (media)`, `object store` | `25` | 6 | 6 | MOD-MEDIA-001, MOD-MEDIA-002, MOD-MM-001 |
 | `memory` Engineering Memory | M9 | `crates/memory` | `19` | 9 | 7 | — |
 | `model-gateway` Execution Policy Router & Provider Gateway | M2 | `crates/providers` | `15`, `27`, `38` | 18 | 13 | ADR-R-039, ADR-R-040, ADR-R-041, ADR-R-047, ADR-R-049, ADR-R-050 |
@@ -399,6 +399,7 @@ flowchart LR
 - `DOC-PX-021`: COMPLETE; Product extension stage: Main-agent learning program, PX-220..239; evidence: artifact:evidence/dossier-px-021/tests.log, artifact:evidence/dossier-px-021/validation.json, commit:56f36bd8
 - `DOC-GOV-008`: COMPLETE; Bind crates/core-runtime/src/trajectory.rs to the PX-189 production wiring; evidence: artifact:evidence/dossier-gov-008/validation.json, artifact:evidence/dossier-gov-008/tests.log, run:gha-41561897083, commit:0d8e2d7c0bc32c1e6df5ac3afc98978ba2973230
 - `DOC-GOV-009`: COMPLETE; Withdraw the Workspace Editor (DR-PX-2026-10-03-009 rejected, PX-077..081 withdrawn); evidence: artifact:evidence/dossier-gov-009/validation.json, artifact:evidence/dossier-gov-009/tests.log, run:gha-44444969771, commit:cc64633b94d25c401106479c08ff11d0cc3cac02
+- `DOC-GOV-010`: REAL_TESTING; Seals land by pull request; main protected for administrators (DR-GOV-2026-12-14-010); evidence: none
 
 ## Milestone tasks in execution order
 
