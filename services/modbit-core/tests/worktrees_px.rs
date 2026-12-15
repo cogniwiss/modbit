@@ -2142,52 +2142,61 @@ async fn px_065_the_schedule_catches_up_after_a_restart_and_persists_the_last_ru
 
 #[tokio::test]
 async fn px_065_a_scheduled_run_that_finds_the_lease_held_is_skipped_not_completed() {
-    let mut fx = Fx::new(
-        &[("README.md", "# skipped\n")],
+    // Cleanup is Core-wide. Send it on the first connection, without spending
+    // the catch-up window creating a session and acquiring a session lease.
+    let dir = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn_with_env(
+        dir.path(),
         &[
-            ("MODBIT_FAULT_WORKTREE_CLEANUP_HOLD_MS", "2500"),
-            ("MODBIT_WORKTREE_CLEANUP_CATCHUP_MS", "800"),
+            ("MODBIT_FAULT_WORKTREE_CLEANUP_HOLD_MS", "4000"),
+            ("MODBIT_WORKTREE_CLEANUP_CATCHUP_MS", "2000"),
             ("MODBIT_WORKTREE_CLEANUP_INTERVAL_MS", "3600000"),
         ],
-    )
-    .await;
-    // A manual run takes the lease first and holds it past the schedule.
-    let mut holder = fx.core.client().await;
-    let g = fx.g;
-    let manual = tokio::spawn(async move {
-        holder
-            .command(envelope_fenced(
-                id16(0x92),
-                "RunWorktreeCleanup",
-                RunWorktreeCleanup {
-                    reason: "manual".into(),
-                    ..Default::default()
-                }
-                .encode_to_vec(),
-                g,
-            ))
-            .await
-    });
-    let mut skipped = None;
-    for _ in 0..30 {
-        let l = fx.list().await;
-        if let Some(r) = &l.last_cleanup
-            && r.status == "SKIPPED"
-        {
-            skipped = Some((r.clone(), l.last_completed_at_ms));
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let (report, completed) = skipped.expect("the scheduled attempt was recorded as skipped");
+    );
+    let mut client = core.client().await;
+    // A dry run takes the same exclusive lease, but its completion cannot
+    // overwrite the scheduler's report before we read it on a busy runner.
+    let ack = client
+        .command(px_common::envelope(
+            id16(0x92),
+            "RunWorktreeCleanup",
+            RunWorktreeCleanup {
+                reason: "manual".into(),
+                dry_run: true,
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    let manual: WorktreeCleanupReport = Client::result(&ack).unwrap();
+    assert_eq!(manual.status, "DRY_RUN");
+
+    let ack = client
+        .command(px_common::envelope(
+            id16(0x93),
+            "ListWorktrees",
+            ListWorktrees::default().encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    let list: WorktreeList = Client::result(&ack).unwrap();
+    let report = list
+        .last_cleanup
+        .expect("the scheduled attempt was recorded");
+    assert_eq!(report.status, "SKIPPED");
+    assert!(report.owner.contains("scheduler"), "{report:?}");
+    assert_eq!(report.holder_owner, manual.owner);
     assert!(
         report.skipped_reason.contains("CLEANUP_LEASE_HELD"),
         "{report:?}"
     );
     assert!(report.holder_reason.contains("manual"), "{report:?}");
     assert_eq!(report.removed, 0);
-    assert_eq!(completed, 0, "a skipped run is never a completed one");
-    manual.await.unwrap().unwrap();
+    assert_eq!(
+        list.last_completed_at_ms, 0,
+        "a skipped run is never a completed one"
+    );
 }
 
 /// Removal is confined to the worktree root after symlinks are resolved: a

@@ -124,3 +124,10 @@ the terminal view was live with the expected output; the branch changes no deskt
 the test passed on Windows at 3dca75c1 with the same framing code; the spec repeated 8
 times on macOS passes (88/88). main then moved to f0cc269e, so the run is superseded by
 one on the new merge, which runs this test again.
+
+== Windows proof ==
+
+run 49515425630 at dab0e9ac, job 152443012759 (rust, windows-latest): success.
+an_acknowledged_writes_cursor_is_where_the_input_landed, both cancel_safety tests and
+both framing unit tests ok. run 49534283921 at cc3f4f35: every job succeeded, with the
+PX-048 focus precondition fix. Both runs predate the merge of #279 (54f1fefd).

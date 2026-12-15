@@ -24,3 +24,22 @@
 ## Evidence
 
 - `evidence.json` and `ci-run-39029466637.json` in this directory
+
+## PX-030 compatibility regression on PR #279
+
+Release-critical verification, revision:015be128, run:49217021024, job 151412158115.
+The production lease path is PRODUCTION-WORKING. The test is BROKEN-DRIFTED.
+RunWorktreeCleanup and the scheduler contend for the same Manager lease.
+The first missing guarantee is ordering. Session setup precedes the manual
+request, and the manual completion can overwrite the scheduler's SKIPPED
+record before ListWorktrees observes it. The log establishes the missing
+observation, without identifying which race occurred. Exercise the real
+lease with an immediate manual dry run, which does not publish a completion,
+then verify the scheduler's persisted report and unchanged completion time.
+
+Local macOS arm64, Rust 1.97.1, merged with revision:41f07628.
+test:worktrees_px::px_065_a_scheduled_run_that_finds_the_lease_held_is_skipped_not_completed
+passed in the integration suite and in six concurrent standalone processes.
+The injected lease hold spans the scheduled catch-up. The test checks the
+dry-run response, scheduler identity, holder identity and reason, skip code,
+zero removals and zero completion timestamp. Hosted Linux confirmation pending.
