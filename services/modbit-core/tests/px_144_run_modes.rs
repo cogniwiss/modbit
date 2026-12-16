@@ -1,0 +1,450 @@
+//! QUAL-PX-144 on the real Core, on every platform: the actual `modbit-core`
+//! binary, its kernel, pipeline and broker, a real repository and the scripted
+//! model. `run_control.rs` proves the same modes with POSIX shell scripts and
+//! is Unix only; here the two programs the tasks run are compiled, so the
+//! default mode, AUTONOMOUS, its receipt, its always-ask classes and its
+//! survival of a killed Core are proved where `npm` is not a shell script.
+
+mod px_common;
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use modbit_protocol::client::{Client, ClientError};
+use modbit_protocol::v1::{
+    AddAllowRule, AllowRuleView, ApprovalList, ApprovalResolvedAck, ApprovalView,
+    EffectReceiptList, EffectReceiptView, GetEffectReceipts, GetRunMode, GetTaskStatus, Id,
+    ListApprovals, ResolveApproval, RunModeView, SetRunMode, TaskStatus,
+};
+use prost::Message;
+use px_common::*;
+use serde_json::{Value, json};
+
+/// What `npm` and `mytool` are here: a program that records what it was asked
+/// in its working directory and reaches nothing.
+const SHIM: &str = r#"
+fn main() {
+    use std::io::Write;
+    let me = std::env::current_exe().unwrap();
+    let name = me.file_stem().unwrap().to_string_lossy().into_owned();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut f = std::fs::OpenOptions::new()
+        .create(true).append(true).open(format!("{name}.log")).unwrap();
+    writeln!(f, "{}", args.join(" ")).unwrap();
+}
+"#;
+
+/// A directory holding the two programs, and a `PATH` that finds them first.
+fn programs() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("shim.rs");
+    std::fs::write(&src, SHIM).unwrap();
+    let exe = |name: &str| {
+        dir.path()
+            .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+    };
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let out = std::process::Command::new(rustc)
+        .arg(&src)
+        .arg("-o")
+        .arg(exe("npm"))
+        .output()
+        .expect("rustc, which built this test, runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::copy(exe("npm"), exe("mytool")).unwrap();
+    let path = std::env::join_paths(std::iter::once(dir.path().to_path_buf()).chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap()
+    .into_string()
+    .unwrap();
+    (dir, path)
+}
+
+async fn cmd<R: Message + Default>(
+    c: &mut Client,
+    command_type: &str,
+    msg: impl Message,
+    g: Option<u64>,
+) -> Result<R, String> {
+    match c
+        .command(envelope_fenced(
+            rand_id(),
+            command_type,
+            msg.encode_to_vec(),
+            g,
+        ))
+        .await
+    {
+        Ok(ack) => Ok(Client::result(&ack).unwrap()),
+        Err(ClientError::Rejected { code, .. }) => Err(code),
+        Err(e) => panic!("{command_type}: {e}"),
+    }
+}
+
+async fn set_mode(
+    c: &mut Client,
+    task: &Id,
+    g: Option<u64>,
+    mode: &str,
+    acknowledge_risk: bool,
+) -> Result<RunModeView, String> {
+    let task_id = Some(task.clone());
+    let mode = mode.into();
+    cmd(
+        c,
+        "SetRunMode",
+        SetRunMode {
+            task_id,
+            mode,
+            acknowledge_risk,
+        },
+        g,
+    )
+    .await
+}
+
+async fn mode_of(c: &mut Client, task: &Id) -> RunModeView {
+    let task_id = Some(task.clone());
+    cmd(c, "GetRunMode", GetRunMode { task_id }, None)
+        .await
+        .unwrap()
+}
+
+async fn receipts(c: &mut Client, task: &Id) -> Vec<EffectReceiptView> {
+    let task_id = Some(task.clone());
+    cmd::<EffectReceiptList>(c, "GetEffectReceipts", GetEffectReceipts { task_id }, None)
+        .await
+        .unwrap()
+        .receipts
+}
+
+/// Run `task` until it asks (its approvals) or ends (none).
+async fn run(c: &mut Client, session: &Id, task: &Id, g: Option<u64>) -> Vec<ApprovalView> {
+    // A command id no other command here has (the tasks use the low half).
+    static NEXT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0x80);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    start_task(c, task, g, id, "gpt-5-mini").await;
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let session_id = Some(session.clone());
+        let asked: Vec<ApprovalView> =
+            cmd::<ApprovalList>(c, "ListApprovals", ListApprovals { session_id }, None)
+                .await
+                .unwrap()
+                .approvals
+                .into_iter()
+                .filter(|a| a.status == "REQUESTED" && a.task_id.as_ref() == Some(task))
+                .collect();
+        if !asked.is_empty() {
+            return asked;
+        }
+        let task_id = Some(task.clone());
+        let st: TaskStatus = cmd(c, "GetTaskStatus", GetTaskStatus { task_id }, None)
+            .await
+            .unwrap();
+        if !st.loop_alive {
+            return vec![];
+        }
+        assert!(Instant::now() < deadline, "neither asked nor finished");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn decide(c: &mut Client, task: &Id, a: &ApprovalView, approve: bool, g: Option<u64>) {
+    let _: ApprovalResolvedAck = cmd(
+        c,
+        "ResolveApproval",
+        ResolveApproval {
+            approval_id: a.approval_id.clone(),
+            approve,
+            reason: String::new(),
+            intent_hash: a.intent_hash.clone(),
+        },
+        g,
+    )
+    .await
+    .unwrap();
+    wait_task(c, task, 120).await;
+}
+
+fn scope(a: &ApprovalView) -> Value {
+    serde_json::from_str(&a.scope_json).unwrap()
+}
+
+/// The model runs the command line its task's goal is, once.
+async fn runs_its_goal() -> String {
+    let (base, _) = scripted_model_fn(std::sync::Arc::new(|body, results| {
+        let goal = body["messages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["content"].as_str())
+            .find_map(|t| t.strip_prefix("Task goal: run "))
+            .and_then(|t| t.lines().next())
+            .unwrap_or_default();
+        if results > 0 || goal.is_empty() {
+            return json!({"text": "done"});
+        }
+        let argv: Vec<&str> = goal.split(' ').collect();
+        json!({"calls": [{"name": "shell.exec", "args": {"argv": argv, "inherit_env": true}}]})
+    }))
+    .await;
+    base
+}
+
+fn spawn(data: &Path, base: &str, path: &str) -> CoreProcess {
+    let mut env = model_env(base);
+    env.push(("PATH".into(), path.into()));
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    CoreProcess::spawn_with_env(data, &env)
+}
+
+/// Nobody chose a mode: the first run of an unknown program asks with
+/// `NOT_IN_ALLOWLIST`, a rule made there applies to the next task and its
+/// receipt names the rule, and a person who chooses ASK is asked again.
+#[tokio::test]
+async fn qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores() {
+    let (_programs, path) = programs();
+    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let log = Path::new(&root).join("mytool.log");
+    let base = runs_its_goal().await;
+    let data = tempfile::tempdir().unwrap();
+    let core = spawn(data.path(), &base, &path);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x10).await;
+    let goal = "run mytool build";
+
+    let t = create_task(&mut c, &session, g, &root, 0x11, "local_trusted", goal).await;
+    assert_eq!(mode_of(&mut c, &t).await.mode, "ALLOWLIST");
+    let asked = run(&mut c, &session, &t, g).await;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(scope(&asked[0])["ask_reason"], "NOT_IN_ALLOWLIST");
+    let rule: AllowRuleView = cmd(
+        &mut c,
+        "AddAllowRule",
+        AddAllowRule {
+            task_id: Some(t.clone()),
+            rule_id: String::new(),
+            pattern: vec!["mytool".into(), "build".into()],
+            scope: "REPO".into(),
+            expires_at_ms: 0,
+            covers_always_ask: false,
+        },
+        g,
+    )
+    .await
+    .unwrap();
+    decide(&mut c, &t, &asked[0], true, g).await;
+    assert_eq!(std::fs::read_to_string(&log).unwrap().trim(), "build");
+    std::fs::remove_file(&log).unwrap();
+
+    let t = create_task(&mut c, &session, g, &root, 0x12, "local_trusted", goal).await;
+    let asked = run(&mut c, &session, &t, g).await;
+    assert!(asked.is_empty(), "the rule applies: {asked:?}");
+    assert!(log.exists());
+    let r = receipts(&mut c, &t).await;
+    assert!(
+        r.iter().any(|r| r.status == "AUTHORIZED"
+            && r.policy_decision == format!("allowlist:{}", rule.rule_id)),
+        "{r:?}"
+    );
+    std::fs::remove_file(&log).unwrap();
+
+    let t = create_task(&mut c, &session, g, &root, 0x13, "local_trusted", goal).await;
+    set_mode(&mut c, &t, g, "ASK", false).await.unwrap();
+    let asked = run(&mut c, &session, &t, g).await;
+    assert_eq!(asked.len(), 1, "ASK ignores the rule");
+    assert_eq!(scope(&asked[0])["ask_reason"], "MODE_ASK");
+    decide(&mut c, &t, &asked[0], false, g).await;
+    assert!(!log.exists());
+}
+
+/// AUTONOMOUS needs the acknowledgement, runs a manifest install and an
+/// unknown project tool without asking, asks for the rest with the typed
+/// class, and is still the acknowledged mode after the Core is killed.
+/// RUN_EVERYTHING does not carry the install.
+#[tokio::test]
+async fn qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill() {
+    let (_programs, path) = programs();
+    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n"), ("gen/x.js", "x\n")]);
+    let npm = Path::new(&root).join("npm.log");
+    let base = runs_its_goal().await;
+    let data = tempfile::tempdir().unwrap();
+    let mut core = spawn(data.path(), &base, &path);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x20).await;
+
+    let t = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x21,
+        "local_trusted",
+        "run npm ci",
+    )
+    .await;
+    assert_eq!(
+        set_mode(&mut c, &t, g, "AUTONOMOUS", false)
+            .await
+            .unwrap_err(),
+        "ACKNOWLEDGEMENT_REQUIRED"
+    );
+    set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
+    let asked = run(&mut c, &session, &t, g).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(std::fs::read_to_string(&npm).unwrap().trim(), "ci");
+    let r = receipts(&mut c, &t).await;
+    assert!(
+        r.iter().any(|r| r.status == "AUTHORIZED"
+            && r.policy_decision == "run_mode:AUTONOMOUS:dependency_install"),
+        "{r:?}"
+    );
+    std::fs::remove_file(&npm).unwrap();
+
+    let t = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x22,
+        "local_trusted",
+        "run mytool build",
+    )
+    .await;
+    set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
+    let asked = run(&mut c, &session, &t, g).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert!(Path::new(&root).join("mytool.log").exists());
+
+    for (id, mode, line, class) in [
+        (0x23, "AUTONOMOUS", "npm install left-pad", "NETWORK"),
+        (0x24, "AUTONOMOUS", "curl http://127.0.0.1:9/", "NETWORK"),
+        (0x25, "AUTONOMOUS", "rm -rf gen", "DELETION"),
+        (
+            0x26,
+            "AUTONOMOUS",
+            "git config user.name someone",
+            "PROTECTED_PATH",
+        ),
+        (
+            0x27,
+            "AUTONOMOUS",
+            "touch ../escaped.txt",
+            "OUTSIDE_WORKSPACE_WRITE",
+        ),
+        (0x28, "RUN_EVERYTHING", "npm ci", "NETWORK"),
+    ] {
+        let goal = format!("run {line}");
+        let t = create_task(&mut c, &session, g, &root, id, "local_trusted", &goal).await;
+        set_mode(&mut c, &t, g, mode, true).await.unwrap();
+        let asked = run(&mut c, &session, &t, g).await;
+        assert_eq!(asked.len(), 1, "`{line}` must ask under {mode}");
+        assert_eq!(scope(&asked[0])["run_mode"], mode, "{line}");
+        assert_eq!(
+            scope(&asked[0])["ask_reason"],
+            format!("ALWAYS_ASK:{class}"),
+            "{line}"
+        );
+        decide(&mut c, &t, &asked[0], false, g).await;
+    }
+    assert!(!npm.exists(), "nothing that asked had run");
+    assert!(Path::new(&root).join("gen/x.js").exists());
+
+    let t = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x29,
+        "local_trusted",
+        "run npm ci",
+    )
+    .await;
+    set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
+    drop(c);
+    core.kill();
+    core = spawn(data.path(), &base, &path);
+    let mut c = core.client().await;
+    let lease: modbit_protocol::v1::SessionLeaseAcquired = cmd(
+        &mut c,
+        "AcquireSessionLease",
+        modbit_protocol::v1::AcquireSessionLease {
+            session_id: Some(session.clone()),
+            owner: "again".into(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let g = Some(lease.lease_generation);
+    let after = mode_of(&mut c, &t).await;
+    assert_eq!(
+        (after.mode.as_str(), after.acknowledged, after.session_only),
+        ("AUTONOMOUS", true, false)
+    );
+    let asked = run(&mut c, &session, &t, g).await;
+    assert!(asked.is_empty(), "{asked:?}");
+    assert_eq!(std::fs::read_to_string(&npm).unwrap().trim(), "ci");
+}
+
+/// A task a forge event creates is unattended: it starts in ASK, and a rule a
+/// person made for the same repository approves nothing of it.
+#[tokio::test]
+async fn qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule() {
+    let (_programs, path) = programs();
+    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let base = runs_its_goal().await;
+    let data = tempfile::tempdir().unwrap();
+    let core = spawn(data.path(), &base, &path);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x30).await;
+    let mine = create_task(&mut c, &session, g, &root, 0x31, "local_trusted", "x").await;
+    let _: AllowRuleView = cmd(
+        &mut c,
+        "AddAllowRule",
+        AddAllowRule {
+            task_id: Some(mine.clone()),
+            rule_id: String::new(),
+            pattern: vec!["mytool".into(), "build".into()],
+            scope: "REPO".into(),
+            expires_at_ms: 0,
+            covers_always_ask: false,
+        },
+        g,
+    )
+    .await
+    .unwrap();
+    let created: modbit_protocol::v1::TaskCreated = cmd(
+        &mut c,
+        "CreateTask",
+        modbit_protocol::v1::CreateTask {
+            session_id: Some(session.clone()),
+            execution_profile: "local_trusted".into(),
+            origin: "forge_webhook".into(),
+            workspace_root: root.clone(),
+            issue_json: json!({"url": "https://github.test/o/r/issues/7", "number": 7,
+                "title": "run mytool build", "author": "a", "state": "open",
+                "labels": [], "body": ""})
+            .to_string(),
+            goal_text: "run mytool build".into(),
+            ..Default::default()
+        },
+        g,
+    )
+    .await
+    .unwrap();
+    let t = created.task_id.unwrap();
+    assert_eq!(mode_of(&mut c, &t).await.mode, "ASK");
+    assert_eq!(mode_of(&mut c, &mine).await.mode, "ALLOWLIST");
+    let asked = run(&mut c, &session, &t, g).await;
+    assert_eq!(asked.len(), 1, "the person's rule does not approve it");
+    assert_eq!(scope(&asked[0])["ask_reason"], "MODE_ASK");
+    decide(&mut c, &t, &asked[0], false, g).await;
+    assert!(!Path::new(&root).join("mytool.log").exists());
+}

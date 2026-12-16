@@ -2494,10 +2494,17 @@ async fn qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_t
 
 /// The repository's own `tsc`, reached through the `node_modules/.bin/tsc` a
 /// project would have. `None` (the test then says it did not run) when this
-/// checkout has not installed TypeScript.
+/// checkout has not installed TypeScript; in CI, which installs it first,
+/// that is a failure and never a pass.
 fn repo_tsc() -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/.bin/tsc");
-    p.canonicalize().ok().filter(|p| p.exists())
+    let found = p.canonicalize().ok().filter(|p| p.exists());
+    assert!(
+        found.is_some() || std::env::var_os("CI").is_none(),
+        "CI must run `pnpm install` before the tests: no {}",
+        p.display()
+    );
+    found
 }
 
 /// A committed TypeScript project whose build is broken: `files` are its
@@ -2815,6 +2822,12 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
         "{}",
         notices[1]
     );
+    assert!(
+        notices[1].contains("source the diagnostics point at:")
+            && notices[1].contains(">    1  export const b: number = \"2\";"),
+        "the second notice quotes the source as the first attempt left it: {}",
+        notices[1]
+    );
     let attempts = kinds(&events, "RepairAttemptRecorded");
     let concluded = kinds(&events, "RepairAttemptConcluded");
     assert_eq!(attempts.len(), 2);
@@ -3001,6 +3014,17 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
     assert_eq!(auto_notices(after[0]).len(), 1);
     assert_eq!(auto_notices(after[1]).len(), 1, "once, not twice");
     let events = replay(&core, &session).await;
+    assert_eq!(
+        auto_notices(after[0]),
+        auto_notices(after[1]),
+        "the same notice, word for word"
+    );
+    let recorded = kinds(&events, "AutoVerificationDelivered");
+    assert_eq!(
+        pl(&recorded[0])["notice"].as_str().map(str::trim),
+        Some(auto_notices(after[1])[0].trim()),
+        "and it is the one on the log"
+    );
     assert_eq!(
         kinds(&events, "RunModeSet")
             .iter()

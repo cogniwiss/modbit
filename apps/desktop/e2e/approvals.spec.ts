@@ -306,6 +306,9 @@ test("PX-057/058: Allowlist plus Always on a card makes a durable rule through t
     expect(rules[0]!.pattern).toEqual(["git", "remote", "add"]);
     expect(rules[0]!.state).toBe("ACTIVE");
     expect(rules[0]!.scope).toBe("REPO");
+    // PX-144: a repository rule made from a card expires in 30 days, as the Core stored it.
+    expect(rules[0]!.createdAtMs).toBeGreaterThan(0);
+    expect(Math.abs(rules[0]!.expiresAtMs - rules[0]!.createdAtMs - 30 * 86_400_000), "30 days, give or take the clocks of two processes").toBeLessThan(60_000);
     const receipts = await page.evaluate((t) => window.modbit.effectReceipts(t), taskId);
     expect(receipts.receipts.some((r) => r.policyDecision === `allowlist:${rules[0]!.ruleId}`), "the silent run's receipt names the rule").toBe(true);
     expect(receipts.receipts.some((r) => r.policyDecision.startsWith("approval:")), "the first one was approved by the person").toBe(true);
@@ -377,6 +380,105 @@ test("PX-057: the widest preset needs its warning and still asks for the always-
     await page.getByTestId("runmode-close").click();
   } finally {
     gate.open();
+    await closeApp(app);
+    model.server.close();
+  }
+});
+
+test("PX-144: a card from an Ask task withholds Always, says why, and main refuses a rule for it", async () => {
+  test.setTimeout(240_000);
+  const repo = newRepo();
+  const gate = new Gate();
+  const model = await streamingModel([{ parts: [{ wait: gate }, "Adding a remote.", remoteAdd("asked", URL1)] }, { parts: ["done"] }]);
+  const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-ask-mode-"));
+  const { app, page } = await launch(dataDir, { env: { MODBIT_OPENAI_BASE_URL: model.url } });
+  try {
+    await setContentSize(app, page, 1280, 800);
+    const taskId = await startAndOpen(page, "add a remote in Ask mode", repo);
+    // Moving down to Ask approves nothing new, so it needs no acknowledgement.
+    await page.getByTestId("runmode-button").click();
+    await page.getByTestId("runmode-radio-ASK").click();
+    await expect.poll(() => page.evaluate((t) => window.modbit.runMode(t).then((m) => m.mode), taskId), { timeout: 30_000 }).toBe("ASK");
+    await page.getByTestId("runmode-close").click();
+    gate.open();
+    const card = page.getByTestId("approval-card");
+    await expect(card).toBeVisible({ timeout: 90_000 });
+    await expect(card).toHaveAttribute("data-ask-reason", "MODE_ASK");
+    await expect(page.getByTestId("approval-always")).toHaveCount(0);
+    await expect(page.getByTestId("approval-always-why")).toContainText("Ask mode");
+    await accessible(page, "the card of an Ask task");
+    // The shortcut for Always does nothing either.
+    await page.getByTestId("approval-title").click();
+    await page.keyboard.press("Shift+Enter");
+    // A renderer that asked anyway is refused by main, with the open approval and its own hash, before a rule is made.
+    const sessionId = await sessionOf(page);
+    const pending = await page.evaluate((s) => window.modbit.pendingApprovals(s!), sessionId);
+    expect(pending).toHaveLength(1);
+    const refused = await page.evaluate(
+      ([s, id, hash]) => window.modbit.allowAlways(s!, id!, hash!, { pattern: ["git", "remote", "add"], scope: "REPO", expiresAtMs: 0, coversAlwaysAsk: false }).then(() => "accepted", (e: Error) => e.message),
+      [sessionId, pending[0]!.approvalId, pending[0]!.intentHash],
+    );
+    expect(refused).toContain("ALWAYS_INEFFECTIVE");
+    expect(await page.evaluate((t) => window.modbit.allowRules(t, true), taskId), "no rule was made, not even one taken back").toEqual([]);
+    expect(await page.evaluate((s) => window.modbit.pendingApprovals(s!).then((l) => l.map((a) => a.approvalId)), sessionId), "the effect still waits").toEqual([pending[0]!.approvalId]);
+    await expect(card).toBeVisible();
+    expect(remotes(repo), "nothing ran").toEqual([]);
+  } finally {
+    gate.open();
+    await closeApp(app);
+    model.server.close();
+  }
+});
+
+test("PX-144: an Always rule for this task only has no expiry of its own", async () => {
+  test.setTimeout(240_000);
+  const repo = newRepo();
+  const model = await streamingModel([{ parts: ["Adding a remote.", remoteAdd("mine", URL1)] }, { parts: ["done"] }]);
+  const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-task-rule-"));
+  const { app, page } = await launch(dataDir, { env: { MODBIT_OPENAI_BASE_URL: model.url } });
+  try {
+    await setContentSize(app, page, 1280, 800);
+    const taskId = await startAndOpen(page, "add a remote for this task", repo);
+    await expect(page.getByTestId("approval-card")).toBeVisible({ timeout: 90_000 });
+    await page.getByTestId("approval-always").click();
+    await page.getByTestId("approval-scope").locator('[data-scope="TASK"]').check();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("approval-title").click();
+    await page.keyboard.press("Shift+Enter");
+    await expect.poll(() => remotesSoFar(repo), { timeout: 90_000 }).toEqual(["mine"]);
+    const rules = await page.evaluate((t) => window.modbit.allowRules(t), taskId);
+    expect(rules.map((r) => [r.scope, r.expiresAtMs, r.state])).toEqual([["TASK", 0, "ACTIVE"]]);
+  } finally {
+    await closeApp(app);
+    model.server.close();
+  }
+});
+
+test("PX-144: Autonomous shows its warning and is set only once the person has acknowledged it", async () => {
+  test.setTimeout(240_000);
+  const repo = newRepo();
+  const model = await streamingModel([{ parts: ["done"] }]);
+  const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-autonomous-ack-"));
+  const { app, page } = await launch(dataDir, { env: { MODBIT_OPENAI_BASE_URL: model.url } });
+  try {
+    await setContentSize(app, page, 1280, 800);
+    const taskId = await startAndOpen(page, "say done", repo);
+    const mode = () => page.evaluate((t) => window.modbit.runMode(t).then((m) => [m.mode, m.acknowledged, m.sessionOnly]), taskId);
+    const before = await mode();
+    expect(before[0]).toBe("ALLOWLIST");
+    const sessionId = await sessionOf(page);
+    expect(await page.evaluate(([s, t]) => window.modbit.setRunMode(s!, t!, "AUTONOMOUS", false).then(() => "accepted", (e: Error) => e.message), [sessionId, taskId])).toContain("ACKNOWLEDGEMENT_REQUIRED");
+    await page.getByTestId("runmode-button").click();
+    await page.getByTestId("runmode-radio-AUTONOMOUS").click();
+    await expect(page.getByTestId("runmode-warning-autonomous")).toContainText("still ask");
+    await expect(page.getByTestId("runmode-warning-confirm")).toBeDisabled();
+    expect(await mode(), "choosing it changes nothing yet").toEqual(before);
+    await accessible(page, "the Autonomous warning");
+    await page.getByTestId("runmode-understood").check();
+    await page.getByTestId("runmode-warning-confirm").click();
+    await expect(page.getByTestId("runmode-current")).toHaveText("Autonomous");
+    expect(await mode()).toEqual(["AUTONOMOUS", true, false]);
+  } finally {
     await closeApp(app);
     model.server.close();
   }
