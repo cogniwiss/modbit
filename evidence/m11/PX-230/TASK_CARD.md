@@ -70,7 +70,7 @@ Regression: hosted CI run 48987642602 on the pull request's head fd46b3f3 passed
 
 - **No hosted run of the closure above yet**, on any system; Windows has never run this file's tests.
 - **No Windows recording of the build before.** It needs that build on a Windows machine; until then byte identity on Windows rests on the shared compiler code.
-- **The built-in computer-use instructions are themselves clipped** at 400 of about 1 550 characters in the child's prompt, as they were before this row; the rules for credentials, hand-over and confirmations stand after the cut. The runtime enforces approvals regardless. Showing them whole changes a default prompt, so it belongs to PX-075, not here.
+- **The built-in computer-use instructions are themselves clipped** at 400 of 1 359 characters in the child's prompt, as they were before this row; the rules for credentials, hand-over and confirmations stand after the cut. The runtime enforces approvals regardless. Showing them whole changes a default prompt, so it belongs to PX-075, not here.
 - **Memory ranking has one version**, so that entry has one legal value today. The model's own `memory.query` tool does not read it.
 - **Some paths still set their own no-progress bound**: an automation and the cloud worker send 6.
 - **Not proven by a test of their own**: the deeper compaction after an overflow; the context specialist's and the program catalog's tool descriptions (the catalog's one-line summaries are fixed text).
