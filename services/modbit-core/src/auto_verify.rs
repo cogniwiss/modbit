@@ -560,8 +560,8 @@ Found 4 errors in 3 files.
         assert!(
             std::process::Command::new("cmd")
                 .args(["/c", "mklink", "/J"])
-                .arg(at)
-                .arg(target)
+                // `mklink` reads a `/` in a path as a switch.
+                .args([at, target].map(|p| p.to_string_lossy().replace('/', "\\")))
                 .status()
                 .unwrap()
                 .success()

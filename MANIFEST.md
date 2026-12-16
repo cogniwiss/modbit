@@ -683,7 +683,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-137/core-tests.log` | retained evidence | 2001 | `18e0c1e992f67fb06a0d0c7e1a12108e37da67337609c7c5d37a7e071f19fbad` |
 | `evidence/m10/PX-139/TASK_CARD.md` | retained evidence | 16571 | `9652fd6c8764e22be0f15609fa501e100ae0373c2746f596107349112314b755` |
 | `evidence/m10/PX-139/local-gates-2026-12-16.txt` | retained evidence | 11952 | `4f837aa6a498c417399c1727982eae069c79b78bd327ae848d5f1ff7822258f1` |
-| `evidence/m10/PX-139/mutation-check-2026-12-16.txt` | retained evidence | 25529 | `60b63877e17a95fc57c590c5232a1f5a01c54957ebd9e22a8fc5441896344684` |
+| `evidence/m10/PX-139/mutation-check-2026-12-16.txt` | retained evidence | 25850 | `eda7b0a1aaf6147554ac1397eb033a999de665e2577aca2dfa583ac24e6231d0` |
 | `evidence/m10/PX-139/new-tests-on-the-old-source.txt` | retained evidence | 3770 | `1e922eaf6f499343e07e93aeae63c2ba6e12235080dcba7ff19469a521605457` |
 | `evidence/m10/PX-139/otelcol-config.yaml` | retained evidence | 317 | `b1cbccc7cb1aaf71e9d94008c0326ca2b5c8c427a53e9b06373c7ab902a26bab` |
 | `evidence/m10/PX-139/pre-ci-tests-on-the-reviewed-source.txt` | retained evidence | 2265 | `8ce6c30e0fbf05c475456f7f79bd014fb026d98f8e20c8ad71b8b6be0d174da8` |
@@ -722,7 +722,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-144/live-approvals-run-2-prefix-too-broad.json` | retained evidence | 1927 | `052ab30222825eaad941076ea0bd523668ec66879816f4170f02bdd779c83f10` |
 | `evidence/m10/PX-144/live-approvals-run-3.json` | retained evidence | 1273 | `074ebd11d88dec3b16204212a8a0f90b2502417f997fcbeec4bb0223d32b6d89` |
 | `evidence/m10/PX-144/mutation-check.txt` | retained evidence | 80667 | `482946b09ff99ba1ab03edd7102eac73fcd84d172b6ba82ed15d82e9f43617d0` |
-| `evidence/m10/PX-145/TASK_CARD.md` | retained evidence | 3694 | `b277fcdcdb23aee51c14b3b69d9690bdafe6f75db80569f1f962221a0db76ae5` |
+| `evidence/m10/PX-145/TASK_CARD.md` | retained evidence | 4384 | `f98d26a3a1e6ffea2b7d62b40250d1f396ddbf38144caf1ab6cc55105c086090` |
 | `evidence/m10/PX-145/linked-directory-red.txt` | retained evidence | 1502 | `0cb941903ad34b36904cc518c2220670d441a51607e15c1b07a83fc05889130e` |
 | `evidence/m10/PX-145/linked-paths-and-run-modes-tests.txt` | retained evidence | 1236 | `fbe5399de14008f219565f0c50aa732746e891dc280ae2cdc724f0bd4d352f11` |
 | `evidence/m10/PX-145/linked-siblings-red.txt` | retained evidence | 5734 | `4783d330c4bdc4d1d67c8057be425c73fdfb9c336509b3b339dea199cc6d068e` |

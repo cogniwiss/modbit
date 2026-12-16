@@ -518,8 +518,8 @@ fn link_dir(target: &Path, at: &Path) {
     assert!(
         Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .arg(at)
-            .arg(target)
+            // `mklink` reads a `/` in a path as a switch.
+            .args([at, target].map(|p| p.to_string_lossy().replace('/', "\\")))
             .status()
             .unwrap()
             .success()

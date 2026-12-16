@@ -3700,8 +3700,8 @@
     },
     {
       "path": "evidence/m10/PX-139/mutation-check-2026-12-16.txt",
-      "bytes": 25529,
-      "sha256": "60b63877e17a95fc57c590c5232a1f5a01c54957ebd9e22a8fc5441896344684"
+      "bytes": 25850,
+      "sha256": "eda7b0a1aaf6147554ac1397eb033a999de665e2577aca2dfa583ac24e6231d0"
     },
     {
       "path": "evidence/m10/PX-139/new-tests-on-the-old-source.txt",
@@ -3895,8 +3895,8 @@
     },
     {
       "path": "evidence/m10/PX-145/TASK_CARD.md",
-      "bytes": 3694,
-      "sha256": "b277fcdcdb23aee51c14b3b69d9690bdafe6f75db80569f1f962221a0db76ae5"
+      "bytes": 4384,
+      "sha256": "f98d26a3a1e6ffea2b7d62b40250d1f396ddbf38144caf1ab6cc55105c086090"
     },
     {
       "path": "evidence/m10/PX-145/linked-directory-red.txt",

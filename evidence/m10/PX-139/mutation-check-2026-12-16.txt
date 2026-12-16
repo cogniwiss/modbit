@@ -329,3 +329,7 @@ In the same run, with nothing changed, last_envelope, brought_back, hung_refusin
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:369:5: | TaskStatus { state: "ReadyForReview", wait_reason: "", run_state: "Completed", loop_alive: true, last_offset: 75, attention_reason: "", failure_class: "", failure_code: "", retryable: false, user_action: "", recovery_path: "", evidence_refs: [], diagnostic_fea
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 121.69s
+
+2026-12-17: one assertion message of px_139_otel.rs changed after these runs (it named the planted value it found and now gives its
+number; a code scan took the printing for a real secret's). No assertion changed. The file has SHA-256 23cd1934dcbcc6027368658129bbc879ca70173c8b8933c0c8a94143bfb0f603;
+its 28 tests pass.
