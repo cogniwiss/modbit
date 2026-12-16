@@ -373,6 +373,9 @@ pub use program_wait::{program_wait_reply, script_steps_done};
 
 pub type Seen = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
 
+/// The same bodies as the bytes that arrived, in the same order.
+pub type SeenRaw = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
 static SCRIPTED_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 const RESPONSE_HEAD: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nx-request-id: {id}\r\nconnection: close\r\ntransfer-encoding: chunked\r\n\r\n";
@@ -446,17 +449,26 @@ pub type Meter = std::sync::Arc<dyn Fn(&serde_json::Value) -> u64 + Send + Sync>
 /// reported `usage.prompt_tokens` is `meter` of the body it received; without
 /// a meter it reports the bytes of the messages over four.
 pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (String, Seen) {
+    let (base, seen, _) = scripted_model_raw(reply_fn, meter).await;
+    (base, seen)
+}
+
+/// [`scripted_model_metered`], with each body also kept as it was sent.
+pub async fn scripted_model_raw(reply_fn: Reply, meter: Option<Meter>) -> (String, Seen, SeenRaw) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen2 = std::sync::Arc::clone(&seen);
+    let raw: SeenRaw = std::sync::Arc::default();
+    let raw2 = std::sync::Arc::clone(&raw);
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
             let seen = std::sync::Arc::clone(&seen2);
+            let raw = std::sync::Arc::clone(&raw2);
             let reply_fn = std::sync::Arc::clone(&reply_fn);
             let meter = meter.clone();
             tokio::spawn(async move {
@@ -489,8 +501,9 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
                     }
                     buf.extend_from_slice(&tmp[..n]);
                 }
-                let body: serde_json::Value =
-                    serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or_default();
+                let sent = &buf[head_end..head_end + len];
+                let text = String::from_utf8_lossy(sent).into_owned();
+                let body: serde_json::Value = serde_json::from_slice(sent).unwrap_or_default();
                 let results = body["messages"]
                     .as_array()
                     .map(|m| m.iter().filter(|x| x["role"] == "tool").count())
@@ -502,7 +515,11 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
                         .unwrap_or(0),
                 };
                 let reply = reply_fn(&body, results);
-                seen.lock().unwrap().push(body);
+                {
+                    let mut seen = seen.lock().unwrap();
+                    raw.lock().unwrap().push(text);
+                    seen.push(body);
+                }
                 // A reply may wait on the test: `{"wait_file": path, ...}` is held until
                 // that file exists (at most 180 s, or `wait_file_secs`; a ceiling for a loaded Windows runner), so ordering is by
                 // event, not by sleep. The wait is asynchronous: a reply function that
@@ -602,7 +619,7 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
             });
         }
     });
-    (format!("http://127.0.0.1:{port}"), seen)
+    (format!("http://127.0.0.1:{port}"), seen, raw)
 }
 
 /// The bytes the `tools` of one recorded request body cost, by the same

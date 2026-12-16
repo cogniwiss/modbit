@@ -1,7 +1,9 @@
 //! PX-230 (QUAL-PX-230) on the real Core: the harness configuration.
 //!
 //! Every request a scripted provider received from the build before the
-//! change is committed in `fixtures/px_230/baseline.json`; under the default
+//! change is committed twice: as parsed values in
+//! `fixtures/px_230/baseline.json`, and as the text of each request body on
+//! the wire in `fixtures/px_230/baseline_raw.json`. Under the default
 //! configuration the Core must send the same bytes, request for request.
 //!
 //! Real: the `modbit-core` binary and its socket, the SQLite store, real Git
@@ -28,6 +30,7 @@ use px_common::*;
 use serde_json::{Value, json};
 
 const BASELINE: &str = include_str!("fixtures/px_230/baseline.json");
+const BASELINE_RAW: &str = include_str!("fixtures/px_230/baseline_raw.json");
 const MODEL: &str = "gpt-5-mini";
 
 /// One scenario: a name, what the Core's environment adds, the repository,
@@ -185,6 +188,8 @@ fn scenarios() -> Vec<Scenario> {
 /// What one scenario's Core sent and recorded.
 struct Run {
     requests: Vec<Value>,
+    /// The bodies as they were on the wire, ids and clocks replaced.
+    raw: Vec<String>,
     events: Vec<Value>,
     dir: tempfile::TempDir,
 }
@@ -195,7 +200,7 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         .iter()
         .map(|(g, script)| (format!("Task goal: {g}"), script.clone()))
         .collect();
-    let (base, seen) = scripted_model_metered(
+    let (base, seen, raw) = scripted_model_raw(
         std::sync::Arc::new(move |body, _| {
             let text = body["messages"].to_string();
             let step = body["messages"]
@@ -278,8 +283,16 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         .iter()
         .map(|b| normalise(b, &root, &data, &mut names))
         .collect();
+    let mut names = Names::default();
+    let raw = raw
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| normalise_text(b, &root, &data, &mut names))
+        .collect();
     Run {
         requests,
+        raw,
         events,
         dir,
     }
@@ -350,11 +363,24 @@ struct Names {
 
 /// Replace what differs between two runs of one build.
 fn normalise(body: &Value, root: &str, data: &str, names: &mut Names) -> Value {
+    serde_json::from_str(&normalise_text(&body.to_string(), root, data, names)).unwrap()
+}
+
+/// [`normalise`] on the text of a body, which keeps everything else of it:
+/// the order of keys, the form of numbers and strings, white space.
+fn normalise_text(body: &str, root: &str, data: &str, names: &mut Names) -> String {
     let Names { ids, counts } = names;
-    let mut text = body
-        .to_string()
-        .replace(root, "<root>")
-        .replace(data, "<data>");
+    let mut text = body.to_owned();
+    for (path, name) in [(root, "<root>"), (data, "<data>")] {
+        // As JSON holds it (once, and once more inside a string of JSON),
+        // and with the separators a tool shows; one form outside Windows.
+        let once = path.replace('\\', "\\\\");
+        let twice = once.replace('\\', "\\\\");
+        let slashes = path.replace('\\', "/");
+        for form in [twice.as_str(), &once, &slashes] {
+            text = text.replace(form, name);
+        }
+    }
     // Longest identifiers first; each pattern is a run of one alphabet with
     // fixed lengths between boundaries.
     for (kind, shape) in [
@@ -385,7 +411,7 @@ fn normalise(body: &Value, root: &str, data: &str, names: &mut Names) -> Value {
         }
         text = out;
     }
-    serde_json::from_str(&text).unwrap()
+    text
 }
 
 fn replace_hex(
@@ -476,18 +502,86 @@ fn expanded(v: &Value) -> BTreeMap<String, Vec<Value>> {
         .collect()
 }
 
-/// Re-records the baseline. It was run once, on the build before the change;
-/// it is not how the test is kept green.
+/// The raw bodies of every scenario, each cut where one object of a list ends
+/// and the next begins, with each distinct piece held once. Joining the
+/// pieces gives the text back byte for byte.
+fn interned_raw(scenarios: BTreeMap<&str, Vec<String>>) -> Value {
+    use sha2::Digest;
+    let mut parts: BTreeMap<String, String> = BTreeMap::new();
+    let mut requests = BTreeMap::new();
+    for (name, bodies) in scenarios {
+        let bodies: Vec<Vec<String>> = bodies
+            .iter()
+            .map(|b| {
+                b.split_inclusive("},")
+                    .map(|p| {
+                        let key = hex::encode(sha2::Sha256::digest(p.as_bytes()))[..16].to_owned();
+                        parts.insert(key.clone(), p.to_owned());
+                        key
+                    })
+                    .collect()
+            })
+            .collect();
+        requests.insert(name, bodies);
+    }
+    json!({"parts": parts, "requests": requests})
+}
+
+/// Undo [`interned_raw`].
+fn baseline_raw() -> BTreeMap<String, Vec<String>> {
+    let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
+    let requests: BTreeMap<String, Vec<Vec<String>>> =
+        serde_json::from_value(v["requests"].clone()).unwrap();
+    requests
+        .into_iter()
+        .map(|(name, bodies)| {
+            let text = |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
+            (name, bodies.into_iter().map(text).collect())
+        })
+        .collect()
+}
+
+/// The text of `got` is the text of `want`; the first difference is shown.
+fn same_text(what: &str, got: &[String], want: &[String]) {
+    assert_eq!(got.len(), want.len(), "{what}: requests");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        if g == w {
+            continue;
+        }
+        let at = g
+            .bytes()
+            .zip(w.bytes())
+            .position(|(a, b)| a != b)
+            .unwrap_or(g.len().min(w.len()));
+        let near = |s: &str| {
+            let b = &s.as_bytes()[at.saturating_sub(80)..(at + 80).min(s.len())];
+            String::from_utf8_lossy(b).into_owned()
+        };
+        panic!(
+            "{what}: request {i} differs at byte {at}\n sent: {}\n before: {}",
+            near(g),
+            near(w)
+        );
+    }
+}
+
+/// Records the baselines: the parsed requests in the file `PX230_RECORD`
+/// names, their text in the one `PX230_RECORD_RAW` names. Each was recorded
+/// on the build before the change; it is not how the test is kept green.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "writes the baseline; run only on the build it describes"]
 async fn record_the_baseline() {
     let path = std::env::var("PX230_RECORD").expect("PX230_RECORD names the file to write");
-    let mut all = BTreeMap::new();
+    let path_raw = std::env::var("PX230_RECORD_RAW").expect("PX230_RECORD_RAW names the file");
+    let (mut all, mut raw) = (BTreeMap::new(), BTreeMap::new());
     for s in scenarios() {
-        all.insert(s.name, run(&s, &[]).await.requests);
+        let r = run(&s, &[]).await;
+        all.insert(s.name, r.requests);
+        raw.insert(s.name, r.raw);
     }
-    let text = serde_json::to_string_pretty(&interned(all)).unwrap() + "\n";
-    std::fs::write(path, text).unwrap();
+    for (path, v) in [(path, interned(all)), (path_raw, interned_raw(raw))] {
+        std::fs::write(path, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+    }
 }
 
 const CONFIG_ENV: &str = "MODBIT_HARNESS_CONFIG";
@@ -568,7 +662,17 @@ fn object(dir: &std::path::Path, digest: &str) -> Option<Vec<u8>> {
 async fn qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent() {
     use sha2::Digest;
     let want = baseline();
+    let want_raw = baseline_raw();
     assert!(want.values().map(Vec::len).sum::<usize>() >= 30);
+    // The two recordings are of the same requests.
+    assert!(want.keys().eq(want_raw.keys()));
+    for (name, bodies) in &want_raw {
+        let parsed: Vec<Value> = bodies
+            .iter()
+            .map(|b| serde_json::from_str(b).unwrap())
+            .collect();
+        assert_eq!(&parsed, &want[name], "{name}");
+    }
     // It covers what it is said to: rules and the repository's instructions
     // (of a trusted repository), memory, an epoch, the program-only surface.
     for (scenario, text) in [
@@ -590,6 +694,7 @@ async fn qual_px_230_the_default_configuration_sends_what_the_build_before_it_se
         for env in [&[][..], &[(CONFIG_ENV, named.as_str())][..]] {
             let r = run(&s, env).await;
             same(s.name, &r.requests, &want[s.name]);
+            same_text(s.name, &r.raw, &want_raw[s.name]);
             let digest = run_digest(&r.events);
             let kept = object(r.dir.path(), &digest).expect("the configuration is kept");
             assert_eq!(hex::encode(sha2::Sha256::digest(&kept)), digest);
