@@ -1115,8 +1115,11 @@ fn write_place(data_dir: &Path, place: &Place) -> std::io::Result<()> {
 /// export was off in between, or that is not known: what was recorded since
 /// is an off period, and only what comes after `tip` leaves.
 fn resume_from(kept: Option<Place>, generation: u64, tip: u64) -> Place {
+    let exporting = kept
+        .as_ref()
+        .is_some_and(|p| p.boot_generation.checked_add(1) == Some(generation) && p.offset <= tip);
     let mut place = kept.unwrap_or_default();
-    if place.boot_generation.checked_add(1) != Some(generation) || place.offset > tip {
+    if !exporting {
         // A log shorter than the place is not the log it was kept for.
         let after = if place.offset > tip { 0 } else { place.offset };
         if after < tip {
@@ -1829,8 +1832,9 @@ mod tests {
         assert_eq!(resume_from(None, 3, 30), place(30, 3, &[(0, 30)]));
         let older: Place = serde_json::from_str(r#"{"offset": 12}"#).unwrap();
         assert_eq!(resume_from(Some(older), 3, 30), place(30, 3, &[(12, 30)]));
-        // A first boot has nothing before it.
+        // A first boot has nothing before it but what the log came with.
         assert_eq!(resume_from(None, 1, 0), place(0, 1, &[]));
+        assert_eq!(resume_from(None, 1, 30), place(30, 1, &[(0, 30)]));
         // A place beyond the log was kept for another log.
         assert_eq!(
             resume_from(Some(place(90, 4, &[])), 5, 30),
