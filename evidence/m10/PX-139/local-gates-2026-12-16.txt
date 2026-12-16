@@ -45,3 +45,43 @@ test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_obs
 test qual_px_139_with_export_off_nothing_is_sent ... ok
 test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
 test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 49.67s
+
+After the review fixes, on commit 58fa6f04 (the runs above are of the source before them):
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy -p modbit-event-store
+exit 0  cargo build --locked -p modbit-execd -p modbit-core
+exit 0  architecture-lint (dependencies, spawns, credentials)
+exit 0  cargo test --locked -p modbit-core --no-fail-fast : 807 passed, 0 failed, 30 ignored.
+
+An earlier full run failed one test, surface_protocol::fix_05_a_corrupt_configuration_file_refuses_the_task_start_and_names_the_file:
+the reworded policy error had dropped the parser's 'EOF while parsing'. The source was corrected (a file that is not JSON
+keeps the parser's words, which quote nothing); the test was not changed.
+
+px_139_otel.rs in that run:
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_a_collector_credential_is_neither_sent_in_the_clear_nor_repeated ... ok
+test qual_px_139_a_recovered_metrics_export_is_not_reported_as_a_fault ... ok
+test qual_px_139_only_the_devices_proxy_carries_telemetry ... ok
+test qual_px_139_a_run_cut_off_by_a_kill_and_then_cancelled_is_in_the_metrics ... ok
+test qual_px_139_a_run_cancelled_while_suspended_exports_the_record_of_its_end ... ok
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... ok
+test qual_px_139_a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on ... ok
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... ok
+test qual_px_139_an_invoice_lowers_the_cost_metric_also_across_a_restart ... ok
+test qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_span ... ok
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... ok
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... ok
+test qual_px_139_another_tenants_imported_run_is_not_exported ... ok
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... ok
+test qual_px_139_a_long_or_broken_answer_hides_no_refused_span ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves ... ok
+test qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves ... ok
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
