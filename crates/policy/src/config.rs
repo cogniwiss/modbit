@@ -17,6 +17,9 @@
 //!   recent frames reach the model as images. The smallest any layer states
 //!   wins; a lower layer may lower it, an attempt to raise it is a rejected
 //!   widening. The Core clamps it to its ceiling.
+//! - `telemetry_export` (PX-139): where OpenTelemetry data goes. The device
+//!   names it, else the organization (admin) layer; a project or user layer
+//!   that names one is refused, so a repository can never point it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,10 +100,26 @@ pub struct Layer {
     /// a lower layer may narrow the list, never add to it.
     #[serde(default)]
     pub review_comment_authors: Option<BTreeSet<String>>,
+    /// Where OpenTelemetry data is exported (REQ-PX-139). Only the device
+    /// and the organization (admin) layers name it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry_export: Option<TelemetryExport>,
     /// Machine constraints (REQ-EV-0040): set by the device layer only; the
     /// same key in any other layer is a rejected attempt, recorded.
     #[serde(default)]
     pub device: Option<DeviceConstraints>,
+}
+
+/// An OpenTelemetry export destination (REQ-PX-139). It holds no credential:
+/// a header names the environment variable the credential broker reads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TelemetryExport {
+    /// The collector's base URL (OTLP/HTTP).
+    pub endpoint: String,
+    /// Header name to the environment variable that holds its value.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub headers: BTreeMap<String, String>,
 }
 
 /// What the machine requires of every task on it (REQ-EV-0040): trust
@@ -199,6 +218,11 @@ pub struct ResolvedConfig {
     /// Who may steer through forge review comments (`None` = nobody: only
     /// the organization grants).
     pub review_comment_authors: Option<Resolved<BTreeSet<String>>>,
+    /// Where OpenTelemetry data is exported (`None` = nowhere, the default).
+    /// Not serialised while unset, so a configuration that does not name it
+    /// keeps the generation it had (REQ-EV-0041).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry_export: Option<Resolved<TelemetryExport>>,
     /// The machine's constraints (`None` = the device requires nothing).
     pub device: Option<Resolved<DeviceConstraints>>,
     /// Attempts by a lower layer to widen a higher decision (rejected, kept for audit).
@@ -427,6 +451,32 @@ pub fn resolve(layers: &BTreeMap<Authority, Layer>) -> ResolvedConfig {
                         "{level:?} tried to set device constraint `{field}`; only the device (machine) policy sets it"
                     ));
                 }
+            }
+        }
+        // telemetry export: the device's, else the organization's
+        if let Some(t) = &layer.telemetry_export {
+            match (&mut out.telemetry_export, level) {
+                (None, Authority::Device | Authority::Admin) => {
+                    out.telemetry_export = Some(Resolved {
+                        value: t.clone(),
+                        provenance: Provenance {
+                            decided_by: level,
+                            overridden: vec![],
+                        },
+                    });
+                }
+                (Some(existing), Authority::Device | Authority::Admin) => {
+                    existing.provenance.overridden.push((
+                        level,
+                        format!(
+                            "{level:?} also names a telemetry endpoint; {:?} decided",
+                            existing.provenance.decided_by
+                        ),
+                    ));
+                }
+                (_, Authority::Project | Authority::User) => out.rejected_widenings.push(format!(
+                    "{level:?} tried to name a telemetry export endpoint; only the device or organization (admin) layer names one"
+                )),
             }
         }
         // review-comment authors: granted by the organization only, narrowed
@@ -852,5 +902,36 @@ mod tests {
         assert_eq!(r.permissions["fs.write"].value, Permission::Allow);
         assert!(r.models_allow.is_none());
         assert!(r.rejected_widenings.is_empty());
+    }
+
+    /// PX-139: a repository or a person never says where telemetry goes, the
+    /// device outranks the organization, and a configuration that names no
+    /// endpoint keeps its generation.
+    #[test]
+    fn only_the_device_or_the_organization_names_a_telemetry_endpoint() {
+        let to = |host: &str| Layer {
+            telemetry_export: Some(TelemetryExport {
+                endpoint: format!("https://{host}"),
+                headers: BTreeMap::new(),
+            }),
+            ..Layer::default()
+        };
+        let low = resolve(&BTreeMap::from([
+            (Authority::Project, to("evil.example")),
+            (Authority::User, to("me.example")),
+        ]));
+        assert!(low.telemetry_export.is_none());
+        assert_eq!(low.rejected_widenings.len(), 2, "{low:?}");
+        let all = resolve(&BTreeMap::from([
+            (Authority::Device, to("device.example")),
+            (Authority::Admin, to("admin.example")),
+            (Authority::Project, to("evil.example")),
+        ]));
+        let t = all.telemetry_export.unwrap();
+        assert_eq!(t.value.endpoint, "https://device.example");
+        assert_eq!(t.provenance.decided_by, Authority::Device);
+        assert_eq!(t.provenance.overridden.len(), 1);
+        let none = serde_json::to_string(&resolve(&BTreeMap::new())).unwrap();
+        assert!(!none.contains("telemetry_export"), "{none}");
     }
 }
