@@ -103,8 +103,9 @@ fn read_layer(path: &Path, authority: Authority) -> Result<Option<Layer>, Config
     })
 }
 
-/// What is wrong with a configuration and where, without what it holds:
-/// serde's own text quotes the offending value, which may be a credential
+/// What is wrong with a configuration and where, without what it holds. A
+/// file that is not JSON is described by the parser's fixed words; for a
+/// value of the wrong kind serde quotes the value, which may be a credential
 /// written there by mistake, and this is shown, logged and kept (REQ-PX-139).
 fn parse_problem(e: &serde_json::Error) -> String {
     const KINDS: &[&str] = &[
@@ -117,15 +118,14 @@ fn parse_problem(e: &serde_json::Error) -> String {
         "invalid length",
     ];
     let text = e.to_string();
+    if !e.is_data() {
+        return text;
+    }
     let kind = KINDS
         .iter()
         .find(|k| text.starts_with(*k))
         .copied()
-        .unwrap_or(match e.classify() {
-            serde_json::error::Category::Eof => "it ends too early",
-            serde_json::error::Category::Data => "a value of the wrong kind",
-            _ => "not JSON",
-        });
+        .unwrap_or("a value of the wrong kind");
     format!("{kind} at line {} column {}", e.line(), e.column())
 }
 

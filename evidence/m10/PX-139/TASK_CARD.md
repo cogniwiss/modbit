@@ -35,6 +35,27 @@ Other defects found in the existing code, each shown by a test that fails on it 
 - `services/modbit-core/src/index_host.rs`: `indexes` health from each open.
 - Docs 34 and 23; `tools/integrations.json`.
 
+## Review (2026-12-16): 14 findings, all fixed
+
+Finding numbers as reviewed. Seen failing on the reviewed source first (`review-tests-on-the-reviewed-source.txt`): 0, 1 (environment proxies), 2, 3, 6, 7, 8, 10, 11, 13 (a damaged position). Proven by a mutation instead, because the reviewed source stops the test earlier or cannot run it: 1 (the device's proxy, N6), 4 (N9), 9 (N12), 12 (N17). The sync of 13 has no test.
+
+| # | Was | Now |
+|---|---|---|
+| 0, 5 | Work done while export was off left at the next start with it on | `otlp-cursor.json` carries the boot generation of the exporting Core and the off periods. A missing boot is an off period, so a disabled Core that writes nothing (or cannot) is still noticed. A request with anything in one, its subagents and reviews included, never leaves, whichever process finishes it. `MODBIT_OTLP_FROM_START` (undocumented, untested, "export all history") could not honour this and is removed |
+| 1 | `HTTP_PROXY` carried telemetry and its token | Environment proxies ignored; the device policy's `proxy` used for every endpoint not on this machine; an unusable one disables export |
+| 2 | Another tenant's imported run exported | Only this tenant's events are read, in the scan, the spans, the metrics and the task gauge |
+| 3 | Credential header over plain http | Refused unless https or loopback |
+| 4 | The policy error repeated the value it choked on | `config.rs` states kind, line and column only (health, stderr and the task refusal) |
+| 6, 7 | A run cancelled with no loop alive wrote no accounting record: stale span cost, spend missing from the metrics | `runtime.rs::cancel_without_loop` writes it with the run's end, in one transaction |
+| 8 | An invoice could not lower the metric after a restart | `modbit.cost` is a signed difference |
+| 9 | A two-second hold per run passed the delay test | Store probe and fastest-of-three bound, both under the request timeout; the hold is mutation N12, killed |
+| 10 | A long or broken answer read as "none refused" | 1 MiB read; unreadable is said to be unknown |
+| 11 | One failed metrics export left `telemetry` degraded | Metric and span errors kept apart |
+| 12 | The per-run cut dropped parents; one run could fill the queue | Turns and subagents cut last; 1,024 of 2,048 |
+| 13 | Position written unsynced; a damaged one ignored in silence | Synced before the rename; damage is reported in health and treated as an off period |
+
+Other readers of `RequestOutcomeRecorded`, checked for the new record: `accounting::latest_recorded` (shows the record of the cancel, as after a loop's cancel) and `statistics::request_samples` (a killed, then cancelled request is now a sample, as one cancelled in its loop already was). Nothing else reads the event.
+
 No new dependency, scheduler, store or policy engine. `tools/architecture-lint/rules.toml` is unchanged.
 
 ## Proof
@@ -53,6 +74,11 @@ Real: `modbit-core` and its socket, SQLite store, child tasks in real worktrees,
 | Endpoint and headers from policy and broker, never the repository | `only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing` |
 | Health after a `SIGKILL` restart: previous state with its age; never healthy unobserved | `the_last_known_state_outlives_a_kill_until_the_component_is_observed_again`, `after_a_restart_health_reports_the_previous_state_with_its_age` |
 | Cost metric equals the record across two runs and a restart | `a_request_that_ran_twice_is_counted_once_in_the_cost_metric` |
+| The same after a cancel while suspended, after a kill and a cancel, after an invoice | `a_run_cancelled_while_suspended_exports_the_record_of_its_end`, `a_run_cut_off_by_a_kill_and_then_cancelled_is_in_the_metrics`, `an_invoice_lowers_the_cost_metric_also_across_a_restart` |
+| On, off, on, on: nothing of the off period leaves, resumed runs and the undelivered backlog included | `what_was_recorded_while_the_device_said_off_never_leaves`, `what_was_recorded_while_the_host_was_not_admitted_never_leaves` |
+| Only the device's proxy; no credential in the clear or in the health file | `only_the_devices_proxy_carries_telemetry`, `a_collector_credential_is_neither_sent_in_the_clear_nor_repeated` |
+| Two Cores, two tenants: an imported run stays, a handed-off one leaves with this Core's part alone | `another_tenants_imported_run_is_not_exported` |
+| Unreadable answer, recovered metrics, damaged position | `a_long_or_broken_answer_hides_no_refused_span`, `a_recovered_metrics_export_is_not_reported_as_a_fault`, `a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on` |
 
 Mutation checks: `mutation-check-2026-12-16.txt`. Exporting the goal text fails the planted-secret test (M1, M1c). Without an allow-list entry the key is dropped and nothing leaves (M1b, survives by design).
 
@@ -66,4 +92,7 @@ Local gates: `local-gates-2026-12-16.txt`.
 - A suspended run exports only once it is resumed and ends. A later invoice corrects the metric, not a span already sent.
 - Metrics gathered but not delivered before a kill are not replayed (spans are).
 - Context-specialist and compaction-summarizer calls are not attempts in the EPR-010 record, so they are in no run, turn or cost metric; a compaction span carries its own summarizer cost.
+- An imported event of the same tenant cannot be told from this Core's own. If the Core that recorded it had telemetry off, the importing Core still exports it under its own policy; if both export, metrics count twice. Telling them apart needs an import marker in the event store, which is not this row's.
+- A request with any part in an off period is withheld whole, so a long request resumed after one is missing from telemetry, uncounted. The same holds for a boot that failed before the exporter started, and for the first start after an upgrade from a Core that kept no boot generation.
+- An `https` endpoint through the device's proxy (a CONNECT tunnel) was not exercised; a plain `http` one was. That a power loss leaves the old or the new position is by construction (`sync_all` before the rename), not simulated. The 1,024-span cut is a unit test, not run end to end.
 - Spans are built under the Core's store lock, like the record itself. A very long session's effect on other tasks was not measured.

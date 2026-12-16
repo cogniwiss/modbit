@@ -27,7 +27,9 @@ run was stopped there), other sessions loading the machine:
 5 branch load=20.45 12.53 10.88 test result: ok. 42 passed; 0 failed; 0 ignored; 0 
 Branch run 2 failed elsewhere: the test's own tree walk (worktrees_px.rs:65) read a file that had just vanished.
 Before that, whole-file runs in two separate blocks: branch failed 5 of 6, main 1 of 6.
-Alone, the px_119 test passed 5 of 5 on the branch. Nothing was changed in worktrees_px.rs.
+Alone, the px_119 test passed 5 of 5 on the branch. worktrees_px.rs was unchanged when these runs were made; it was changed
+afterwards, in 7fec0110, for both races (the px_119 test waits for Git's finished merge state, the px_066 tree walk
+tolerates a file renamed away under it).
 
 Final run of px_139_otel.rs:
 test otlp_collector_process ... ignored, the body of the collector process the other tests start
