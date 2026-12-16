@@ -1956,6 +1956,11 @@ mod tests {
                 resume_from(Some(place(10, 4, &[(0, 10)])), generation, 30),
                 place(30, generation, &[(0, 30)])
             );
+            assert_eq!(
+                resume_from(Some(place(10, 4, &[])), generation, 30),
+                place(30, generation, &[(0, 30)]),
+                "what the other log had exported is not known of this one"
+            );
         }
     }
 

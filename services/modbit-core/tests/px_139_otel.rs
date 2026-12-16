@@ -2486,6 +2486,14 @@ async fn qual_px_139_a_place_that_is_kept_again_is_no_longer_a_fault() {
     // The file is written beside its place first: a directory there makes
     // every write fail.
     let blocked = dir.path().join("otlp-cursor.json.tmp");
+    // (The Core may be writing there now, or have been killed while it was.)
+    let block = || {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while let Err(e) = std::fs::create_dir(&blocked) {
+            assert!(Instant::now() < deadline, "{e}");
+            let _ = std::fs::remove_file(&blocked);
+        }
+    };
     let recovered = async |core: &CoreProcess, what: &str| {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
@@ -2504,7 +2512,7 @@ async fn qual_px_139_a_place_that_is_kept_again_is_no_longer_a_fault() {
     let mut core = spawn(dir.path(), &base, &otlp_env(&collector.base));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x11).await;
-    std::fs::create_dir(&blocked).unwrap();
+    block();
     let (task, _) = quick_task(&mut c, &session, g, &root, 0x12).await;
     run_span(&collector, &task).await;
     let t = component_in(&core, "telemetry", "DEGRADED").await;
@@ -2514,7 +2522,7 @@ async fn qual_px_139_a_place_that_is_kept_again_is_no_longer_a_fault() {
     core.kill();
 
     // The same when the first write of a start fails.
-    std::fs::create_dir(&blocked).unwrap();
+    block();
     let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
     let t = component_in(&core, "telemetry", "DEGRADED").await;
     assert!(t.detail.contains("cannot be written"), "{t:?}");
