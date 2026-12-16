@@ -16,3 +16,6 @@ benchmarks/agent-engineering/src/academy/templates/** -text
 benchmarks/agent-engineering/suites/academy/** -text
 # PX-230: the prompts of the build before the harness configuration are compared byte for byte.
 services/modbit-core/tests/fixtures/px_230/** -text
+# PX-236: a lab and a statistics snapshot of the build before the learning binding; their ids and digests name their content.
+crates/skills/tests/fixtures/px236-lab-before/** -text
+benchmarks/outcome-statistics/tests/fixtures/** -text

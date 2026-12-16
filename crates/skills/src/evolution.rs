@@ -12,10 +12,17 @@
 //! none of it is recovery truth (REQ-EV-0208): the lab writes under its own
 //! directory only, the production agent reads the registry head only, and
 //! the Core's recovery never opens the lab.
+//!
+//! Every artifact says whose it is (REQ-PX-236, [`LearningBinding`]): a
+//! pattern is drawn from the traces of one tenant and one repository, a
+//! candidate carries the narrowest binding of its evidence, and neither is
+//! read, proposed from or promoted on another's side. One directory may hold
+//! several tenants' artifacts; a [`Lab`] opened for a reader sees its own.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use modbit_domain::learning::{LearningBinding, LearningScope};
 use serde::{Deserialize, Serialize};
 use sha2::Digest;
 
@@ -43,9 +50,9 @@ pub enum LabError {
         /// Why.
         reason: String,
     },
-    /// REQ-PX-236: a trace of a tenant's run was offered to the global
-    /// public scope, or names a learning scope that does not exist.
-    #[error("trace refused: {reason}")]
+    /// REQ-PX-236: an artifact was offered to a scope it may not enter, or
+    /// asked for from a side that may not read it.
+    #[error("learning scope refused: {reason}")]
     ScopeRefused {
         /// Why.
         reason: String,
@@ -164,6 +171,18 @@ pub struct EvolutionTrace {
     pub repository: String,
 }
 
+impl EvolutionTrace {
+    /// Whose it is.
+    #[must_use]
+    pub fn binding(&self) -> LearningBinding {
+        LearningBinding {
+            tenant: self.tenant.clone(),
+            learning_scope: self.learning_scope.clone(),
+            repository: self.repository.clone(),
+        }
+    }
+}
+
 /// A sealed trace: the trace and the digest that names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SealedTrace {
@@ -192,6 +211,15 @@ pub struct TraceCorrection {
 #[derive(Clone, Debug)]
 pub struct Lab {
     root: PathBuf,
+    /// Who reads and writes through this handle. Unbound is the operator:
+    /// it lists everything, and learns only from what is nobody's or public.
+    reader: LearningBinding,
+}
+
+fn scope_refused(reason: impl Into<String>) -> LabError {
+    LabError::ScopeRefused {
+        reason: reason.into(),
+    }
 }
 
 impl Lab {
@@ -213,6 +241,52 @@ impl Lab {
         }
         Ok(Self {
             root: root.to_path_buf(),
+            reader: LearningBinding::default(),
+        })
+    }
+
+    /// Open a lab for one reader (REQ-PX-236): a tenant, or a tenant in one
+    /// of its repositories. What is another tenant's is not listed, read,
+    /// corrected, proposed from or promoted through the handle.
+    ///
+    /// # Errors
+    /// The reader's binding contradicts itself, or [`Self::open`]'s errors.
+    pub fn open_for(root: &Path, reader: &LearningBinding) -> Result<Self, LabError> {
+        reader.check().map_err(scope_refused)?;
+        Ok(Self {
+            reader: reader.clone(),
+            ..Self::open(root)?
+        })
+    }
+
+    /// Whether this handle may list or write what `binding` names: the
+    /// operator everything, a tenant its own.
+    fn holds(&self, binding: &LearningBinding) -> bool {
+        self.reader.is_unbound() || self.reader.tenant == binding.tenant
+    }
+
+    /// Where this reader's skill versions are: a name and a version say
+    /// nothing of whose skill it is, so a bound reader has a directory of its
+    /// own.
+    fn versions(&self) -> PathBuf {
+        let all = self.root.join("versions");
+        if self.reader.is_unbound() {
+            all
+        } else {
+            all.join(&sha_hex(&canonical(&self.reader))[..16])
+        }
+    }
+
+    fn held<T: serde::de::DeserializeOwned>(&self, sub: &str, id: &str) -> Result<T, LabError> {
+        let named = !id.is_empty() && id.bytes().all(|b| b.is_ascii_hexdigit());
+        if !named {
+            return Err(scope_refused(format!("`{id}` is no artifact id")));
+        }
+        let path = self.root.join(sub).join(format!("{id}.json"));
+        let bytes = std::fs::read(&path).map_err(|e| io(&path, &e))?;
+        serde_json::from_slice(&bytes).map_err(|e| LabError::Io {
+            path: path.display().to_string(),
+            detail: e.to_string(),
         })
     }
 
@@ -231,28 +305,10 @@ impl Lab {
         // REQ-PX-236: what a tenant's run taught stays under that tenant.
         // The global public scope takes only a trace that is no tenant's and
         // no repository's; nothing private is sealed into it.
-        if !trace.learning_scope.is_empty() {
-            use modbit_domain::learning::LearningScope;
-            match LearningScope::parse(&trace.learning_scope) {
-                None => {
-                    return Err(LabError::ScopeRefused {
-                        reason: format!("`{}` is no learning scope", trace.learning_scope),
-                    });
-                }
-                Some(LearningScope::GlobalPublic)
-                    if !trace.tenant.is_empty() || !trace.repository.is_empty() =>
-                {
-                    return Err(LabError::ScopeRefused {
-                        reason: "PRIVATE_TO_GLOBAL_REFUSED: a trace of a tenant's run is not sealed into the global public scope".into(),
-                    });
-                }
-                Some(scope) if scope.is_private() && trace.tenant.is_empty() => {
-                    return Err(LabError::ScopeRefused {
-                        reason: format!("a {} trace names no tenant", trace.learning_scope),
-                    });
-                }
-                Some(_) => {}
-            }
+        let binding = trace.binding();
+        binding.check().map_err(scope_refused)?;
+        if !self.holds(&binding) {
+            return Err(scope_refused("the trace is another tenant's"));
         }
         let trace_id = sha_hex(&canonical(trace));
         let path = self.root.join("traces").join(format!("{trace_id}.json"));
@@ -318,6 +374,9 @@ impl Lab {
                 detail: "no such trace to correct".into(),
             });
         }
+        if !self.holds(&self.sealed(&correction.trace_id)?.trace.binding()) {
+            return Err(scope_refused("the trace corrected is another tenant's"));
+        }
         let id = sha_hex(&canonical(correction));
         let path = self.root.join("corrections").join(format!("{id}.json"));
         std::fs::write(
@@ -328,7 +387,18 @@ impl Lab {
         Ok(id)
     }
 
-    /// Every sealed trace.
+    /// One sealed trace, whose content is what its id names.
+    fn sealed(&self, id: &str) -> Result<SealedTrace, LabError> {
+        let t: SealedTrace = self.held("traces", id)?;
+        if t.trace_id != id || sha_hex(&canonical(&t.trace)) != id {
+            return Err(scope_refused(format!("trace {id} is not what it says")));
+        }
+        Ok(t)
+    }
+
+    /// Every sealed trace this reader holds: a tenant's own; the operator's
+    /// inventory is every tenant's, and nothing is learned from it unsorted
+    /// ([`Maintainer::consolidate`]).
     ///
     /// # Errors
     /// The directory cannot be read.
@@ -338,6 +408,7 @@ impl Lab {
         for e in std::fs::read_dir(&dir).map_err(|e| io(&dir, &e))?.flatten() {
             if let Ok(bytes) = std::fs::read(e.path())
                 && let Ok(t) = serde_json::from_slice::<SealedTrace>(&bytes)
+                && self.holds(&t.trace.binding())
             {
                 out.push(t);
             }
@@ -359,7 +430,7 @@ impl Lab {
             .collect())
     }
 
-    /// Every correction.
+    /// Every correction of a trace this reader holds.
     ///
     /// # Errors
     /// The directory cannot be read.
@@ -369,6 +440,10 @@ impl Lab {
         for e in std::fs::read_dir(&dir).map_err(|e| io(&dir, &e))?.flatten() {
             if let Ok(bytes) = std::fs::read(e.path())
                 && let Ok(t) = serde_json::from_slice::<TraceCorrection>(&bytes)
+                && (self.reader.is_unbound()
+                    || self
+                        .sealed(&t.trace_id)
+                        .is_ok_and(|s| self.holds(&s.trace.binding())))
             {
                 out.push(t);
             }
@@ -402,6 +477,10 @@ pub struct EvolutionPattern {
     pub tags: Vec<String>,
     /// The pattern this one supersedes, if any.
     pub supersedes: Option<String>,
+    /// REQ-PX-236: whose it is. Empty in one written before the binding, so
+    /// that its id holds.
+    #[serde(flatten)]
+    pub binding: LearningBinding,
 }
 
 /// One entry of the compact index the proposer starts from.
@@ -417,33 +496,60 @@ pub struct IndexEntry {
     pub confidence_bp: u32,
     /// Bytes of the full pattern record.
     pub bytes: u64,
+    /// REQ-PX-236: whose it is. Empty in one written before the binding, as
+    /// its pattern's is.
+    #[serde(flatten)]
+    pub binding: LearningBinding,
 }
 
 /// The version of the maintainer's consolidation rule.
 pub const MAINTAINER_VERSION: &str = "maintainer-1";
 
 /// The Wiki Maintainer (REQ-EV-0198): consolidates sealed traces into
-/// patterns — one claim per (task class, observation) — recording success
+/// patterns — one claim per (task class, observation) of one tenant and one
+/// repository (REQ-PX-236) — recording success
 /// and failure evidence side by side with a confidence, never overwriting:
 /// a later revision supersedes and keeps both.
 pub struct Maintainer;
 
 impl Maintainer {
     /// Consolidate `traces` into patterns at `revision`, superseding the
-    /// patterns already in the store for the same claim and scope.
+    /// patterns already in the store for the same claim, scope and binding.
+    /// Traces of several tenants or repositories give a pattern each, never
+    /// one between them. A trace private to one working context or agent gives
+    /// none: it does not name the context, so two could not be told apart.
     ///
     /// # Errors
-    /// The store cannot be written.
+    /// A trace is not what its id names or is another tenant's, or the store
+    /// cannot be written.
     pub fn consolidate(
         lab: &Lab,
         traces: &[SealedTrace],
         revision: u32,
     ) -> Result<Vec<EvolutionPattern>, LabError> {
         let existing = KnowledgeStore::patterns(lab)?;
-        let mut groups: BTreeMap<(String, String), (Vec<String>, Vec<String>)> = BTreeMap::new();
+        type Evidence = (Vec<String>, Vec<String>);
+        let mut groups: BTreeMap<(LearningBinding, String, String), Evidence> = BTreeMap::new();
         for t in traces {
+            let binding = t.trace.binding();
+            binding.check().map_err(scope_refused)?;
+            if sha_hex(&canonical(&t.trace)) != t.trace_id {
+                return Err(scope_refused(format!(
+                    "trace {} is not what it says",
+                    t.trace_id
+                )));
+            }
+            if !lab.holds(&binding) {
+                return Err(scope_refused("a trace is another tenant's"));
+            }
+            if matches!(
+                binding.scope(),
+                Some(LearningScope::Workspace | LearningScope::Agent)
+            ) {
+                continue;
+            }
             for obs in &t.trace.observations {
-                let key = (t.trace.task_class.clone(), obs.clone());
+                let key = (binding.clone(), t.trace.task_class.clone(), obs.clone());
                 let entry = groups.entry(key).or_default();
                 if t.trace.outcome == "VERIFIED" {
                     entry.0.push(t.trace_id.clone());
@@ -453,7 +559,7 @@ impl Maintainer {
             }
         }
         let mut out = Vec::new();
-        for ((scope, obs), (supporting, contradicting)) in groups {
+        for ((binding, scope, obs), (supporting, contradicting)) in groups {
             let claim = format!("in {scope} tasks, `{obs}` accompanies verified completion");
             let total = supporting.len() + contradicting.len();
             let confidence_bp = (supporting.len() * 10_000)
@@ -462,11 +568,15 @@ impl Maintainer {
                 .unwrap_or(0);
             let prior = existing
                 .iter()
-                .filter(|p| p.claim == claim && p.scope == scope)
+                .filter(|p| p.claim == claim && p.scope == scope && p.binding == binding)
                 .max_by_key(|p| p.updated_revision)
                 .cloned();
-            let pattern_id =
-                sha_hex(format!("{claim}|{scope}|{MAINTAINER_VERSION}|{revision}").as_bytes());
+            let mut named = format!("{claim}|{scope}|{MAINTAINER_VERSION}|{revision}");
+            if !binding.is_unbound() {
+                named.push('|');
+                named.push_str(&String::from_utf8_lossy(&canonical(&binding)));
+            }
+            let pattern_id = sha_hex(named.as_bytes());
             let pattern = EvolutionPattern {
                 pattern_id,
                 claim,
@@ -479,6 +589,7 @@ impl Maintainer {
                 maintainer_version: MAINTAINER_VERSION.into(),
                 tags: vec![obs],
                 supersedes: prior.map(|p| p.pattern_id),
+                binding,
             };
             KnowledgeStore::put(lab, &pattern)?;
             out.push(pattern);
@@ -504,11 +615,18 @@ impl KnowledgeStore {
         .map_err(|e| io(&path, &e))
     }
 
-    /// Every pattern.
+    /// Every pattern this reader holds: a tenant's own; the operator's
+    /// inventory is every tenant's.
     ///
     /// # Errors
     /// The directory cannot be read.
     pub fn patterns(lab: &Lab) -> Result<Vec<EvolutionPattern>, LabError> {
+        let mut all = Self::every(lab)?;
+        all.retain(|p| lab.holds(&p.binding));
+        Ok(all)
+    }
+
+    fn every(lab: &Lab) -> Result<Vec<EvolutionPattern>, LabError> {
         let dir = lab.root.join("patterns");
         let mut out = Vec::new();
         for e in std::fs::read_dir(&dir).map_err(|e| io(&dir, &e))?.flatten() {
@@ -525,12 +643,13 @@ impl KnowledgeStore {
         Ok(out)
     }
 
-    /// Rebuild the compact index (the current head of every claim).
+    /// Rebuild the compact index (the current head of every claim), and
+    /// return what this reader may learn from of it.
     ///
     /// # Errors
     /// The index cannot be written.
     pub fn reindex(lab: &Lab) -> Result<Vec<IndexEntry>, LabError> {
-        let patterns = Self::patterns(lab)?;
+        let patterns = Self::every(lab)?;
         let superseded: std::collections::BTreeSet<String> = patterns
             .iter()
             .filter_map(|p| p.supersedes.clone())
@@ -544,6 +663,7 @@ impl KnowledgeStore {
                 scope: p.scope.clone(),
                 confidence_bp: p.confidence_bp,
                 bytes: serde_json::to_vec(p).map(|v| v.len() as u64).unwrap_or(0),
+                binding: p.binding.clone(),
             })
             .collect();
         index.sort_by(|a, b| {
@@ -554,10 +674,11 @@ impl KnowledgeStore {
         let path = lab.root.join("patterns").join("index.json");
         std::fs::write(&path, serde_json::to_vec_pretty(&index).unwrap_or_default())
             .map_err(|e| io(&path, &e))?;
+        index.retain(|e| e.binding.may_be_read_by(&lab.reader));
         Ok(index)
     }
 
-    /// The compact index.
+    /// The compact index: the heads this reader may learn from.
     ///
     /// # Errors
     /// The index cannot be read.
@@ -566,12 +687,15 @@ impl KnowledgeStore {
         if !path.exists() {
             return Ok(vec![]);
         }
-        serde_json::from_slice(&std::fs::read(&path).map_err(|e| io(&path, &e))?).map_err(|e| {
-            LabError::Io {
-                path: path.display().to_string(),
-                detail: e.to_string(),
-            }
-        })
+        let mut index: Vec<IndexEntry> = serde_json::from_slice(
+            &std::fs::read(&path).map_err(|e| io(&path, &e))?,
+        )
+        .map_err(|e| LabError::Io {
+            path: path.display().to_string(),
+            detail: e.to_string(),
+        })?;
+        index.retain(|e| e.binding.may_be_read_by(&lab.reader));
+        Ok(index)
     }
 
     /// Hydrate patterns by id under a token budget (bytes / 4): only what
@@ -579,23 +703,62 @@ impl KnowledgeStore {
     /// named.
     ///
     /// # Errors
-    /// A pattern file cannot be read.
+    /// A pattern file cannot be read, or the pattern is not this reader's to
+    /// learn from.
     pub fn hydrate(lab: &Lab, ids: &[String], token_budget: u64) -> Result<Hydrated, LabError> {
         let mut out = Hydrated::default();
         for id in ids {
-            let path = lab.root.join("patterns").join(format!("{id}.json"));
-            let bytes = std::fs::read(&path).map_err(|e| io(&path, &e))?;
+            let pattern: EvolutionPattern = lab.held("patterns", id)?;
+            if !pattern.binding.may_be_read_by(&lab.reader) {
+                return Err(scope_refused(format!("pattern {id} is not this reader's")));
+            }
+            let bytes = serde_json::to_vec_pretty(&pattern).unwrap_or_default();
             let tokens = (bytes.len() as u64).div_ceil(4);
             if out.tokens_used + tokens > token_budget {
                 out.refused.push(id.clone());
                 continue;
             }
-            if let Ok(p) = serde_json::from_slice::<EvolutionPattern>(&bytes) {
-                out.tokens_used += tokens;
-                out.patterns.push(p);
-            }
+            out.tokens_used += tokens;
+            out.patterns.push(pattern);
         }
         Ok(out)
+    }
+
+    /// The binding of what is derived from these patterns: the narrowest of
+    /// theirs. Each must be this reader's to learn from, and drawn only from
+    /// traces of its own binding; one written before the binding says nothing
+    /// of its origin, so its traces do.
+    fn derived_from(lab: &Lab, ids: &[String]) -> Result<LearningBinding, LabError> {
+        let mut narrowest: Option<LearningBinding> = None;
+        for id in ids {
+            let p: EvolutionPattern = lab.held("patterns", id)?;
+            if !p.binding.may_be_read_by(&lab.reader) {
+                return Err(scope_refused(format!("pattern {id} is not this reader's")));
+            }
+            for t in p.supporting.iter().chain(&p.contradicting) {
+                if lab.sealed(t)?.trace.binding() != p.binding {
+                    return Err(scope_refused(format!(
+                        "pattern {id} rests on trace {t}, which is not under its binding"
+                    )));
+                }
+            }
+            // A reader reads the public scope and, of one tenant and one
+            // repository, its own: the narrower of two is never a question.
+            let rank = |b: &LearningBinding| match b.scope() {
+                Some(LearningScope::GlobalPublic) => 0,
+                Some(LearningScope::Tenant) => 1,
+                _ => 2,
+            };
+            if narrowest
+                .as_ref()
+                .is_none_or(|n| rank(&p.binding) > rank(n))
+            {
+                narrowest = Some(p.binding);
+            }
+        }
+        narrowest.ok_or_else(|| LabError::CandidateRefused {
+            reason: "no evidence to propose from".into(),
+        })
     }
 }
 
@@ -655,6 +818,10 @@ pub struct SkillCandidate {
     pub created_at_ms: i64,
     /// The version the candidate proposes.
     pub proposed_version: String,
+    /// REQ-PX-236: whose it is. Empty in one written before the binding, so
+    /// that its id holds.
+    #[serde(flatten)]
+    pub binding: LearningBinding,
 }
 
 /// The proposer's model: given the base, the objective and the hydrated
@@ -703,7 +870,8 @@ impl Proposer {
     /// Propose a candidate for `base` from the hydrated evidence.
     ///
     /// # Errors
-    /// The evidence yields nothing, or the candidate cannot be written.
+    /// The evidence yields nothing, is not this reader's to learn from or is
+    /// not what the lab holds, or the candidate cannot be written.
     pub fn propose(
         lab: &Lab,
         base: &SkillPackage,
@@ -717,6 +885,20 @@ impl Proposer {
                 reason: "no evidence to propose from".into(),
             });
         };
+        let motivating_patterns: Vec<String> = evidence
+            .patterns
+            .iter()
+            .map(|p| p.pattern_id.clone())
+            .collect();
+        let binding = KnowledgeStore::derived_from(lab, &motivating_patterns)?;
+        for p in &evidence.patterns {
+            if lab.held::<EvolutionPattern>("patterns", &p.pattern_id)? != *p {
+                return Err(scope_refused(format!(
+                    "pattern {} is not what the lab holds",
+                    p.pattern_id
+                )));
+            }
+        }
         let skill_md_path = base.root.join("SKILL.md");
         let before = std::fs::read(&skill_md_path).map_err(|e| io(&skill_md_path, &e))?;
         let before_text = String::from_utf8_lossy(&before).into_owned();
@@ -739,11 +921,7 @@ impl Proposer {
             base_content_hash: base.content_hash.clone(),
             patch,
             purpose,
-            motivating_patterns: evidence
-                .patterns
-                .iter()
-                .map(|p| p.pattern_id.clone())
-                .collect(),
+            motivating_patterns,
             motivating_traces: evidence
                 .patterns
                 .iter()
@@ -756,6 +934,7 @@ impl Proposer {
             proposer_config: model.config(),
             created_at_ms: now_ms,
             proposed_version,
+            binding,
         };
         candidate.motivating_traces.sort();
         candidate.motivating_traces.dedup();
@@ -1114,6 +1293,10 @@ pub struct ImpactRecord {
     pub version: Option<String>,
     /// When.
     pub recorded_at_ms: i64,
+    /// REQ-PX-236: whose it is. Empty in one written before the binding, as
+    /// its candidate's is.
+    #[serde(flatten)]
+    pub binding: LearningBinding,
 }
 
 /// The promoted version's identity.
@@ -1139,11 +1322,14 @@ pub struct Promotion;
 
 impl Promotion {
     /// Promote `candidate` of `base` (the registry head at `head_dir`)
-    /// under `qualification`, signing with `key_id`/`key`.
+    /// under `qualification`, signing with `key_id`/`key`. The registry is
+    /// the lab's reader's, so the candidate must be that reader's to learn
+    /// from, by its own evidence and not by its label alone.
     ///
     /// # Errors
     /// `PromotionRefused` unless the qualification says PROMOTE and the
-    /// candidate validates; `Io` on write failure.
+    /// candidate validates; `ScopeRefused` when it is not this reader's or is
+    /// not what the lab holds; `Io` on write failure.
     #[allow(clippy::too_many_arguments)]
     pub fn promote(
         lab: &Lab,
@@ -1158,6 +1344,15 @@ impl Promotion {
         if qualification.candidate != candidate.candidate_id {
             return refuse("the qualification is of another candidate".into());
         }
+        if !candidate.binding.may_be_read_by(&lab.reader) {
+            return Err(scope_refused("the candidate is not this registry's"));
+        }
+        if lab.held::<SkillCandidate>("candidates", &candidate.candidate_id)? != *candidate
+            || KnowledgeStore::derived_from(lab, &candidate.motivating_patterns)?
+                != candidate.binding
+        {
+            return Err(scope_refused("the candidate is not what the lab holds"));
+        }
         if qualification.decision != "PROMOTE" {
             Self::record_impact(lab, candidate, qualification, "REJECTED", None, now_ms)?;
             return refuse(format!(
@@ -1171,7 +1366,7 @@ impl Promotion {
             return refuse(format!("candidate does not validate: {e}"));
         }
         // 1. the immutable version: the base copied, the patch applied.
-        let version_dir = lab.root.join("versions").join(format!(
+        let version_dir = lab.versions().join(format!(
             "{}@{}",
             candidate.base_name, candidate.proposed_version
         ));
@@ -1243,7 +1438,7 @@ impl Promotion {
         version: &str,
         now_ms: i64,
     ) -> Result<(), LabError> {
-        let version_dir = lab.root.join("versions").join(format!("{name}@{version}"));
+        let version_dir = lab.versions().join(format!("{name}@{version}"));
         if !version_dir.is_dir() {
             return Err(LabError::PromotionRefused {
                 reason: format!("no version {name}@{version} to roll back to"),
@@ -1269,8 +1464,7 @@ impl Promotion {
     /// The copy fails.
     pub fn archive_head(lab: &Lab, head: &SkillPackage) -> Result<PathBuf, LabError> {
         let version_dir = lab
-            .root
-            .join("versions")
+            .versions()
             .join(format!("{}@{}", head.manifest.name, head.manifest.version));
         if !version_dir.exists() {
             copy_dir(&head.root, &version_dir)?;
@@ -1300,6 +1494,7 @@ impl Promotion {
             ),
             version,
             recorded_at_ms: now_ms,
+            binding: candidate.binding.clone(),
         };
         // One record per decision, never overwritten: the audit trail is
         // every disposition a candidate ever had.
@@ -1314,7 +1509,7 @@ impl Promotion {
         .map_err(|e| io(&path, &e))
     }
 
-    /// Every impact record (the audit trail).
+    /// Every impact record this reader holds (the audit trail).
     ///
     /// # Errors
     /// The directory cannot be read.
@@ -1324,6 +1519,7 @@ impl Promotion {
         for e in std::fs::read_dir(&dir).map_err(|e| io(&dir, &e))?.flatten() {
             if let Ok(bytes) = std::fs::read(e.path())
                 && let Ok(r) = serde_json::from_slice::<ImpactRecord>(&bytes)
+                && lab.holds(&r.binding)
             {
                 out.push(r);
             }

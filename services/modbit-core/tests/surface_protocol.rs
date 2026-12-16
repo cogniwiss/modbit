@@ -50706,6 +50706,8 @@ async fn qual_px_189_a_finished_run_becomes_a_sealed_redacted_trace_the_lab_prop
         "the producer appended to the log it reads"
     );
     // The real lab turns it into a proposal, and that changes no skill.
+    // REQ-PX-236: for the tenant and repository whose run it was.
+    let lab = Lab::open_for(&lab_dir, &t.binding()).unwrap();
     Maintainer::consolidate(&lab, &traces, 1).unwrap();
     let ids: Vec<String> = KnowledgeStore::index(&lab)
         .unwrap()

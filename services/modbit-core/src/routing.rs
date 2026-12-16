@@ -282,6 +282,7 @@ pub(crate) async fn admit(
     let registry = crate::model_registry::for_task(core, &task);
     let feasibility = feasibility_of(
         &store,
+        core.tenant_id,
         registry.as_ref(),
         session_id,
         &plan,
@@ -427,6 +428,7 @@ fn bp(v: f64) -> u32 {
 /// against, and the record says unknown rather than feasible.
 pub(crate) fn feasibility_of(
     store: &modbit_event_store::EventStore,
+    tenant: modbit_domain::TenantId,
     registry: Option<&modbit_providers::registry::ModelRegistry>,
     session_id: modbit_domain::SessionId,
     plan: &modbit_domain::routing::ConditionalExecutionPlan,
@@ -467,7 +469,7 @@ pub(crate) fn feasibility_of(
         thresholds_version: registry
             .map_or_else(|| "none".to_owned(), |r| r.generation().to_owned()),
     };
-    let snapshot = crate::statistics::latest_snapshot(store, session_id).map(|(s, _)| s);
+    let snapshot = crate::statistics::latest_snapshot(store, tenant, session_id).map(|(s, _)| s);
     let stats_version = snapshot
         .as_ref()
         .map_or_else(|| "none".to_owned(), |s| s.stats_version.clone());
@@ -776,7 +778,8 @@ pub(crate) fn compile_for_run(
         .map_or(0, |e| e + 1);
     // The statistics the registry pins, when this session has materialized
     // them; otherwise no evidence, which the compiler treats as cold start.
-    let snapshot = crate::statistics::latest_snapshot(store, task.session_id).map(|(s, _)| s);
+    let snapshot =
+        crate::statistics::latest_snapshot(store, core.tenant_id, task.session_id).map(|(s, _)| s);
     let evidence = evidence_of(snapshot.as_ref());
     // REQ-EPR-009: at a re-evaluation the switch cost is what leaving the
     // binding in force costs once the warm prefix, the re-prefill, the cache

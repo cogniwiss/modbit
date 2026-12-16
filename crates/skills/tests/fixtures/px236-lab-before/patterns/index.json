@@ -1,0 +1,16 @@
+[
+  {
+    "pattern_id": "0b06d893654f71ffbeb140970e5a7c7e6b651b09faac2301728b851e018babf7",
+    "claim": "in agent-run tasks, `read-before-edit` accompanies verified completion",
+    "scope": "agent-run",
+    "confidence_bp": 10000,
+    "bytes": 496
+  },
+  {
+    "pattern_id": "6f4ce0a3fe45782064f596acfb600b1c6b4487890704013255033eff37b767a5",
+    "claim": "in public-drill tasks, `read-before-edit` accompanies verified completion",
+    "scope": "public-drill",
+    "confidence_bp": 10000,
+    "bytes": 435
+  }
+]

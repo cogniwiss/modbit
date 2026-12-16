@@ -1290,7 +1290,8 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
         return;
     };
     tokio::spawn(async move {
-        let Ok(lab) = modbit_skills::evolution::Lab::open(&dir) else {
+        let tenant = modbit_domain::learning::LearningBinding::tenant(&core.tenant_id.to_string());
+        let Ok(lab) = modbit_skills::evolution::Lab::open_for(&dir, &tenant) else {
             eprintln!(
                 "modbit-core: the skill lab at {} could not be opened; no traces",
                 dir.display()
@@ -1309,8 +1310,12 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                 if let Some(last) = batch.last() {
                     cursor = last.offset;
                 }
+                // REQ-PX-236: a log admitted from another tenant (a handoff)
+                // keeps its origin on its envelopes, and what ran there is
+                // that tenant's to learn from.
                 let ended = batch
                     .iter()
+                    .filter(|e| e.envelope.tenant_id == core.tenant_id)
                     .filter(|e| {
                         matches!(
                             e.envelope.event_type.as_str(),
@@ -1385,6 +1390,7 @@ fn trace_of_run(
             .unwrap_or_default()
     };
     let mut events = store.read_session(&t.session_id, 0, usize::MAX).ok()?;
+    events.retain(|e| e.envelope.tenant_id == core.tenant_id);
     // A candidate sent back to work: what the request came to after that is
     // the next run's, and no part of this one's trace.
     let returned = events

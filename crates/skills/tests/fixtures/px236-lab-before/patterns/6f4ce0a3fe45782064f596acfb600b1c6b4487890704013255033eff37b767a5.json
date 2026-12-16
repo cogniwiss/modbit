@@ -1,0 +1,17 @@
+{
+  "pattern_id": "6f4ce0a3fe45782064f596acfb600b1c6b4487890704013255033eff37b767a5",
+  "claim": "in public-drill tasks, `read-before-edit` accompanies verified completion",
+  "supporting": [
+    "83446c7bf55a6ea43bc83e6a761f464419da0bcfd7192d1bdb3c503d8fc35754"
+  ],
+  "contradicting": [],
+  "scope": "public-drill",
+  "confidence_bp": 10000,
+  "created_revision": 1,
+  "updated_revision": 1,
+  "maintainer_version": "maintainer-1",
+  "tags": [
+    "read-before-edit"
+  ],
+  "supersedes": null
+}

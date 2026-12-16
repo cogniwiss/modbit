@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "stats_version": "stats-1",
+  "tenant_id": "tenant-a",
+  "source_versions": [
+    [
+      "build",
+      "build-1"
+    ],
+    [
+      "registry_generation",
+      "registry-a"
+    ]
+  ],
+  "source_digests": [
+    "bundle-digest-1"
+  ],
+  "created_at_ms": 1700000000000,
+  "samples": 2,
+  "aggregates": [
+    {
+      "key_id": "solver|gpt-5-mini|none|build-1",
+      "key": {
+        "kind": "solver",
+        "model": "gpt-5-mini",
+        "skill": "none",
+        "harness": "build-1"
+      },
+      "samples": 2,
+      "successes": 1,
+      "mean": 0.5,
+      "interval": [
+        0.09453120573423071,
+        0.9054687942657693
+      ],
+      "mean_cost_minor": null,
+      "unknown_cost_samples": 2,
+      "mean_wall_ms": 1000,
+      "low_confidence": true
+    }
+  ],
+  "note": "Observations, not predictions. A mean with a wide interval is a wide interval: a key below the sample threshold is low-confidence and must not qualify a cheaper plan. The Model Registry holds no part of this, and a new registry generation does not rewrite an observation.",
+  "digest": "b35ab2a0c3c38b7fb9db13c202a9657d14d39f3a5766d7c7938ef34d38d396b5"
+}

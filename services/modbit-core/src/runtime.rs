@@ -1276,6 +1276,7 @@ fn route_new_run(
         // question of what was observed.
         let feasibility = crate::routing::feasibility_of(
             store,
+            core.tenant_id,
             crate::model_registry::for_task(core, task).as_ref(),
             task.session_id,
             &plan,

@@ -148,8 +148,9 @@ fn request_samples(
         .collect()
 }
 
-/// Every baseline bundle published under a session, oldest first, with the
-/// digests the events pinned them by.
+/// Every baseline bundle this tenant published under a session, oldest first,
+/// with the digests the events pinned them by (REQ-PX-236: a bundle another
+/// tenant published there is never an observation of this one's).
 async fn published_baselines(core: &Core, session_id: SessionId) -> Vec<BaselineBundle> {
     let store = core.store.lock().await;
     let mut out = Vec::new();
@@ -163,7 +164,9 @@ async fn published_baselines(core: &Core, session_id: SessionId) -> Vec<Baseline
         }
         for ev in &batch {
             after = ev.offset;
-            if ev.envelope.event_type != "OutcomeBaselinePublished" {
+            if ev.envelope.event_type != "OutcomeBaselinePublished"
+                || ev.envelope.tenant_id != core.tenant_id
+            {
                 continue;
             }
             let Ok(payload) = store.payload(&ev.envelope) else {
@@ -293,10 +296,13 @@ pub(crate) async fn materialize(
     view(&snapshot, &snapshot_ref)
 }
 
-/// The most recent snapshot materialized under a session, with its object
-/// ref, read from the log.
+/// The most recent snapshot `tenant` materialized under a session, with its
+/// object ref, read from the log. Everything that reads statistics — routing,
+/// the policy search, the surface — reads them here, so another tenant's are
+/// not found by any of them (REQ-PX-236).
 pub(crate) fn latest_snapshot(
     store: &modbit_event_store::EventStore,
+    tenant: modbit_domain::TenantId,
     session_id: SessionId,
 ) -> Option<(stats::Snapshot, String)> {
     let mut found = None;
@@ -310,7 +316,9 @@ pub(crate) fn latest_snapshot(
         }
         for ev in &batch {
             after = ev.offset;
-            if ev.envelope.event_type != "OutcomeStatisticsMaterialized" {
+            if ev.envelope.event_type != "OutcomeStatisticsMaterialized"
+                || ev.envelope.tenant_id != tenant
+            {
                 continue;
             }
             let Ok(payload) = store.payload(&ev.envelope) else {
@@ -321,6 +329,7 @@ pub(crate) fn latest_snapshot(
             };
             if let Ok(bytes) = store.objects().get(snapshot_ref)
                 && let Ok(snapshot) = serde_json::from_slice::<stats::Snapshot>(&bytes)
+                && snapshot.for_tenant(&tenant.to_string()).is_ok()
             {
                 found = Some((snapshot, snapshot_ref.to_owned()));
             }
@@ -336,7 +345,7 @@ pub(crate) async fn get(
     stats_version: &str,
 ) -> wire::OutcomeStatisticsView {
     let store = core.store.lock().await;
-    let Some((snapshot, snapshot_ref)) = latest_snapshot(&store, session_id) else {
+    let Some((snapshot, snapshot_ref)) = latest_snapshot(&store, core.tenant_id, session_id) else {
         return wire::OutcomeStatisticsView {
             materialized: false,
             refusal_code: "STATS_NOT_FOUND".into(),
