@@ -996,3 +996,22 @@ modbit-execd 16 + 18 + 6 + 1 + 4 + 1 + 6 passed; px_144_run_modes 8 passed; run_
 modbit-policy, modbit-tools and modbit-execd: every suite ok; px_144_run_modes 8, run_control 30, terminal_stream 16 passed
 cargo fmt --all --check; cargo clippy --locked --workspace --all-targets -- -D warnings; tools/lint_policy.sh: exit 0
 cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings: exit 0 (C build scripts given a stub compiler that writes empty objects; nothing linked or run)
+
+PX-144 batch files in a Windows terminal, 2026-12-16, macOS arm64, rustc 1.97.1, parent commit 13a6894a. No Windows machine was used.
+
+=== TEST FIRST (terminal_refusal present and refusing nothing)
+$ cargo test --locked -p modbit-execd --bins program_tests
+exit 101, a_windows_terminal_hands_cmd_exe_nothing_it_would_act_on: npm.CMD "a&calc.exe"
+
+=== MUTATIONS of terminal_refusal, the same test, each exit 101
+a batch file is not told from another program:  npm.CMD "a&calc.exe"
+dots and spaces at the end of the name kept:    x.Cmd. . "a&calc.exe"
+the extension compared with its case:           npm.CMD "a&calc.exe"
+`%` allowed:                                    npm.CMD "a%calc.exe"
+the program's own path not looked at:           r&d/npm.cmd
+a name that stands for no file allowed:         npm
+
+=== THE WINDOWS BRANCH SWITCHED ON HERE (and the broker test told so; only for this run)
+modbit-execd broker 19, program_tests 3, px_144_run_modes 8, run_control 30, terminal_stream 16 passed
+without the refusal: exit 101, px_144_an_argument_of_a_batch_file_never_becomes_a_second_command: expected BATCH_ARGUMENT_REFUSED, got Started
+without the code in the answer's list: exit 101, the same test: left EXEC_FAILED, right BATCH_ARGUMENT_REFUSED

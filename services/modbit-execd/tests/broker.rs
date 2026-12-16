@@ -836,6 +836,75 @@ async fn px_149_what_starts_is_the_first_program_on_the_commands_path() {
     }
 }
 
+/// PX-144: an argument is one literal token for a batch file too. Windows runs
+/// one with `cmd.exe`, where a bare `&` starts a second command: piped, the
+/// standard library escapes it; a terminal cannot, so there the call is
+/// refused and nothing starts. Elsewhere the file is a script like any other.
+#[tokio::test]
+async fn px_144_an_argument_of_a_batch_file_never_becomes_a_second_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path().join("work");
+    std::fs::create_dir(&work).unwrap();
+    let (tool, log) = (work.join("tool.cmd"), work.join("log"));
+    let text = if cfg!(windows) {
+        "@echo off\r\necho ran>>log\r\necho args %*\r\n"
+    } else {
+        "#!/bin/sh\necho ran>>log\necho \"args $*\"\n"
+    };
+    std::fs::write(&tool, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let execd = Execd::spawn(&dir.path().join("data"));
+    // The launcher's usual spelling, which Windows completes.
+    let launcher = if cfg!(windows) {
+        "./tool"
+    } else {
+        "./tool.cmd"
+    };
+    let mut runs = 0;
+    for (n, (pty, program, arg)) in [
+        (true, launcher, "plain"),
+        (false, launcher, "a&echo injected"),
+        (true, launcher, "a&echo injected"),
+        (true, "./tool.cmd", "a&echo injected"),
+        (true, "./tool.v2", "plain"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let what = format!("{n}: {program} {arg}, pty {pty}");
+        let mut c = execd.client().await;
+        let mut r = req(&what, "echo-args", &[]);
+        r.argv = vec![program.into(), arg.into()];
+        r.cwd = work.to_string_lossy().into_owned();
+        r.pty = pty;
+        c.exec(r).await.unwrap();
+        if program == "./tool.v2" {
+            expect_code(&mut c, "EXEC_FAILED", &what).await;
+        } else if cfg!(windows) && pty && arg != "plain" {
+            expect_code(&mut c, "BATCH_ARGUMENT_REFUSED", &what).await;
+        } else {
+            runs += 1;
+            let (_, out, _, exited) =
+                tokio::time::timeout(Duration::from_secs(60), run_to_exit(&mut c))
+                    .await
+                    .expect(&what);
+            let out = String::from_utf8_lossy(&out);
+            let quoted = format!("args \"{arg}\"");
+            assert!(
+                out.contains(&format!("args {arg}")) || cfg!(windows) && out.contains(&quoted),
+                "{what}: {out}"
+            );
+            assert_eq!(exited.exit_code, Some(0), "{what}");
+        }
+        let ran = std::fs::read_to_string(&log).unwrap_or_default();
+        assert_eq!(ran.lines().count(), runs, "{what}: {ran}");
+    }
+}
+
 // ---------------------------------------------------------------------
 // FIX-20: bounded replay window, indexed log, per-owner sessions.
 // ---------------------------------------------------------------------

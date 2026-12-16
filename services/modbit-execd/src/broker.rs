@@ -315,6 +315,44 @@ fn resolved_program(program: &str, cwd: &Path, env: &[(OsString, Option<OsString
     )
 }
 
+/// Why a terminal on Windows does not start `program`, the path
+/// [`program_for`] gave, with `args`.
+///
+/// The system runs a batch file with `cmd.exe /c` and the command line as it
+/// is, so an argument `a&b` would start `b`. A piped command is escaped by the
+/// standard library; portable-pty only quotes, and takes no line of ours.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn terminal_refusal(program: &str, args: &[String]) -> Option<String> {
+    let path = Path::new(program);
+    // portable-pty would search on, with another extension in place of the
+    // name's own.
+    if !(path.is_absolute() && path.is_file()) {
+        return Some(format!("program `{program}` was not found"));
+    }
+    // Windows drops dots and spaces at the end of a file's name.
+    let name = program.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    if !(name.ends_with(".cmd") || name.ends_with(".bat")) {
+        return None;
+    }
+    // Quotes do not help: `%` is read inside them, and the batch file puts
+    // its arguments on lines of its own.
+    let active = |c: char| "&|<>^%!\"\r\n".contains(c);
+    // `C:\Program Files (x86)` is an ordinary place; an unquoted path ends at
+    // `,`, `;` or `=`.
+    let in_program = program.contains(active)
+        || !program.contains([' ', '\t']) && program.contains([',', ';', '=']);
+    let bad = if in_program {
+        program
+    } else {
+        args.iter()
+            .find(|a| a.contains(|c| active(c) || "()".contains(c)))?
+    };
+    Some(format!(
+        "BATCH_ARGUMENT_REFUSED: `{program}` is a batch file, and in a terminal cmd.exe would act \
+         on a character of {bad:?}; nothing was started. Run it without a terminal"
+    ))
+}
+
 /// The value of a secret-bearing variable this broker's own environment
 /// holds: a command whose requested environment carries such a value is
 /// refused before it runs (the model never legitimately knows one).
@@ -1108,13 +1146,14 @@ async fn serve(broker: Arc<Broker>, mut stream: BoxedStream) -> Result<()> {
                     }
                     Err(e) => {
                         let text = e.to_string();
-                        let code = if text.starts_with("SANDBOX_UNAVAILABLE") {
-                            "SANDBOX_UNAVAILABLE"
-                        } else if text.starts_with("SESSION_NOT_OWNED") {
-                            "SESSION_NOT_OWNED"
-                        } else {
-                            "EXEC_FAILED"
-                        };
+                        let code = [
+                            "SANDBOX_UNAVAILABLE",
+                            "SESSION_NOT_OWNED",
+                            "BATCH_ARGUMENT_REFUSED",
+                        ]
+                        .into_iter()
+                        .find(|c| text.starts_with(c))
+                        .unwrap_or("EXEC_FAILED");
                         let _ = tx.send(err_frame(&rid, code, text)).await;
                     }
                 }
@@ -2154,6 +2193,12 @@ impl Broker {
                 "SECRET_IN_ENV: {why}; a command never carries a credential of this broker"
             );
         }
+        let env = child_env(req);
+        let program = program_for(&req.argv[0], cwd, &env);
+        #[cfg(windows)]
+        if let Some(why) = terminal_refusal(&program, &req.argv[1..]) {
+            anyhow::bail!("{why}");
+        }
         use portable_pty::{CommandBuilder, PtySize, native_pty_system};
         let pty = native_pty_system();
         let pair = pty
@@ -2164,8 +2209,7 @@ impl Broker {
                 pixel_height: 0,
             })
             .map_err(|e| anyhow::anyhow!("openpty: {e}"))?;
-        let env = child_env(req);
-        let mut cmd = CommandBuilder::new(program_for(&req.argv[0], cwd, &env));
+        let mut cmd = CommandBuilder::new(program);
         cmd.args(&req.argv[1..]);
         cmd.cwd(cwd);
         if !req.inherit_env {
@@ -2658,7 +2702,7 @@ pub(crate) mod review_sandbox {
 
 #[cfg(test)]
 mod program_tests {
-    use super::{ExecRequest, OsString, child_env, resolved_program};
+    use super::{ExecRequest, OsString, child_env, resolved_program, terminal_refusal};
 
     fn path_set(req: &ExecRequest) -> Option<OsString> {
         child_env(req)
@@ -2721,5 +2765,56 @@ mod program_tests {
         assert_eq!(run("no-such-tool"), "no-such-tool");
         // A path that names nothing stays under the command's directory.
         assert!(std::path::Path::new(&run("./gone")).starts_with(&a));
+    }
+
+    /// A batch file in a Windows terminal is run by `cmd.exe`, which reads
+    /// its arguments again: one that would be more than text is refused, and
+    /// so is a name that stands for no file, which the terminal's own search
+    /// would take for another (`tool.v2` for `tool.cmd`).
+    #[test]
+    fn a_windows_terminal_hands_cmd_exe_nothing_it_would_act_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let p = dir.path().join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+            p.to_string_lossy().into_owned()
+        };
+        let refusal = |program: &str, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+            terminal_refusal(program, &args)
+        };
+        let batch = |program: &str, args: &[&str]| {
+            refusal(program, args).is_some_and(|w| w.starts_with("BATCH_ARGUMENT_REFUSED"))
+        };
+        let ordinary = ["run", "build", "--", "a b", "--x=1", "@s/p@1.2"];
+        // `npm.cmd. ` opens `npm.cmd` too: Windows drops dots and spaces there.
+        for name in ["npm.CMD", "go.bat", "x.Cmd. .", "Program Files (x86)/y.cmd"] {
+            let program = file(name);
+            assert_eq!(refusal(&program, &ordinary), None, "{name}");
+            for c in "&|<>^%!\"()\r\n".chars() {
+                for arg in [format!("a{c}calc.exe"), format!("a {c} b"), c.to_string()] {
+                    assert!(batch(&program, &["test", &arg]), "{name} {arg:?}");
+                }
+            }
+        }
+        // The path is on that line as well, in quotes only if it has a space.
+        for name in ["r&d/npm.cmd", "r & d/npm.cmd", "%x%/npm.cmd", "a,b/npm.cmd"] {
+            assert!(batch(&file(name), &["test"]), "{name}");
+        }
+        assert_eq!(refusal(&file("a, b/npm.cmd"), &["test"]), None);
+        // A program gets its arguments from no shell.
+        for name in ["r&d/tool.exe", "cmd/tool", "npm.cmd.exe"] {
+            assert_eq!(
+                refusal(&file(name), &["a&b", "%x%", "\"\n"]),
+                None,
+                "{name}"
+            );
+        }
+        for gone in ["npm", "npm.v2"] {
+            assert!(refusal(gone, &[]).is_some(), "{gone}");
+            let path = dir.path().join(gone).to_string_lossy().into_owned();
+            assert!(refusal(&path, &[]).is_some(), "{path}");
+        }
     }
 }
