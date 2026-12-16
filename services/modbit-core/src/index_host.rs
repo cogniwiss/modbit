@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use modbit_observability::health::HealthState;
 use modbit_retrieval::indexset::{
     Derived, ExactPhase, IndexSet, IndexStatus, RestSet, assemble_records, refresh_derived,
 };
@@ -206,11 +207,44 @@ impl ToolHost {
 
     /// Open the rest of a workspace's indexes (the derived ones) the first
     /// time a query needs them. Idempotent; concurrent callers wait for the
-    /// one load.
+    /// one load. How the open went is the Core's `indexes` health
+    /// (REQ-PX-139).
     pub(crate) async fn ensure_loaded(&self, canonical: &Path) -> Result<()> {
         if self.index_states.lock().await.contains_key(canonical) {
             return Ok(());
         }
+        let opened = self.load_derived(canonical).await;
+        let (state, detail) = match &opened {
+            Ok(()) => {
+                let s = match self.index_states.lock().await.get(canonical) {
+                    Some(s) => s.snapshot(),
+                    None => IndexStatus::default(),
+                };
+                let n = s.components.len();
+                // An index that had to be derived again works; one whose
+                // snapshot could not be kept will not survive a restart.
+                if s.rebuild_reasons
+                    .iter()
+                    .any(|r| r.starts_with("checkpoint:"))
+                {
+                    (
+                        HealthState::Degraded,
+                        format!("{n} index(es) open, not persisted"),
+                    )
+                } else {
+                    (HealthState::Ok, format!("{n} index(es) open"))
+                }
+            }
+            Err(_) => (
+                HealthState::Down,
+                "a workspace's indexes did not open".to_owned(),
+            ),
+        };
+        self.telemetry.observe("indexes", state, &detail);
+        opened
+    }
+
+    async fn load_derived(&self, canonical: &Path) -> Result<()> {
         let _one_at_a_time = self.loading.lock().await;
         if self.index_states.lock().await.contains_key(canonical) {
             return Ok(());

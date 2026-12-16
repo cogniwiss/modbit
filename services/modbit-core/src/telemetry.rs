@@ -2,29 +2,34 @@
 //! canonical log and the accounting record, and component health that
 //! survives a restart.
 //!
-//! **Export.** Off unless the Core is configured with an OTLP/HTTP endpoint
-//! (`MODBIT_OTLP_ENDPOINT`; header values come from the environment variables
-//! named by `MODBIT_OTLP_HEADERS_ENV`, never from the configuration itself),
-//! and then only to a host the configuration layers' `network` allow-list
-//! admits. When a run ends the Core reads that run's records off the log and
-//! turns them into spans — the run, its turns, model requests, tool calls,
-//! subagents (linked into the same trace as their parent), compaction epochs
-//! and verification runs — with token, cache and cost attributes. The cost on
-//! a run span *is* the request accounting record's (`accounting::derive`,
-//! REQ-EPR-010), children rolled up; nothing is recomputed here. Spans carry
-//! ids, enums, counts, durations and costs only: no prompt, no file body, no
-//! tool argument, no path, no goal text — and every string passes the one
-//! redactor on its way out. The sender runs on its own task with hard
-//! timeouts; a collector that is slow, dead or wrong costs a run nothing and
-//! every loss is a counter.
+//! **Export.** Off unless the device or organization policy names an
+//! OTLP/HTTP endpoint (`telemetry_export`; the operator's
+//! `MODBIT_OTLP_ENDPOINT` is an organization-layer declaration), and then only
+//! to a host the `network` allow-list admits; a policy file that cannot be
+//! read stops export. Header values come from the credential broker. When a
+//! run ends the Core reads that run's records off the log and turns them into
+//! spans — the run, its turns, model requests, tool calls, subagents (linked
+//! into the same trace as their parent), compaction epochs and verification
+//! runs — with token, cache and cost attributes. Every cost and token count
+//! on a run, turn, model-request or subagent span is read from the request's
+//! accounting record (REQ-EPR-010), the one recorded with the run's end,
+//! children rolled up; nothing is priced again here. Spans carry ids, enums,
+//! counts, durations and costs only: no prompt, no file body, no tool
+//! argument, no path, no goal text — `otlp::ATTRIBUTES` lists every key that
+//! may leave — and every string passes the one redactor on its way out. The
+//! sender runs on its own task with hard timeouts; a collector that is slow,
+//! dead or wrong costs a run nothing and every loss is a counter. The
+//! exporter's place in the log is kept only once everything before it is
+//! settled, so a killed Core exports again what it had not delivered (with
+//! the same span ids).
 //!
 //! **Health.** The components a restart used to forget — provider
 //! reachability, the terminal broker, the sandbox gateway, the indexes, the
-//! exporter — are observed on an interval and persisted
+//! exporter — are observed and persisted
 //! (`modbit_observability::health`); `GetComponentHealth` reports the last
 //! known state with its age and says whether this run has observed it yet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -39,84 +44,60 @@ use modbit_protocol::v1 as wire;
 use prost::Message;
 use sha2::{Digest, Sha256};
 
+use crate::accounting::{AttemptRecord, OutcomeRecord};
 use crate::server::{Core, accept, reject};
 
 /// Events read from the log in one pass.
 const SCAN_LIMIT: usize = 2_000;
-/// Spans one run may contribute (a runaway run cannot flood the queue).
-const MAX_SPANS_PER_RUN: usize = 4_000;
+/// Spans the export queue holds.
+const QUEUE_SPANS: usize = 2_048;
+/// Spans one run may contribute (a runaway run cannot flood the queue). What
+/// it has beyond them is counted as dropped.
+const MAX_SPANS_PER_RUN: usize = QUEUE_SPANS;
 
-/// How export is configured.
-#[derive(Clone, Debug)]
-pub(crate) struct ExportSettings {
-    /// The collector's base URL.
-    pub endpoint: String,
-    /// `(header name, environment variable holding its value)`.
-    pub headers: Vec<(String, String)>,
-    /// Sender interval.
-    pub interval: Duration,
-    /// Export history from the start of the log instead of from now.
-    pub from_start: bool,
-}
-
-/// Read the export configuration from the environment: `None` when export
-/// is not configured (the default).
-pub(crate) fn settings_from_env() -> Option<ExportSettings> {
-    let endpoint = std::env::var("MODBIT_OTLP_ENDPOINT")
-        .ok()
-        .map(|e| e.trim().to_owned())
-        .filter(|e| !e.is_empty())?;
-    let headers = std::env::var("MODBIT_OTLP_HEADERS_ENV")
-        .ok()
-        .map(|v| {
-            v.split(',')
-                .filter_map(|pair| {
-                    let (name, var) = pair.split_once('=')?;
-                    let (name, var) = (name.trim(), var.trim());
-                    (!name.is_empty() && !var.is_empty()).then(|| (name.to_owned(), var.to_owned()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let interval = std::env::var("MODBIT_OTLP_INTERVAL_MS")
+/// How often the sender wakes.
+fn export_interval() -> Duration {
+    std::env::var("MODBIT_OTLP_INTERVAL_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|v| *v >= 50)
-        .map_or(Duration::from_secs(5), Duration::from_millis);
-    Some(ExportSettings {
-        endpoint,
-        headers,
-        interval,
-        from_start: std::env::var("MODBIT_OTLP_FROM_START").is_ok_and(|v| v == "1"),
-    })
+        .map_or(Duration::from_secs(5), Duration::from_millis)
 }
 
-/// The scheme, host and port of an endpoint, without anything that could
-/// carry a credential (userinfo, path, query).
-fn origin_of(endpoint: &str) -> Option<(String, String)> {
-    let (scheme, rest) = endpoint.split_once("://")?;
+/// The host, and the scheme, host and port, of an endpoint. One that carries
+/// a credential (userinfo) or a query is refused: a credential comes from the
+/// broker, under a header.
+fn origin_of(endpoint: &str) -> Result<(String, String), &'static str> {
+    const NOT_A_URL: &str = "the configured endpoint is not an http(s) URL";
+    let (scheme, rest) = endpoint.split_once("://").ok_or(NOT_A_URL)?;
     if scheme != "http" && scheme != "https" {
-        return None;
+        return Err(NOT_A_URL);
     }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let authority = authority.rsplit('@').next()?;
-    if authority.is_empty() {
-        return None;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') || rest.contains(['?', '#']) {
+        return Err(
+            "the configured endpoint carries a credential or a query; name the credential's variable under `headers` instead",
+        );
     }
     let host = if let Some(v6) = authority.strip_prefix('[') {
-        v6.split(']').next()?.to_owned()
+        v6.split(']').next().unwrap_or_default()
     } else {
-        authority.split(':').next()?.to_owned()
+        authority.split(':').next().unwrap_or_default()
     };
-    Some((host, format!("{scheme}://{authority}")))
+    if host.is_empty() {
+        return Err(NOT_A_URL);
+    }
+    Ok((host.to_owned(), format!("{scheme}://{authority}")))
 }
 
-/// Whether the configuration layers in force admit exporting to `host`: the
-/// machine's telemetry level (`off` forbids it) and the network allow-list
-/// (no list means nothing restricts egress).
-fn policy_admits(data_dir: &Path, host: &str, authority_origin: &str) -> Result<(), String> {
-    let layers = crate::config::layers_for(data_dir, None);
-    let cfg = modbit_policy::config::resolve(&layers);
+/// Whether the policy in force admits exporting to `host`: the machine's
+/// telemetry level (`off` forbids it) and the network allow-list (no list
+/// means nothing restricts egress).
+fn policy_admits(
+    cfg: &modbit_policy::config::ResolvedConfig,
+    host: &str,
+    origin: &str,
+) -> Result<(), String> {
     if cfg
         .device
         .as_ref()
@@ -125,12 +106,10 @@ fn policy_admits(data_dir: &Path, host: &str, authority_origin: &str) -> Result<
     {
         return Err("the device policy sets telemetry to `off`".into());
     }
-    let Some(allow) = cfg.network_allow else {
+    let Some(allow) = &cfg.network_allow else {
         return Ok(());
     };
-    let hostport = authority_origin
-        .split_once("://")
-        .map_or(authority_origin, |(_, r)| r);
+    let hostport = origin.split_once("://").map_or(origin, |(_, r)| r);
     if allow.value.iter().any(|a| a == host || a == hostport) {
         Ok(())
     } else {
@@ -149,6 +128,9 @@ pub struct Telemetry {
     export: Mutex<Option<Active>>,
     disabled_reason: Mutex<String>,
     counters: Mutex<Counters>,
+    /// What the last sample of each provider was made from: a sample with
+    /// nothing new in it is not an observation.
+    providers: Mutex<HashMap<String, modbit_providers::EndpointHealth>>,
 }
 
 struct Active {
@@ -156,14 +138,45 @@ struct Active {
     origin: String,
 }
 
-#[derive(Default)]
-struct Counters {
+/// The totals of one request's accounting record.
+#[derive(Clone, Copy, Default)]
+struct Totals {
     input_tokens: u64,
     output_tokens: u64,
     cached_tokens: u64,
     cost_minor: u64,
+}
+
+impl Totals {
+    fn of(rec: &OutcomeRecord) -> Self {
+        Self {
+            input_tokens: rec.cost.input_tokens,
+            output_tokens: rec.cost.output_tokens,
+            cached_tokens: rec.cost.cached_input_tokens,
+            cost_minor: rec.cost.total_minor,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Counters {
+    /// Per request: its latest record, and the one it had when this process
+    /// started (an earlier process exported that much). A later record
+    /// supersedes an earlier one and records are never summed, so a request
+    /// that ran twice is counted once.
+    requests: HashMap<TaskId, (Totals, Totals)>,
+    tasks: [u64; 3],
     last_model_ms: u64,
     runs_exported: u64,
+}
+
+impl Counters {
+    fn sum(&self, f: impl Fn(&Totals) -> u64) -> u64 {
+        self.requests
+            .values()
+            .map(|(now, before)| f(now).saturating_sub(f(before)))
+            .sum()
+    }
 }
 
 impl Telemetry {
@@ -175,6 +188,7 @@ impl Telemetry {
             export: Mutex::new(None),
             disabled_reason: Mutex::new(String::new()),
             counters: Mutex::new(Counters::default()),
+            providers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -253,17 +267,144 @@ fn text(v: &serde_json::Value) -> &str {
     v.as_str().unwrap_or_default()
 }
 
-/// The spans of one run, from the log and the accounting record.
+/// A span whose end has not been read yet.
+struct Open {
+    start_ms: i64,
+    attrs: Vec<(String, Attr)>,
+    parent: [u8; 8],
+    id: [u8; 8],
+}
+
+impl Open {
+    fn close(self, trace_id: [u8; 16], name: &str, end_ns: u64, ok: bool) -> Span {
+        Span {
+            trace_id,
+            span_id: self.id,
+            parent_span_id: Some(self.parent),
+            name: name.into(),
+            start_ns: ns(self.start_ms),
+            end_ns,
+            attrs: self.attrs,
+            ok,
+        }
+    }
+}
+
+/// A model request's span, with the numbers its attempt has in the
+/// accounting record; `None` when the record knows no attempt for it.
+fn model_span(
+    trace: [u8; 16],
+    mut o: Open,
+    attempt: Option<&AttemptRecord>,
+    currency: &str,
+    end_ns: u64,
+) -> Span {
+    let outcome = attempt.map_or("OPEN", |a| a.outcome.as_str()).to_owned();
+    let ok = outcome == "SUCCEEDED";
+    o.attrs
+        .push(("modbit.model.outcome".into(), Attr::from(outcome)));
+    if let Some(a) = attempt {
+        o.attrs.extend(attempt_attrs(&[a]));
+        o.attrs.push((
+            "modbit.usage.reported".into(),
+            Attr::from(a.usage != "UNKNOWN"),
+        ));
+        if let Some(ms) = a.latency_ms {
+            o.attrs
+                .push(("modbit.model.latency_ms".into(), Attr::from(ms)));
+        }
+        if !currency.is_empty() {
+            o.attrs.push((
+                "modbit.cost.currency".into(),
+                Attr::from(currency.to_owned()),
+            ));
+        }
+    }
+    o.close(trace, "modbit.model_request", end_ns, ok)
+}
+
+/// The accounting record a `RequestOutcomeRecorded` event pins.
+fn record_of(store: &EventStore, e: &StoredEvent) -> Option<OutcomeRecord> {
+    let p = store.payload(&e.envelope).ok()?;
+    serde_json::from_slice(&store.objects().get(text(&p["record_ref"])).ok()?).ok()
+}
+
+/// The cost and token attributes of a set of attempts, as their request's
+/// record holds them.
+fn attempt_attrs(attempts: &[&AttemptRecord]) -> Vec<(String, Attr)> {
+    let sum = |f: &dyn Fn(&AttemptRecord) -> Option<u64>| {
+        attempts.iter().filter_map(|a| f(a)).sum::<u64>()
+    };
+    let unpriced = attempts
+        .iter()
+        .filter(|a| a.cost_minor.is_none() && a.held_minor == 0)
+        .count();
+    vec![
+        (
+            "gen_ai.usage.input_tokens".into(),
+            Attr::from(sum(&|a| a.input_tokens)),
+        ),
+        (
+            "gen_ai.usage.output_tokens".into(),
+            Attr::from(sum(&|a| a.output_tokens)),
+        ),
+        (
+            "modbit.tokens.cached".into(),
+            Attr::from(sum(&|a| a.cached_input_tokens)),
+        ),
+        (
+            "modbit.cost.minor".into(),
+            Attr::from(sum(&|a| a.cost_minor)),
+        ),
+        (
+            "modbit.cost.held_minor".into(),
+            Attr::from(sum(&|a| Some(a.held_minor))),
+        ),
+        (
+            "modbit.cost.unpriced_calls".into(),
+            Attr::from(unpriced as u64),
+        ),
+    ]
+}
+
+/// The spans of one run, from the log and the accounting record, and how
+/// many it had beyond [`MAX_SPANS_PER_RUN`].
 #[allow(clippy::too_many_lines)]
-fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Vec<Span> {
+fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (Vec<Span>, u64) {
     let Ok(Some(t)) = store.task(&task) else {
-        return vec![];
+        return (vec![], 0);
     };
     let (root, direct_parent) = root_of(store, task);
     let facts_trace = id16("trace", &root.to_string());
     let Ok(all) = store.read_session(&t.session_id, 0, usize::MAX) else {
-        return vec![];
+        return (vec![], 0);
     };
+    // The record written with this run's end (the same append), so what is
+    // exported is the durable record and not a later reading of the log. A
+    // review task has none of its own (its cost is on the request it
+    // reviews), nor has a run that recovery ended: those are derived.
+    let record = all
+        .iter()
+        .rev()
+        .find(|e| {
+            e.envelope.event_type == "RequestOutcomeRecorded"
+                && e.envelope.task_id == Some(task)
+                && e.envelope.run_id == Some(run)
+        })
+        .and_then(|e| record_of(store, e))
+        .or_else(|| crate::accounting::derive(store, core.tenant_id, task, None));
+    let currency = record
+        .as_ref()
+        .map(|r| r.cost.currency.clone())
+        .unwrap_or_default();
+    // The record's attempts by the event each was read from.
+    let attempts: HashMap<String, &AttemptRecord> = record
+        .iter()
+        .flat_map(|r| &r.executed_path)
+        .flat_map(|l| &l.attempts)
+        .map(|a| (a.source.clone(), a))
+        .collect();
+    let attempt_at = |offset: u64| attempts.get(&format!("event:{offset}")).copied();
     // The run's own events, and the task-level records (a subagent's
     // admission and result, a compaction epoch) written inside its window
     // without a run lineage.
@@ -293,12 +434,31 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
             .collect(),
     };
     let registry = core.gateway.registry();
-    let (calls, pricing) = crate::usage::calls(store, &t.session_id, registry.as_ref());
     let run_s = run.to_string();
-    let run_calls: Vec<&crate::usage::Call> = calls
-        .iter()
-        .filter(|c| c.task_id == Some(task) && c.run_id == run_s)
-        .collect();
+    // The attempts of each turn: an attempt is recorded on the run, after the
+    // invocation its turn started; one a crash cut off is read from that
+    // invocation itself.
+    let mut turn_attempts: HashMap<String, Vec<&AttemptRecord>> = HashMap::new();
+    {
+        let mut invoked_in = String::new();
+        for (e, _) in &facts.events {
+            let found = match e.envelope.event_type.as_str() {
+                "ModelInvocationStarted" => {
+                    invoked_in = e
+                        .envelope
+                        .turn_id
+                        .map(|t| t.to_string())
+                        .unwrap_or_default();
+                    attempt_at(e.offset)
+                }
+                "RoutingAttemptRecorded" => attempt_at(e.offset),
+                _ => None,
+            };
+            if let Some(a) = found {
+                turn_attempts.entry(invoked_in.clone()).or_default().push(a);
+            }
+        }
+    }
 
     let run_span_id = id8("run", &run_s);
     let mut spans: Vec<Span> = Vec::new();
@@ -308,17 +468,11 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
     let mut run_state = String::from("RUNNING");
 
     // ---- turns, model requests, tool calls, subagents, epochs, verification
-    struct Open {
-        start_ms: i64,
-        attrs: Vec<(String, Attr)>,
-        parent: [u8; 8],
-        id: [u8; 8],
-    }
     let mut turns: HashMap<String, Open> = HashMap::new();
     let mut turn_order: HashMap<String, u32> = HashMap::new();
     let mut tool_open: HashMap<[u8; 16], Open> = HashMap::new();
     let mut tool_epoch: HashMap<[u8; 16], u64> = HashMap::new();
-    let mut model_open: Option<(Open, String)> = None;
+    let mut model_open: Option<(Open, u64)> = None;
     let mut model_index: HashMap<String, usize> = HashMap::new();
     let mut subagent_open: HashMap<String, Open> = HashMap::new();
     // The window of log offsets each turn spans, so a record written inside
@@ -406,30 +560,8 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
                             _ => "INTERRUPTED",
                         }),
                     ));
-                    // The turn's tokens and cost, from the usage ledger the
-                    // accounting prices.
-                    let in_turn: Vec<&&crate::usage::Call> =
-                        run_calls.iter().filter(|c| c.turn_id == turn_s).collect();
-                    let (i, c, out) = in_turn.iter().fold((0, 0, 0), |a, k| {
-                        (a.0 + k.input, a.1 + k.cached, a.2 + k.output)
-                    });
-                    o.attrs
-                        .push(("gen_ai.usage.input_tokens".into(), Attr::from(i)));
-                    o.attrs
-                        .push(("gen_ai.usage.output_tokens".into(), Attr::from(out)));
-                    o.attrs.push(("modbit.tokens.cached".into(), Attr::from(c)));
-                    o.attrs.push((
-                        "modbit.cost.minor".into(),
-                        Attr::from(in_turn.iter().filter_map(|k| k.cost_minor).sum::<u64>()),
-                    ));
-                    o.attrs.push((
-                        "modbit.cost.unpriced_calls".into(),
-                        Attr::from(
-                            u64::try_from(
-                                in_turn.iter().filter(|k| k.cost_minor.is_none()).count(),
-                            )
-                            .unwrap_or(0),
-                        ),
+                    o.attrs.extend(attempt_attrs(
+                        turn_attempts.get(&turn_s).map_or(&[][..], Vec::as_slice),
                     ));
                     spans.push(Span {
                         trace_id: facts.trace,
@@ -446,57 +578,46 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
             "ModelInvocationStarted" => {
                 let n = model_index.entry(turn_s.clone()).or_insert(0);
                 *n += 1;
-                let mut attrs = vec![
-                    (
-                        "gen_ai.request.model".into(),
-                        Attr::from(text(&p["model_route"]["model"]).to_owned()),
-                    ),
-                    (
-                        "modbit.endpoint".into(),
-                        Attr::from(text(&p["model_route"]["endpoint"]).to_owned()),
-                    ),
-                    ("modbit.model.request_ordinal".into(), Attr::from(*n as u64)),
-                ];
-                if let Some(c) = run_calls.iter().filter(|c| c.turn_id == turn_s).nth(*n - 1) {
-                    attrs.push(("gen_ai.usage.input_tokens".into(), Attr::from(c.input)));
-                    attrs.push(("gen_ai.usage.output_tokens".into(), Attr::from(c.output)));
-                    attrs.push(("modbit.tokens.cached".into(), Attr::from(c.cached)));
-                    attrs.push(("modbit.usage.reported".into(), Attr::from(c.reported)));
-                    if let Some(m) = c.cost_minor {
-                        attrs.push(("modbit.cost.minor".into(), Attr::from(m)));
-                    }
-                    if !pricing.currency.is_empty() {
-                        attrs.push((
-                            "modbit.cost.currency".into(),
-                            Attr::from(pricing.currency.clone()),
-                        ));
-                    }
+                if let Some((o, started)) = model_open.take() {
+                    spans.push(model_span(
+                        facts.trace,
+                        o,
+                        attempt_at(started),
+                        &currency,
+                        ns(at),
+                    ));
                 }
                 model_open = Some((
                     Open {
                         start_ms: at,
-                        attrs,
+                        attrs: vec![
+                            (
+                                "gen_ai.request.model".into(),
+                                Attr::from(text(&p["model_route"]["model"]).to_owned()),
+                            ),
+                            (
+                                "modbit.endpoint".into(),
+                                Attr::from(text(&p["model_route"]["endpoint"]).to_owned()),
+                            ),
+                            ("modbit.model.request_ordinal".into(), Attr::from(*n as u64)),
+                        ],
                         parent: turn_span,
                         id: id8("model", &format!("{turn_s}:{n}")),
                     },
-                    turn_s.clone(),
+                    e.offset,
                 ));
             }
-            "ModelInvocationCompleted" => {
+            // The attempt is recorded however the request ended — answered,
+            // failed, cancelled or interrupted — so each has its span.
+            "RoutingAttemptRecorded" => {
                 if let Some((o, _)) = model_open.take() {
-                    spans.push(Span {
-                        trace_id: facts.trace,
-                        span_id: o.id,
-                        parent_span_id: Some(o.parent),
-                        name: "modbit.model_request".into(),
-                        start_ns: ns(o.start_ms),
-                        end_ns: ns(at),
-                        attrs: o.attrs,
-                        ok: true,
-                    });
-                    if let Ok(mut c) = core.tools.telemetry.counters.lock() {
-                        c.last_model_ms = u64::try_from(at - o.start_ms).unwrap_or(0);
+                    let a = attempt_at(e.offset);
+                    if let Some(ms) = a.and_then(|a| a.latency_ms)
+                        && let Ok(mut c) = core.tools.telemetry.counters.lock()
+                    {
+                        c.last_model_ms = ms;
                     }
+                    spans.push(model_span(facts.trace, o, a, &currency, ns(at)));
                 }
             }
             "ToolCallProposed" => {
@@ -505,9 +626,15 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
                     Open {
                         start_ms: at,
                         attrs: vec![
+                            // A name no registered tool answers to is the
+                            // model's own text and does not leave.
                             (
                                 "modbit.tool.name".into(),
-                                Attr::from(text(&p["tool_name"]).to_owned()),
+                                Attr::from(if text(&p["tool_version"]).is_empty() {
+                                    "unregistered".to_owned()
+                                } else {
+                                    text(&p["tool_name"]).to_owned()
+                                }),
                             ),
                             (
                                 "modbit.tool.effect_class".into(),
@@ -580,15 +707,15 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
                     o.attrs
                         .push(("modbit.subagent.status".into(), Attr::from(status.clone())));
                     // The child's rolled-up cost, from the accounting record
-                    // its parent's own record sums.
-                    if let Ok(cid) = TaskId::parse(&child)
-                        && let Some(rec) =
-                            crate::accounting::derive(store, core.tenant_id, cid, None)
-                    {
-                        o.attrs.push((
-                            "modbit.cost.minor".into(),
-                            Attr::from(rec.cost.subtree_minor),
-                        ));
+                    // its parent's own record sums: the envelope carries it
+                    // (REQ-PX-220); a log written before it did is derived.
+                    let cost = p["outcome"]["subtree_minor"].as_u64().or_else(|| {
+                        let cid = TaskId::parse(&child).ok()?;
+                        crate::accounting::derive(store, core.tenant_id, cid, None)
+                            .map(|r| r.cost.subtree_minor)
+                    });
+                    if let Some(m) = cost {
+                        o.attrs.push(("modbit.cost.minor".into(), Attr::from(m)));
                     }
                     spans.push(Span {
                         trace_id: facts.trace,
@@ -761,36 +888,40 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
             _ => {}
         }
     }
-    // A turn, tool call or model request still open when the run ended (a
-    // kill, a cancel) is closed at the run's last event and marked.
-    for (_, mut o) in turns {
+    // A turn, tool call, model request or subagent still open when the run
+    // ended (a kill, a cancel) is closed at the run's last event and marked:
+    // what hangs off it — a child's run — keeps a parent that exists.
+    if let Some((o, started)) = model_open {
+        spans.push(model_span(
+            facts.trace,
+            o,
+            attempt_at(started),
+            &currency,
+            ns(run_end),
+        ));
+    }
+    for (turn, mut o) in turns {
         o.attrs
             .push(("modbit.turn.outcome".into(), Attr::from("OPEN")));
-        spans.push(Span {
-            trace_id: facts.trace,
-            span_id: o.id,
-            parent_span_id: Some(o.parent),
-            name: "modbit.turn".into(),
-            start_ns: ns(o.start_ms),
-            end_ns: ns(run_end),
-            attrs: o.attrs,
-            ok: false,
-        });
+        o.attrs.extend(attempt_attrs(
+            turn_attempts.get(&turn).map_or(&[][..], Vec::as_slice),
+        ));
+        spans.push(o.close(facts.trace, "modbit.turn", ns(run_end), false));
     }
     for (_, mut o) in tool_open {
         o.attrs
             .push(("modbit.tool.outcome".into(), Attr::from("OPEN")));
-        spans.push(Span {
-            trace_id: facts.trace,
-            span_id: o.id,
-            parent_span_id: Some(o.parent),
-            name: "modbit.tool_call".into(),
-            start_ns: ns(o.start_ms),
-            end_ns: ns(run_end),
-            attrs: o.attrs,
-            ok: false,
-        });
+        spans.push(o.close(facts.trace, "modbit.tool_call", ns(run_end), false));
     }
+    for (_, mut o) in subagent_open {
+        o.attrs
+            .push(("modbit.subagent.status".into(), Attr::from("OPEN")));
+        spans.push(o.close(facts.trace, "modbit.subagent", ns(run_end), false));
+    }
+    // The run span always leaves; what a runaway run has beyond the bound is
+    // cut before it, and counted.
+    let cut = spans.len().saturating_sub(MAX_SPANS_PER_RUN - 1);
+    spans.truncate(MAX_SPANS_PER_RUN - 1);
     // ---- the run span: the accounting record's cost, children rolled up
     if terminal && run_start != i64::MAX {
         let mut attrs: Vec<(String, Attr)> = vec![
@@ -802,8 +933,15 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
                 "modbit.subagent".into(),
                 Attr::from(facts.run_parent.is_some()),
             ),
+            (
+                "modbit.review".into(),
+                Attr::from(crate::critique::is_review(&t)),
+            ),
         ];
-        if let Some(rec) = crate::accounting::derive(store, core.tenant_id, task, None) {
+        // The request's record as it stood at this run's end: a request that
+        // ran again carries its whole cost so far, not this run's alone (the
+        // turns and model requests under the span are this run's).
+        if let Some(rec) = &record {
             attrs.push(("modbit.cost.minor".into(), Attr::from(rec.cost.total_minor)));
             attrs.push((
                 "modbit.cost.children_minor".into(),
@@ -842,10 +980,6 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
                 Attr::from(rec.request.verified_success),
             ));
             if let Ok(mut c) = core.tools.telemetry.counters.lock() {
-                c.input_tokens += rec.cost.input_tokens;
-                c.output_tokens += rec.cost.output_tokens;
-                c.cached_tokens += rec.cost.cached_input_tokens;
-                c.cost_minor += rec.cost.total_minor;
                 c.runs_exported += 1;
             }
         }
@@ -860,8 +994,7 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> Ve
             ok: run_ok,
         });
     }
-    spans.truncate(MAX_SPANS_PER_RUN);
-    spans
+    (spans, cut as u64)
 }
 
 // -------------------------------------------------------------- the exporter
@@ -887,42 +1020,37 @@ fn write_cursor(data_dir: &Path, offset: u64) {
 /// Core is configured to export.
 pub(crate) fn spawn(core: Arc<Core>) {
     spawn_health(Arc::clone(&core));
-    let Some(settings) = settings_from_env() else {
-        core.tools.telemetry.observe(
-            "telemetry",
-            HealthState::Disabled,
-            "export is not configured (MODBIT_OTLP_ENDPOINT)",
-        );
-        return;
-    };
-    let Some((host, origin)) = origin_of(&settings.endpoint) else {
-        *core
-            .tools
-            .telemetry
-            .disabled_reason
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) =
-            "the configured endpoint is not an http(s) URL".into();
-        core.tools.telemetry.observe(
-            "telemetry",
-            HealthState::Disabled,
-            "the configured endpoint is not an http(s) URL",
-        );
-        return;
-    };
-    if let Err(why) = policy_admits(&core.data_dir, &host, &origin) {
-        *core
-            .tools
-            .telemetry
-            .disabled_reason
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = why.clone();
+    let disable = |why: &str| {
         core.tools
             .telemetry
-            .observe("telemetry", HealthState::Disabled, &why);
-        return;
+            .observe("telemetry", HealthState::Disabled, why);
+        *core
+            .tools
+            .telemetry
+            .disabled_reason
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = why.to_owned();
+    };
+    // Read once, when the Core starts. A layer that is present and cannot be
+    // read may have forbidden this: nothing is exported then.
+    let policy = match crate::config::core_policy(&core.data_dir) {
+        Ok(p) => p,
+        Err(e) => return disable(&format!("the policy in force is not known: {e}")),
+    };
+    let Some(export) = policy.telemetry_export.as_ref().map(|t| t.value.clone()) else {
+        return disable(
+            "export is not configured (`telemetry_export` of the device or organization policy, or MODBIT_OTLP_ENDPOINT)",
+        );
+    };
+    let (host, origin) = match origin_of(&export.endpoint) {
+        Ok(o) => o,
+        Err(why) => return disable(why),
+    };
+    if let Err(why) = policy_admits(&policy, &host, &origin) {
+        return disable(&why);
     }
-    let queue = ExportQueue::new(2_048);
+    let interval = export_interval();
+    let queue = ExportQueue::new(QUEUE_SPANS);
     *core
         .tools
         .telemetry
@@ -932,8 +1060,8 @@ pub(crate) fn spawn(core: Arc<Core>) {
         queue: Arc::clone(&queue),
         origin: origin.clone(),
     });
-    let mut cfg = OtlpConfig::new(settings.endpoint.clone());
-    cfg.interval = settings.interval;
+    let mut cfg = OtlpConfig::new(export.endpoint.clone());
+    cfg.interval = interval;
     cfg.resource = vec![(
         "modbit.core.boot_generation".into(),
         Attr::from(core.recovery().boot_generation),
@@ -943,7 +1071,9 @@ pub(crate) fn spawn(core: Arc<Core>) {
         let weak = weak.clone();
         Arc::new(move |s: &str| match weak.upgrade() {
             Some(core) => core.tools.redactor().error_text(s),
-            None => s.to_owned(),
+            // The Core is going away: say nothing rather than say it
+            // unredacted.
+            None => modbit_observability::otlp::WITHHELD.to_owned(),
         })
     };
     // The exporter's headers are credentials like any other: registered with
@@ -952,7 +1082,7 @@ pub(crate) fn spawn(core: Arc<Core>) {
     // each send, so a rotation or a revocation applies to the next request.
     let audience = format!("otlp:{host}");
     let mut header_ids: Vec<(String, modbit_secrets::CredentialId)> = Vec::new();
-    for (name, var) in &settings.headers {
+    for (name, var) in &export.headers {
         let id = modbit_secrets::CredentialId::new(
             modbit_secrets::Kind::Telemetry,
             &name.to_ascii_lowercase(),
@@ -969,7 +1099,7 @@ pub(crate) fn spawn(core: Arc<Core>) {
     let headers: Headers = Arc::new(move || {
         header_ids
             .iter()
-            .filter_map(|(name, id)| {
+            .map(|(name, id)| {
                 let secret = header_broker
                     .acquire(
                         id,
@@ -980,8 +1110,8 @@ pub(crate) fn spawn(core: Arc<Core>) {
                             nonce: None,
                         },
                     )
-                    .ok()?;
-                Some((name.clone(), secret.expose().to_owned()))
+                    .map_err(|_| format!("the broker has no credential for header `{name}`"))?;
+                Ok((name.clone(), secret.expose().to_owned()))
             })
             .collect()
     });
@@ -992,25 +1122,45 @@ pub(crate) fn spawn(core: Arc<Core>) {
         redact,
     ));
     // The scanner: when a run ends, its spans are built and queued.
-    let from_start = settings.from_start;
+    let from_start = std::env::var("MODBIT_OTLP_FROM_START").is_ok_and(|v| v == "1");
     tokio::spawn(async move {
+        // What the log held when this process began: the metrics of an
+        // earlier process covered it.
+        let booted_at = core.store.lock().await.last_offset().unwrap_or(0);
         let mut cursor = match read_cursor(&core.data_dir) {
             Some(c) => c,
             None if from_start => 0,
-            None => core.store.lock().await.last_offset().unwrap_or(0),
+            None => booted_at,
         };
-        let mut done: HashSet<(TaskId, RunId, u64)> = HashSet::new();
+        let counted_before = if from_start { 0 } else { booted_at };
+        let mut settled = cursor;
+        write_cursor(&core.data_dir, settled);
         loop {
             tokio::time::sleep(Duration::from_millis(
-                100.max(u64::try_from(settings.interval.as_millis() / 4).unwrap_or(250)),
+                100.max(u64::try_from(interval.as_millis() / 4).unwrap_or(250)),
             ))
             .await;
+            // Everything up to `cursor` has been queued; once none of it is
+            // still held (it was sent, or its loss was counted) a restart may
+            // go on from here.
+            if cursor != settled && queue.stats().queue_depth == 0 {
+                settled = cursor;
+                write_cursor(&core.data_dir, settled);
+            }
             let ended = {
                 let store = core.store.lock().await;
                 let batch = store.read_all_after(cursor, SCAN_LIMIT).unwrap_or_default();
                 if let Some(last) = batch.last() {
                     cursor = last.offset;
                 }
+                for e in &batch {
+                    if e.envelope.event_type == "RequestOutcomeRecorded"
+                        && e.offset > counted_before
+                    {
+                        count_record(&core, &store, e, counted_before);
+                    }
+                }
+                count_tasks(&core, &store);
                 batch
                     .iter()
                     .filter(|e| {
@@ -1019,27 +1169,69 @@ pub(crate) fn spawn(core: Arc<Core>) {
                             "RunCompleted" | "RunFailed" | "RunCancelled"
                         )
                     })
-                    .filter_map(|e| Some((e.envelope.task_id?, e.envelope.run_id?, e.offset)))
+                    .filter_map(|e| Some((e.envelope.task_id?, e.envelope.run_id?)))
                     .collect::<Vec<_>>()
             };
-            for (task, run, offset) in ended {
-                if !done.insert((task, run, offset)) {
-                    continue;
-                }
-                let spans = {
+            for (task, run) in ended {
+                let (spans, cut) = {
                     let store = core.store.lock().await;
                     spans_of_run(&core, &store, task, run)
                 };
+                if cut > 0 {
+                    queue.note_cut(cut);
+                }
                 if !spans.is_empty() {
                     queue.push(spans);
                 }
             }
-            if cursor > 0 {
-                write_cursor(&core.data_dir, cursor);
-            }
             queue.set_metrics(metrics(&core, &queue));
         }
     });
+}
+
+/// Take a request's newer record into the metrics: it supersedes the one
+/// before it, and what the request had cost by `counted_before` is not
+/// counted again.
+fn count_record(core: &Core, store: &EventStore, e: &StoredEvent, counted_before: u64) {
+    let (Some(task), Some(rec)) = (e.envelope.task_id, record_of(store, e)) else {
+        return;
+    };
+    let mut c = core
+        .tools
+        .telemetry
+        .counters
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    c.requests
+        .entry(task)
+        .or_insert_with(|| {
+            let before = store
+                .read_aggregate_of_types(task.as_bytes(), &["RequestOutcomeRecorded"], 0)
+                .unwrap_or_default()
+                .iter()
+                .rfind(|p| p.offset <= counted_before)
+                .and_then(|p| record_of(store, p))
+                .map(|r| Totals::of(&r))
+                .unwrap_or_default();
+            (before, before)
+        })
+        .0 = Totals::of(&rec);
+}
+
+/// How many tasks run, wait to run, and wait for something else.
+fn count_tasks(core: &Core, store: &EventStore) {
+    use modbit_domain::task::{TaskState, WaitReason};
+    let mut tasks = [0u64; 3];
+    for t in store.open_tasks().unwrap_or_default() {
+        tasks[match t.state {
+            TaskState::Running => 0,
+            TaskState::Created | TaskState::Queued | TaskState::Waiting(WaitReason::Capacity) => 1,
+            _ => 2,
+        }] += 1;
+    }
+    if let Ok(mut c) = core.tools.telemetry.counters.lock() {
+        c.tasks = tasks;
+    }
 }
 
 fn metrics(core: &Core, queue: &ExportQueue) -> Vec<Metric> {
@@ -1050,54 +1242,83 @@ fn metrics(core: &Core, queue: &ExportQueue) -> Vec<Metric> {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let st = queue.stats();
-    let sum = |name: &str, unit: &str, points: Vec<Point>| Metric {
+    let metric = |name: &str, unit: &str, kind: MetricKind, points: Vec<Point>| Metric {
         name: name.into(),
         unit: unit.into(),
-        kind: MetricKind::Sum,
+        kind,
         points,
     };
-    let int = |attrs: Vec<(String, Attr)>, v: u64| Point {
-        attrs,
+    let int = |v: u64| Point {
+        attrs: vec![],
         value: v as f64,
         integral: true,
     };
+    let by = |key: &str, values: &[(&str, u64)]| {
+        values
+            .iter()
+            .map(|(name, v)| Point {
+                attrs: vec![(key.to_owned(), Attr::from(*name))],
+                ..int(*v)
+            })
+            .collect::<Vec<_>>()
+    };
     vec![
-        sum(
+        metric(
             "modbit.tokens",
             "{token}",
-            vec![
-                int(
-                    vec![("modbit.token.type".into(), Attr::from("input"))],
-                    c.input_tokens,
-                ),
-                int(
-                    vec![("modbit.token.type".into(), Attr::from("output"))],
-                    c.output_tokens,
-                ),
-                int(
-                    vec![("modbit.token.type".into(), Attr::from("cached"))],
-                    c.cached_tokens,
-                ),
-            ],
+            MetricKind::Sum,
+            by(
+                "modbit.token.type",
+                &[
+                    ("input", c.sum(|t| t.input_tokens)),
+                    ("output", c.sum(|t| t.output_tokens)),
+                    ("cached", c.sum(|t| t.cached_tokens)),
+                ],
+            ),
         ),
-        sum("modbit.cost", "{minor}", vec![int(vec![], c.cost_minor)]),
-        sum(
+        metric(
+            "modbit.cost",
+            "{minor}",
+            MetricKind::UpDownSum,
+            vec![int(c.sum(|t| t.cost_minor))],
+        ),
+        metric(
             "modbit.runs.exported",
             "{run}",
-            vec![int(vec![], c.runs_exported)],
+            MetricKind::Sum,
+            vec![int(c.runs_exported)],
         ),
-        Metric {
-            name: "modbit.model.latency".into(),
-            unit: "ms".into(),
-            kind: MetricKind::Gauge,
-            points: vec![int(vec![], c.last_model_ms)],
-        },
-        Metric {
-            name: "modbit.export.queue_depth".into(),
-            unit: "{span}".into(),
-            kind: MetricKind::Gauge,
-            points: vec![int(vec![], st.queue_depth)],
-        },
+        metric(
+            "modbit.model.latency",
+            "ms",
+            MetricKind::Gauge,
+            vec![int(c.last_model_ms)],
+        ),
+        metric(
+            "modbit.tasks",
+            "{task}",
+            MetricKind::Gauge,
+            by(
+                "modbit.task.state",
+                &[
+                    ("running", c.tasks[0]),
+                    ("queued", c.tasks[1]),
+                    ("waiting", c.tasks[2]),
+                ],
+            ),
+        ),
+        metric(
+            "modbit.export.queue_depth",
+            "{span}",
+            MetricKind::Gauge,
+            vec![int(st.queue_depth)],
+        ),
+        metric(
+            "modbit.export.spans_lost",
+            "{span}",
+            MetricKind::Sum,
+            vec![int(st.spans_lost + st.spans_dropped_overflow)],
+        ),
     ]
 }
 
@@ -1127,25 +1348,38 @@ async fn observe_components(core: &Arc<Core>) {
     // Providers: reachability from what the gateway has seen.
     for ep in core.gateway.endpoints() {
         let h = core.gateway.health(&ep.name);
-        let (state, detail) = if h.requests == 0 {
-            (HealthState::Unknown, "no request has been made".to_owned())
-        } else if h.failures == 0 {
+        let name = format!("provider:{}", ep.name);
+        let bad = h.failures + h.interruptions;
+        // A request that has not ended says nothing yet, and a sample with no
+        // newly ended request is the old observation: its age keeps growing.
+        if h.successes + bad == 0 {
+            t.observe(&name, HealthState::Unknown, "no request has completed");
+            continue;
+        }
+        {
+            let mut seen = t.providers.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.get(&ep.name).is_some_and(|p| {
+                (p.successes, p.failures, p.interruptions)
+                    == (h.successes, h.failures, h.interruptions)
+            }) {
+                continue;
+            }
+            seen.insert(ep.name.clone(), h.clone());
+        }
+        let (state, detail) = if bad == 0 {
             (
                 HealthState::Ok,
-                format!("{} request(s), none failed", h.requests),
+                format!("{} request(s), none failed", h.successes),
             )
         } else if h.successes > 0 {
             (
                 HealthState::Degraded,
-                format!("{} of {} request(s) failed", h.failures, h.requests),
+                format!("{bad} of {} request(s) failed", h.successes + bad),
             )
         } else {
-            (
-                HealthState::Down,
-                format!("{} request(s), all failed", h.failures),
-            )
+            (HealthState::Down, format!("{bad} request(s), all failed"))
         };
-        t.observe(&format!("provider:{}", ep.name), state, &detail);
+        t.observe(&name, state, &detail);
     }
     // The sandbox gateway, when this Core provisions from one.
     let gateway = core.tools.sandbox_gateway.lock().await.clone();
@@ -1285,21 +1519,26 @@ mod tests {
 
     #[test]
     fn the_origin_of_an_endpoint_never_carries_a_credential() {
-        assert_eq!(
-            origin_of("http://user:pw@127.0.0.1:4318/v1/traces?token=abc"),
-            Some(("127.0.0.1".into(), "http://127.0.0.1:4318".into()))
-        );
+        let ok = |h: &str, o: &str| Ok((h.to_owned(), o.to_owned()));
         assert_eq!(
             origin_of("https://otel.example.com/x"),
-            Some(("otel.example.com".into(), "https://otel.example.com".into()))
+            ok("otel.example.com", "https://otel.example.com")
         );
         assert_eq!(
             origin_of("http://[::1]:4318"),
-            Some(("::1".into(), "http://[::1]:4318".into()))
+            ok("::1", "http://[::1]:4318")
         );
-        assert_eq!(origin_of("ftp://x"), None);
-        assert_eq!(origin_of("not a url"), None);
-        assert_eq!(origin_of("http://"), None);
+        for carries in [
+            "http://user:pw@127.0.0.1:4318/v1/traces",
+            "http://127.0.0.1:4318/v1/traces?token=abc",
+        ] {
+            let why = origin_of(carries).unwrap_err();
+            assert!(why.contains("credential"), "{why}");
+            assert!(!why.contains("pw") && !why.contains("abc"), "{why}");
+        }
+        for no in ["ftp://x", "not a url", "http://", "http://:4318"] {
+            assert!(origin_of(no).is_err(), "{no}");
+        }
     }
 
     #[test]

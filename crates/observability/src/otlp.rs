@@ -13,10 +13,12 @@
 //!   [`MAX_VALUE_BYTES`] bytes each; the queue holds at most `queue_spans`
 //!   spans and drops (and counts) the oldest when it is full; a request body
 //!   is cut to `max_body_bytes` worth of spans.
-//! * **Redacted.** Every string that leaves passes the caller's redactor.
-//!   Attribute keys are an allow-list shape (`modbit.*`, `gen_ai.*`,
-//!   `service.*`); the Core only ever offers ids, enums, counts, durations
-//!   and costs — never a prompt, a file body, a tool argument or a path.
+//! * **Allow-listed.** [`ATTRIBUTES`] names every attribute key that may leave
+//!   and the kind of value it may hold. A key that is not on it is dropped;
+//!   a number key holding text, or a word key holding anything but one word
+//!   (an id, an enum, a name: no whitespace), leaves as [`WITHHELD`]. A
+//!   prompt, a file body or a tool argument has no key to travel under.
+//! * **Redacted.** Every string that leaves also passes the caller's redactor.
 //! * **Never blocking.** The exporter runs on a task of its own with hard
 //!   timeouts; a slow, absent or failing collector costs the run nothing and
 //!   every loss is counted, not hidden.
@@ -97,8 +99,11 @@ pub struct Span {
 /// How a metric's points add up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MetricKind {
-    /// A monotonic cumulative sum (tokens, cost).
+    /// A monotonic cumulative sum (tokens, runs).
     Sum,
+    /// A cumulative sum that can go down (a cost whose reservation is later
+    /// settled for less).
+    UpDownSum,
     /// A value at a moment (latency, queue depth).
     Gauge,
 }
@@ -140,51 +145,131 @@ pub fn bounded(s: &str, max: usize) -> String {
     s[..end].to_owned()
 }
 
+/// What kind of value an allow-listed attribute holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// One word: an id, an enum value, a registered name.
+    Word,
+    /// A count, a duration, an amount.
+    Number,
+    /// True or false.
+    Flag,
+}
+
+/// What a value that does not have its key's shape is replaced with.
+pub const WITHHELD: &str = "[withheld]";
+
+/// Every attribute that may leave, and the shape of its value. Adding a key
+/// here is the act that lets a value out of the Core: ids, enums, counts,
+/// durations and costs only.
+pub const ATTRIBUTES: &[(&str, Shape)] = &[
+    ("gen_ai.request.model", Shape::Word),
+    ("gen_ai.usage.input_tokens", Shape::Number),
+    ("gen_ai.usage.output_tokens", Shape::Number),
+    ("modbit.authorization.epoch", Shape::Number),
+    ("modbit.compaction.duration_ms", Shape::Number),
+    ("modbit.compaction.epoch", Shape::Number),
+    ("modbit.compaction.fallback_reason", Shape::Word),
+    ("modbit.compaction.id", Shape::Word),
+    ("modbit.compaction.mode", Shape::Word),
+    ("modbit.compaction.outcome", Shape::Word),
+    ("modbit.compaction.projection_tokens", Shape::Number),
+    ("modbit.compaction.rejection", Shape::Word),
+    ("modbit.compaction.source_entries", Shape::Number),
+    ("modbit.compaction.summarizer_calls", Shape::Number),
+    ("modbit.compaction.summarizer_cost_minor", Shape::Number),
+    ("modbit.compaction.summarizer_unmetered", Shape::Flag),
+    ("modbit.compaction.summary_source", Shape::Word),
+    ("modbit.compaction.tokens_after", Shape::Number),
+    ("modbit.compaction.tokens_before", Shape::Number),
+    ("modbit.core.boot_generation", Shape::Number),
+    ("modbit.cost.children_minor", Shape::Number),
+    ("modbit.cost.complete", Shape::Flag),
+    ("modbit.cost.currency", Shape::Word),
+    ("modbit.cost.held_minor", Shape::Number),
+    ("modbit.cost.minor", Shape::Number),
+    ("modbit.cost.subtree_minor", Shape::Number),
+    ("modbit.cost.unpriced_calls", Shape::Number),
+    ("modbit.endpoint", Shape::Word),
+    ("modbit.model.latency_ms", Shape::Number),
+    ("modbit.model.outcome", Shape::Word),
+    ("modbit.model.request_ordinal", Shape::Number),
+    ("modbit.review", Shape::Flag),
+    ("modbit.run.id", Shape::Word),
+    ("modbit.run.state", Shape::Word),
+    ("modbit.subagent", Shape::Flag),
+    ("modbit.subagent.mode", Shape::Word),
+    ("modbit.subagent.status", Shape::Word),
+    ("modbit.subagent.task", Shape::Word),
+    ("modbit.task.id", Shape::Word),
+    ("modbit.task.state", Shape::Word),
+    ("modbit.token.type", Shape::Word),
+    ("modbit.tokens.cache_write", Shape::Number),
+    ("modbit.tokens.cached", Shape::Number),
+    ("modbit.tool.effect_class", Shape::Word),
+    ("modbit.tool.failure_code", Shape::Word),
+    ("modbit.tool.name", Shape::Word),
+    ("modbit.tool.outcome", Shape::Word),
+    ("modbit.turn.ordinal", Shape::Number),
+    ("modbit.turn.outcome", Shape::Word),
+    ("modbit.turns", Shape::Number),
+    ("modbit.usage.reported", Shape::Flag),
+    ("modbit.verification.checks", Shape::Number),
+    ("modbit.verification.stage", Shape::Word),
+    ("modbit.verification.status", Shape::Word),
+    ("modbit.verified", Shape::Flag),
+];
+
+/// The shape of `key`'s value, when `key` may leave at all.
+#[must_use]
+pub fn shape_of(key: &str) -> Option<Shape> {
+    ATTRIBUTES.iter().find(|(k, _)| *k == key).map(|(_, s)| *s)
+}
+
 /// Whether `key` is an attribute key this exporter will send.
 #[must_use]
 pub fn key_allowed(key: &str) -> bool {
-    let shaped = !key.is_empty()
-        && key.len() <= MAX_NAME_BYTES
-        && key
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_'));
-    shaped
-        && ["modbit.", "gen_ai.", "service.", "telemetry.", "http."]
-            .iter()
-            .any(|p| key.starts_with(p))
+    shape_of(key).is_some()
 }
 
-fn attr_json(key: &str, v: &Attr, redact: &dyn Fn(&str) -> String) -> Value {
-    let value = match v {
-        Attr::Str(s) => json!({"stringValue": bounded(&redact(s), MAX_VALUE_BYTES)}),
-        Attr::Int(i) => json!({"intValue": i.to_string()}),
-        Attr::Double(d) if d.is_finite() => json!({"doubleValue": d}),
-        Attr::Double(_) => json!({"stringValue": "NaN"}),
-        Attr::Bool(b) => json!({"boolValue": b}),
+/// One word of printable ASCII (the redactor's own mark included).
+fn is_word(s: &str) -> bool {
+    s.chars().all(|c| c.is_ascii_graphic())
+}
+
+fn attr_json(key: &str, v: &Attr, redact: &dyn Fn(&str) -> String) -> Option<Value> {
+    let value = match (shape_of(key)?, v) {
+        (Shape::Word, Attr::Str(s)) => {
+            let clean = redact(s);
+            let clean = if is_word(&clean) { &clean } else { WITHHELD };
+            json!({"stringValue": bounded(clean, MAX_VALUE_BYTES)})
+        }
+        (Shape::Number, Attr::Int(i)) => json!({"intValue": i.to_string()}),
+        (Shape::Number, Attr::Double(d)) if d.is_finite() => json!({"doubleValue": d}),
+        (Shape::Flag, Attr::Bool(b)) => json!({"boolValue": b}),
+        _ => json!({"stringValue": WITHHELD}),
     };
-    json!({"key": key, "value": value})
+    Some(json!({"key": key, "value": value}))
 }
 
 fn attrs_json(attrs: &[(String, Attr)], redact: &dyn Fn(&str) -> String) -> Vec<Value> {
     attrs
         .iter()
-        .filter(|(k, _)| key_allowed(k))
+        .filter_map(|(k, v)| attr_json(k, v, redact))
         .take(MAX_ATTRS)
-        .map(|(k, v)| attr_json(k, v, redact))
         .collect()
 }
 
-fn resource_json(service_name: &str, extra: &[(String, Attr)]) -> Value {
+fn resource_json(
+    service_name: &str,
+    extra: &[(String, Attr)],
+    redact: &dyn Fn(&str) -> String,
+) -> Value {
     let mut attrs = vec![
         json!({"key": "service.name", "value": {"stringValue": service_name}}),
         json!({"key": "telemetry.sdk.name", "value": {"stringValue": "modbit"}}),
     ];
-    attrs.extend(
-        extra
-            .iter()
-            .filter(|(k, _)| key_allowed(k))
-            .map(|(k, v)| attr_json(k, v, &|s: &str| s.to_owned())),
-    );
+    attrs.extend(attrs_json(extra, redact));
     json!({"attributes": attrs})
 }
 
@@ -215,7 +300,7 @@ pub fn encode_traces(
 ) -> Vec<u8> {
     let body = json!({
         "resourceSpans": [{
-            "resource": resource_json(service_name, resource),
+            "resource": resource_json(service_name, resource, redact),
             "scopeSpans": [{
                 "scope": {"name": "modbit", "version": "1"},
                 "spans": spans.iter().map(|s| span_json(s, redact)).collect::<Vec<_>>(),
@@ -225,12 +310,14 @@ pub fn encode_traces(
     serde_json::to_vec(&body).unwrap_or_default()
 }
 
-/// The OTLP/HTTP JSON body of a metrics export.
+/// The OTLP/HTTP JSON body of a metrics export; sums accumulate from
+/// `start_ns`.
 #[must_use]
 pub fn encode_metrics(
     service_name: &str,
     resource: &[(String, Attr)],
     metrics: &[Metric],
+    start_ns: u64,
     now_ns: u64,
     redact: &dyn Fn(&str) -> String,
 ) -> Vec<u8> {
@@ -243,6 +330,11 @@ pub fn encode_metrics(
                     "attributes": attrs_json(&p.attrs, redact),
                     "timeUnixNano": now_ns.to_string(),
                 });
+                if m.kind != MetricKind::Gauge {
+                    // Since when the sum accumulates: what tells a receiver
+                    // that a restarted Core's counters began again.
+                    v["startTimeUnixNano"] = json!(start_ns.min(now_ns).to_string());
+                }
                 if p.integral {
                     // OTLP JSON carries 64-bit integers as strings.
                     v["asInt"] = json!((p.value as i64).to_string());
@@ -257,11 +349,11 @@ pub fn encode_metrics(
             "unit": m.unit,
         });
         match m.kind {
-            MetricKind::Sum => {
+            MetricKind::Sum | MetricKind::UpDownSum => {
                 out["sum"] = json!({
                     // CUMULATIVE
                     "aggregationTemporality": 2,
-                    "isMonotonic": true,
+                    "isMonotonic": m.kind == MetricKind::Sum,
                     "dataPoints": points,
                 });
             }
@@ -271,7 +363,7 @@ pub fn encode_metrics(
     };
     let body = json!({
         "resourceMetrics": [{
-            "resource": resource_json(service_name, resource),
+            "resource": resource_json(service_name, resource, redact),
             "scopeMetrics": [{
                 "scope": {"name": "modbit", "version": "1"},
                 "metrics": metrics.iter().map(metric_json).collect::<Vec<_>>(),
@@ -291,9 +383,11 @@ pub struct ExportStats {
     pub spans_queued: u64,
     /// Spans the collector accepted.
     pub spans_sent: u64,
-    /// Spans dropped because the queue was full.
+    /// Spans dropped because the queue was full, or a run had more of them
+    /// than it may contribute.
     pub spans_dropped_overflow: u64,
-    /// Spans dropped after their attempts failed.
+    /// Spans dropped after their attempts failed, or that the collector
+    /// itself refused in a partial success.
     pub spans_lost: u64,
     /// Requests the collector accepted.
     pub requests_ok: u64,
@@ -309,7 +403,9 @@ pub struct ExportStats {
     pub last_success_ms: i64,
     /// When the last attempt was made (ms since epoch, 0 = never).
     pub last_attempt_ms: i64,
-    /// Spans waiting now.
+    /// Spans not settled yet: waiting, being retried or in a request now.
+    /// `spans_queued = spans_sent + spans_lost + spans_dropped_overflow +
+    /// queue_depth`, always.
     pub queue_depth: u64,
 }
 
@@ -318,13 +414,20 @@ struct Pending {
     attempts: u32,
 }
 
-/// The bounded queue between the Core's span builder and the sender.
+#[derive(Default)]
+struct Queued {
+    spans: VecDeque<Span>,
+    retry: Vec<Pending>,
+    metrics: Vec<Metric>,
+    stats: ExportStats,
+}
+
+/// The bounded queue between the Core's span builder and the sender. One
+/// lock holds the spans and their counters, so a reader never sees a span
+/// that is nowhere.
 pub struct ExportQueue {
     cap: usize,
-    spans: Mutex<VecDeque<Span>>,
-    retry: Mutex<Vec<Pending>>,
-    metrics: Mutex<Vec<Metric>>,
-    stats: Mutex<ExportStats>,
+    inner: Mutex<Queued>,
 }
 
 impl ExportQueue {
@@ -333,74 +436,97 @@ impl ExportQueue {
     pub fn new(cap: usize) -> Arc<Self> {
         Arc::new(Self {
             cap: cap.max(1),
-            spans: Mutex::new(VecDeque::new()),
-            retry: Mutex::new(Vec::new()),
-            metrics: Mutex::new(Vec::new()),
-            stats: Mutex::new(ExportStats::default()),
+            inner: Mutex::new(Queued::default()),
         })
     }
 
-    fn stats_mut(&self) -> std::sync::MutexGuard<'_, ExportStats> {
-        self.stats.lock().unwrap_or_else(|e| e.into_inner())
+    fn inner(&self) -> std::sync::MutexGuard<'_, Queued> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Queue spans; when the queue is full the oldest are dropped and counted.
     pub fn push(&self, spans: Vec<Span>) {
-        let n = spans.len() as u64;
-        let mut q = self.spans.lock().unwrap_or_else(|e| e.into_inner());
-        let mut dropped = 0u64;
+        let mut q = self.inner();
         for s in spans {
-            if q.len() >= self.cap {
-                q.pop_front();
-                dropped += 1;
+            q.stats.spans_queued += 1;
+            q.stats.queue_depth += 1;
+            if q.spans.len() >= self.cap {
+                q.spans.pop_front();
+                q.stats.spans_dropped_overflow += 1;
+                q.stats.queue_depth -= 1;
             }
-            q.push_back(s);
+            q.spans.push_back(s);
         }
-        let depth = q.len() as u64;
-        drop(q);
-        let mut st = self.stats_mut();
-        st.spans_queued += n;
-        st.spans_dropped_overflow += dropped;
-        st.queue_depth = depth;
+    }
+
+    /// Count `n` spans a run had beyond what it may contribute: they were
+    /// never queued, and they are a loss like any other.
+    pub fn note_cut(&self, n: u64) {
+        let mut q = self.inner();
+        q.stats.spans_queued += n;
+        q.stats.spans_dropped_overflow += n;
     }
 
     /// Replace the metrics the next metrics export carries.
     pub fn set_metrics(&self, metrics: Vec<Metric>) {
-        *self.metrics.lock().unwrap_or_else(|e| e.into_inner()) = metrics;
+        self.inner().metrics = metrics;
     }
 
     /// A copy of the counters.
     #[must_use]
     pub fn stats(&self) -> ExportStats {
-        let mut s = self.stats_mut().clone();
-        s.queue_depth = self.spans.lock().unwrap_or_else(|e| e.into_inner()).len() as u64
-            + self
-                .retry
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .iter()
-                .map(|p| p.spans.len() as u64)
-                .sum::<u64>();
-        s
+        self.inner().stats.clone()
     }
 
     fn take_batch(&self, max: usize) -> Option<Pending> {
+        let mut q = self.inner();
         // Spans that failed before go first.
-        {
-            let mut r = self.retry.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(p) = r.pop() {
-                return Some(p);
-            }
+        if let Some(p) = q.retry.pop() {
+            return Some(p);
         }
-        let mut q = self.spans.lock().unwrap_or_else(|e| e.into_inner());
-        if q.is_empty() {
+        if q.spans.is_empty() {
             return None;
         }
-        let n = q.len().min(max.max(1));
+        let n = q.spans.len().min(max.max(1));
         Some(Pending {
-            spans: q.drain(..n).collect(),
+            spans: q.spans.drain(..n).collect(),
             attempts: 0,
         })
+    }
+
+    fn put_back(&self, batch: Pending) {
+        self.inner().retry.push(batch);
+    }
+
+    /// The collector took `n` spans and refused `rejected` of them.
+    fn delivered(&self, n: u64, rejected: u64) {
+        let rejected = rejected.min(n);
+        let mut q = self.inner();
+        q.stats.requests_ok += 1;
+        q.stats.spans_sent += n - rejected;
+        q.stats.spans_lost += rejected;
+        q.stats.queue_depth = q.stats.queue_depth.saturating_sub(n);
+        q.stats.last_success_ms = now_ms();
+        q.stats.last_error = if rejected > 0 {
+            format!("the collector refused {rejected} span(s) of a request it accepted")
+        } else {
+            String::new()
+        };
+    }
+
+    /// A request failed: its batch is retried, or lost after `max_attempts`.
+    fn failed(&self, mut batch: Pending, error: String, max_attempts: u32) {
+        batch.attempts += 1;
+        let mut q = self.inner();
+        q.stats.requests_failed += 1;
+        q.stats.last_error = error;
+        if batch.attempts >= max_attempts {
+            let n = batch.spans.len() as u64;
+            q.stats.spans_lost += n;
+            q.stats.queue_depth = q.stats.queue_depth.saturating_sub(n);
+        } else {
+            q.retry.push(batch);
+        }
     }
 }
 
@@ -444,8 +570,10 @@ impl OtlpConfig {
 }
 
 /// Extra request headers, computed at each send so a rotated or revoked
-/// credential applies to the next request. Values are never logged.
-pub type Headers = Arc<dyn Fn() -> Vec<(String, String)> + Send + Sync>;
+/// credential applies to the next request. Values are never logged. An error
+/// (a configured header has no value to send) fails the request: nothing goes
+/// out without the credential the policy asked for.
+pub type Headers = Arc<dyn Fn() -> Result<Vec<(String, String)>, String> + Send + Sync>;
 
 /// Redacts a string before it leaves.
 pub type Redact = Arc<dyn Fn(&str) -> String + Send + Sync>;
@@ -465,26 +593,49 @@ fn now_ns() -> u64 {
         .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
 }
 
-/// POST `body` to `url`; the error is already redacted and bounded.
+/// Most bytes of a collector's answer that are read.
+const MAX_ANSWER_BYTES: usize = 16 * 1024;
+
+/// How many spans an accepted request's answer says were refused (OTLP
+/// `partialSuccess.rejectedSpans`, an int64: a string, or a number from a
+/// lenient collector).
+fn rejected_spans(answer: &[u8]) -> u64 {
+    let v: Value = serde_json::from_slice(answer).unwrap_or_default();
+    let n = &v["partialSuccess"]["rejectedSpans"];
+    n.as_u64()
+        .or_else(|| n.as_str()?.parse().ok())
+        .unwrap_or_default()
+}
+
+/// POST `body` to `url`; returns the (bounded) answer. The error is already
+/// redacted and bounded.
 async fn post(
     client: &reqwest::Client,
     url: &str,
     body: Vec<u8>,
-    headers: &[(String, String)],
+    headers: &Result<Vec<(String, String)>, String>,
     redact: &(dyn Fn(&str) -> String + Send + Sync),
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let mut req = client
         .post(url)
         .header("content-type", "application/json")
         .body(body);
-    for (k, v) in headers {
+    for (k, v) in headers.as_ref().map_err(Clone::clone)? {
         req = req.header(k.as_str(), v.as_str());
     }
-    match req.send().await {
-        Ok(r) if r.status().is_success() => Ok(()),
-        Ok(r) => Err(format!("collector answered HTTP {}", r.status().as_u16())),
-        Err(e) => Err(bounded(&redact(&e.without_url().to_string()), 200)),
+    let mut r = match req.send().await {
+        Ok(r) if r.status().is_success() => r,
+        Ok(r) => return Err(format!("collector answered HTTP {}", r.status().as_u16())),
+        Err(e) => return Err(bounded(&redact(&e.without_url().to_string()), 200)),
+    };
+    let mut answer = Vec::new();
+    while let Ok(Some(chunk)) = r.chunk().await {
+        if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
+            break;
+        }
+        answer.extend_from_slice(&chunk);
     }
+    Ok(answer)
 }
 
 /// Run the sender until the process ends: each tick it ships one batch of
@@ -505,10 +656,11 @@ pub async fn run_sender(
     {
         Ok(c) => c,
         Err(e) => {
-            queue.stats_mut().last_error = format!("exporter not started: {e}");
+            queue.inner().stats.last_error = format!("exporter not started: {e}");
             return;
         }
     };
+    let started_ns = now_ns();
     let base = cfg.endpoint.trim_end_matches('/').to_owned();
     let mut backoff = 0u32;
     loop {
@@ -521,65 +673,38 @@ pub async fn run_sender(
         let hdrs = headers();
         let mut failed = false;
         if let Some(mut batch) = queue.take_batch(cfg.batch_spans) {
-            let mut spans = std::mem::take(&mut batch.spans);
             // Cut the batch to the body cap; the rest waits for the next tick.
-            let mut body = encode_traces(&cfg.service_name, &cfg.resource, &spans, &*redact);
-            while body.len() > cfg.max_body_bytes && spans.len() > 1 {
-                let keep = spans.len() / 2;
-                let rest = spans.split_off(keep);
-                queue
-                    .retry
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(Pending {
-                        spans: rest,
-                        attempts: batch.attempts,
-                    });
-                body = encode_traces(&cfg.service_name, &cfg.resource, &spans, &*redact);
+            let mut body = encode_traces(&cfg.service_name, &cfg.resource, &batch.spans, &*redact);
+            while body.len() > cfg.max_body_bytes && batch.spans.len() > 1 {
+                let rest = batch.spans.split_off(batch.spans.len() / 2);
+                queue.put_back(Pending {
+                    spans: rest,
+                    attempts: batch.attempts,
+                });
+                body = encode_traces(&cfg.service_name, &cfg.resource, &batch.spans, &*redact);
             }
-            queue.stats_mut().last_attempt_ms = now_ms();
+            queue.inner().stats.last_attempt_ms = now_ms();
             match post(&client, &format!("{base}/v1/traces"), body, &hdrs, &*redact).await {
-                Ok(()) => {
-                    let mut st = queue.stats_mut();
-                    st.requests_ok += 1;
-                    st.spans_sent += spans.len() as u64;
-                    st.last_success_ms = now_ms();
-                    st.last_error.clear();
+                Ok(answer) => {
+                    queue.delivered(batch.spans.len() as u64, rejected_spans(&answer));
                 }
                 Err(e) => {
                     failed = true;
-                    let mut st = queue.stats_mut();
-                    st.requests_failed += 1;
-                    st.last_error = e;
-                    drop(st);
-                    batch.attempts += 1;
-                    if batch.attempts >= cfg.max_attempts {
-                        queue.stats_mut().spans_lost += spans.len() as u64;
-                    } else {
-                        batch.spans = spans;
-                        queue
-                            .retry
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(batch);
-                    }
+                    queue.failed(batch, e, cfg.max_attempts);
                 }
             }
         }
-        let metrics = queue
-            .metrics
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let metrics = queue.inner().metrics.clone();
         if !metrics.is_empty() && !failed {
             let body = encode_metrics(
                 &cfg.service_name,
                 &cfg.resource,
                 &metrics,
+                started_ns,
                 now_ns(),
                 &*redact,
             );
-            queue.stats_mut().last_attempt_ms = now_ms();
+            queue.inner().stats.last_attempt_ms = now_ms();
             match post(
                 &client,
                 &format!("{base}/v1/metrics"),
@@ -589,16 +714,16 @@ pub async fn run_sender(
             )
             .await
             {
-                Ok(()) => {
-                    let mut st = queue.stats_mut();
-                    st.metric_exports_ok += 1;
-                    st.last_success_ms = now_ms();
+                Ok(_) => {
+                    let mut q = queue.inner();
+                    q.stats.metric_exports_ok += 1;
+                    q.stats.last_success_ms = now_ms();
                 }
                 Err(e) => {
                     failed = true;
-                    let mut st = queue.stats_mut();
-                    st.metric_exports_failed += 1;
-                    st.last_error = e;
+                    let mut q = queue.inner();
+                    q.stats.metric_exports_failed += 1;
+                    q.stats.last_error = e;
                 }
             }
         }
@@ -629,7 +754,7 @@ mod tests {
             "modbit.run",
             vec![
                 ("modbit.cost.minor".into(), Attr::Int(42)),
-                ("modbit.state".into(), Attr::Str("done".into())),
+                ("modbit.run.state".into(), Attr::Str("done".into())),
             ],
         );
         let body = encode_traces("modbit-core", &[], &[s], &|x: &str| x.to_owned());
@@ -650,23 +775,35 @@ mod tests {
         let long = "x".repeat(10_000);
         let mut attrs: Vec<(String, Attr)> = vec![
             (
-                "modbit.note".into(),
-                Attr::Str(format!("key {secret} here")),
+                "modbit.tool.name".into(),
+                Attr::Str(format!("key:{secret}:here")),
             ),
-            ("modbit.long".into(), Attr::Str(long)),
-            // Not in the allow-list shape: dropped, whatever it holds.
+            ("modbit.run.id".into(), Attr::Str(long)),
+            // Text under a key for one word, and under a key for a number.
+            (
+                "modbit.run.state".into(),
+                Attr::Str("the whole prompt".into()),
+            ),
+            (
+                "modbit.cost.minor".into(),
+                Attr::Str("the-whole-prompt".into()),
+            ),
+            // Not on the allow-list: dropped, whatever it holds.
             ("prompt".into(), Attr::Str("the whole prompt".into())),
+            ("modbit.prompt".into(), Attr::Str("the-whole-prompt".into())),
+            ("gen_ai.prompt".into(), Attr::Str("the-whole-prompt".into())),
             ("Modbit.Upper".into(), Attr::Str("x".into())),
             ("other.thing".into(), Attr::Str("x".into())),
         ];
         for i in 0..100 {
-            attrs.push((format!("modbit.n{i}"), Attr::Int(i)));
+            attrs.push(("modbit.turns".into(), Attr::Int(i)));
         }
         let redact = |s: &str| s.replace(secret, "[REDACTED]");
         let body = encode_traces("svc", &[], &[span("n", attrs)], &redact);
         let text = String::from_utf8(body.clone()).unwrap();
         assert!(!text.contains(secret));
         assert!(!text.contains("the whole prompt"));
+        assert!(!text.contains("the-whole-prompt"));
         let v: Value = serde_json::from_slice(&body).unwrap();
         let out = v["resourceSpans"][0]["scopeSpans"][0]["spans"][0]["attributes"]
             .as_array()
@@ -683,6 +820,9 @@ mod tests {
             "values are bounded"
         );
         assert!(out.iter().all(|a| a["key"] != "prompt"));
+        assert_eq!(out[2]["value"]["stringValue"], WITHHELD);
+        assert_eq!(out[3]["value"]["stringValue"], WITHHELD);
+        assert_eq!(out[4]["key"], "modbit.turns");
     }
 
     #[test]
@@ -709,11 +849,12 @@ mod tests {
                 }],
             },
         ];
-        let body = encode_metrics("svc", &[], &m, 7, &|s: &str| s.to_owned());
+        let body = encode_metrics("svc", &[], &m, 5, 7, &|s: &str| s.to_owned());
         let v: Value = serde_json::from_slice(&body).unwrap();
         let ms = &v["resourceMetrics"][0]["scopeMetrics"][0]["metrics"];
         assert_eq!(ms[0]["sum"]["isMonotonic"], true);
         assert_eq!(ms[0]["sum"]["dataPoints"][0]["asInt"], "1200");
+        assert_eq!(ms[0]["sum"]["dataPoints"][0]["startTimeUnixNano"], "5");
         assert_eq!(ms[1]["gauge"]["dataPoints"][0]["asDouble"], 0.5);
     }
 
@@ -734,8 +875,54 @@ mod tests {
         assert!(key_allowed("modbit.cost.minor"));
         assert!(key_allowed("gen_ai.usage.input_tokens"));
         assert!(!key_allowed("prompt"));
+        assert!(!key_allowed("modbit.prompt"));
+        assert!(!key_allowed("gen_ai.prompt"));
         assert!(!key_allowed("modbit.Bad"));
         assert!(!key_allowed("modbit. space"));
         assert!(!key_allowed(""));
+    }
+
+    #[test]
+    fn every_span_is_sent_lost_dropped_or_still_held() {
+        let whole = |q: &ExportQueue| {
+            let s = q.stats();
+            assert_eq!(
+                s.spans_queued,
+                s.spans_sent + s.spans_lost + s.spans_dropped_overflow + s.queue_depth,
+                "{s:?}"
+            );
+            s
+        };
+        let q = ExportQueue::new(10);
+        q.push((0..12).map(|i| span(&format!("s{i}"), vec![])).collect());
+        q.note_cut(3);
+        assert_eq!(whole(&q).spans_dropped_overflow, 5);
+        let b = q.take_batch(4).unwrap();
+        // In a request now: still counted as held.
+        assert_eq!(whole(&q).queue_depth, 10);
+        q.delivered(b.spans.len() as u64, 1);
+        let s = whole(&q);
+        assert_eq!((s.spans_sent, s.spans_lost, s.queue_depth), (3, 1, 6));
+        for _ in 0..2 {
+            let b = q.take_batch(100).unwrap();
+            q.failed(b, "refused".into(), 2);
+        }
+        let s = whole(&q);
+        assert_eq!((s.spans_lost, s.queue_depth), (7, 0));
+        assert!(q.take_batch(1).is_none());
+    }
+
+    #[test]
+    fn a_partial_success_is_read_as_a_string_or_a_number() {
+        assert_eq!(
+            rejected_spans(br#"{"partialSuccess":{"rejectedSpans":"3"}}"#),
+            3
+        );
+        assert_eq!(
+            rejected_spans(br#"{"partialSuccess":{"rejectedSpans":4}}"#),
+            4
+        );
+        assert_eq!(rejected_spans(b"{}"), 0);
+        assert_eq!(rejected_spans(b"not json"), 0);
     }
 }
