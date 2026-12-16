@@ -56,6 +56,20 @@ Finding numbers as reviewed. Seen failing on the reviewed source first (`review-
 
 Other readers of `RequestOutcomeRecorded`, checked for the new record: `accounting::latest_recorded` (shows the record of the cancel, as after a loop's cancel) and `statistics::request_samples` (a killed, then cancelled request is now a sample, as one cancelled in its loop already was). Nothing else reads the event.
 
+## Second review (2026-12-16): no blocker, 7 minor items
+
+Tests seen failing first: `second-review-tests-on-the-reviewed-source.txt`. Mutations: round 4 (P1 to P12, N12 again).
+
+| # | Was | Now |
+|---|---|---|
+| 1 | A place kept for another, longer log kept its off periods, and withheld the new log's requests until it passed the old offset | A place beyond the log, or kept by a boot the log has not reached, is another log's: its periods go with it, and all of the log as found is one off period |
+| 2 | `count_tasks` walked the session's events for every open task at every scan, store held | A yes is kept; after a no, only what was recorded since is walked. The first scan still walks once per open task (210 ms for 20 tasks behind 50,000 events, dev build) |
+| 3 | A failed write of the place stayed a fault until the next span delivery | It is a fault of its own, ended by the next write that succeeds; a start's failed first write is tried again |
+| 4 | `cancel_without_loop` named the oldest open run in the record | The newest. No path is known that leaves two open runs |
+| 5 | A start that opened an off period, a boot that died early included, said nothing | It says so, with the log offsets, on stderr and in the `telemetry` detail. While fixing it: a start whose previous process left `telemetry` `OK` was not observed until a run was delivered; metrics a collector takes now count as an observation |
+| 6 | No test had only a subagent or only a review in the off period | Unit test on the real store, both cases, asked for each part of the request. The code was right |
+| 7 | A joined doc line | Wrapped |
+
 No new dependency, scheduler, store or policy engine. `tools/architecture-lint/rules.toml` is unchanged.
 
 ## Proof
@@ -64,6 +78,7 @@ Real: `modbit-core` and its socket, SQLite store, child tasks in real worktrees,
 
 | Clause | Test (`qual_px_139_...`) |
 |---|---|
+| The OpenTelemetry project's own collector decodes the trace, links, costs and metrics, and no planted text (ignored; `otelcol-config.yaml`) | `the_opentelemetry_projects_collector_reads_the_same_trace_and_costs` |
 | One trace, parent-child links, each span's cost; parent = own + children; equal to the EPR record | `a_parent_with_two_children_exports_one_trace_with_the_accounting_costs` |
 | Links hold when the parent is cancelled or fails before its child | `a_cancelled_parent_leaves_no_orphan_spans`, `a_child_that_outlives_its_parents_run_still_has_a_parent_span` |
 | Planted secret in the goal, a file body, a tool name, the provider key and the exporter's header; prompt text | the first test |
@@ -78,6 +93,7 @@ Real: `modbit-core` and its socket, SQLite store, child tasks in real worktrees,
 | On, off, on, on: nothing of the off period leaves, resumed runs and the undelivered backlog included | `what_was_recorded_while_the_device_said_off_never_leaves`, `what_was_recorded_while_the_host_was_not_admitted_never_leaves` |
 | Only the device's proxy; no credential in the clear or in the health file | `only_the_devices_proxy_carries_telemetry`, `a_collector_credential_is_neither_sent_in_the_clear_nor_repeated` |
 | Two Cores, two tenants: an imported run stays, a handed-off one leaves with this Core's part alone | `another_tenants_imported_run_is_not_exported` |
+| The place: another log's, not writable for a while, lost to a start that died early | `an_off_period_of_a_log_that_is_gone_withholds_nothing`, `a_place_that_is_kept_again_is_no_longer_a_fault`, `a_start_that_died_before_its_exporter_began_is_said` |
 | Unreadable answer, recovered metrics, damaged position | `a_long_or_broken_answer_hides_no_refused_span`, `a_recovered_metrics_export_is_not_reported_as_a_fault`, `a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on` |
 
 Mutation checks: `mutation-check-2026-12-16.txt`. Exporting the goal text fails the planted-secret test (M1, M1c). Without an allow-list entry the key is dropped and nothing leaves (M1b, survives by design).
@@ -86,13 +102,15 @@ Local gates: `local-gates-2026-12-16.txt`.
 
 ## Remaining gaps
 
-- **The OpenTelemetry project's `otelcol` was not run.** It is not on this machine, the Docker daemon was not running, and nothing was downloaded. QUAL-PX-139 says "a real local OpenTelemetry collector". The collector here is a real process, but its decoder is this repository's own reading of the specification, so interoperability is unproven.
+- The OpenTelemetry project's collector (`otelcol-contrib` 0.166.0, from a container image already on this machine) was run for the parent with two children only, by an ignored test that no CI job starts. The collector faults, the off periods and the partial success were run against this repository's own collector process.
 - Not run on Linux or Windows. `px_139_otel.rs` is `cfg(unix)`, as it was, so Windows compiles the code and runs only the unit tests.
 - The policy is read at Core start. Setting device telemetry to `off` while a Core runs does not stop its export until it restarts.
 - A suspended run exports only once it is resumed and ends. A later invoice corrects the metric, not a span already sent.
 - Metrics gathered but not delivered before a kill are not replayed (spans are).
 - Context-specialist and compaction-summarizer calls are not attempts in the EPR-010 record, so they are in no run, turn or cost metric; a compaction span carries its own summarizer cost.
 - An imported event of the same tenant cannot be told from this Core's own. If the Core that recorded it had telemetry off, the importing Core still exports it under its own policy; if both export, metrics count twice. Telling them apart needs an import marker in the event store, which is not this row's.
-- A request with any part in an off period is withheld whole, so a long request resumed after one is missing from telemetry, uncounted. The same holds for a boot that failed before the exporter started, and for the first start after an upgrade from a Core that kept no boot generation.
+- A request with any part in an off period is withheld whole, so a long request resumed after one is missing from telemetry. That an off period was opened is said; how many requests it withholds is not counted. The same holds for a boot that failed before the exporter started, and for the first start after an upgrade from a Core that kept no boot generation.
 - An `https` endpoint through the device's proxy (a CONNECT tunnel) was not exercised; a plain `http` one was. That a power loss leaves the old or the new position is by construction (`sync_all` before the rename), not simulated. The 1,024-span cut is a unit test, not run end to end.
-- Spans are built under the Core's store lock, like the record itself. A very long session's effect on other tasks was not measured.
+- Spans are built under the Core's store lock, like the record itself, and so are the first look at each open task and the check of a request against the off periods. All three walk the session's events; only the second was measured (above). `events` has no index by task.
+- Another log is recognised by its length or its boot generation. A replaced store that is longer than the old place and has been opened more often than the old one is not; what it holds before that place is then taken as settled.
+- Landing with PX-220: that branch adds a field to `accounting::Pending`. Whichever lands second must set it where `runtime.rs::cancel_parts` builds one.

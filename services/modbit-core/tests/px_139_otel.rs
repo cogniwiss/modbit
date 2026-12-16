@@ -9,8 +9,9 @@
 //! strictly (`px_common/otlp_collector.rs`) and is killed with a signal, the
 //! priced model registry. Stand-ins: the model, a scripted OpenAI-compatible
 //! server; and, for the hang and off-by-default cases only, an in-process
-//! socket that records. The OpenTelemetry project's own `otelcol` is not run. Unix only (the child
-//! tasks run `sh`-free git worktrees but the suite shares the Unix harness).
+//! socket that records. The OpenTelemetry project's own `otelcol` is run by
+//! one ignored test, which needs it running. Unix only (the child tasks run
+//! `sh`-free git worktrees but the suite shares the Unix harness).
 #![cfg(unix)]
 
 #[path = "px_common/otlp_collector.rs"]
@@ -2595,5 +2596,149 @@ async fn qual_px_139_a_start_that_died_before_its_exporter_began_is_said() {
     let mut c = core.client().await;
     let (next, _) = quick_task(&mut c, &session, g, &root, 0x14).await;
     run_span(&collector, &next).await;
+    drop(repo);
+}
+
+/// The same against the OpenTelemetry project's own collector, which is not
+/// part of this repository: what it decoded and wrote out again is one trace
+/// with the parent-child links and the costs of the accounting record, the
+/// metrics too, and none of the planted text.
+///
+/// `MODBIT_TEST_OTELCOL` is the base URL of an `otelcol` with an OTLP/HTTP
+/// receiver, `MODBIT_TEST_OTELCOL_OUT` the file its `file` exporter writes
+/// traces and metrics to (empty before the test).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running otelcol: MODBIT_TEST_OTELCOL and MODBIT_TEST_OTELCOL_OUT"]
+async fn qual_px_139_the_opentelemetry_projects_collector_reads_the_same_trace_and_costs() {
+    let endpoint = std::env::var("MODBIT_TEST_OTELCOL").expect("MODBIT_TEST_OTELCOL");
+    let out = std::env::var("MODBIT_TEST_OTELCOL_OUT").expect("MODBIT_TEST_OTELCOL_OUT");
+    let written = || std::fs::read_to_string(&out).unwrap_or_default();
+    assert_eq!(written(), "", "the collector's file holds another run");
+    // Every `key` object under `outer`/`scope` of the lines written so far (the
+    // last line may be half written).
+    let read = |outer: &str, scope: &str, key: &str| -> Vec<Value> {
+        let list = |v: &Value, k: &str| v[k].as_array().cloned().unwrap_or_default();
+        written()
+            .lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .flat_map(|v| list(&v, outer))
+            .flat_map(|r| list(&r, scope))
+            .flat_map(|s| list(&s, key))
+            .map(|mut s| {
+                // Its way to write "no parent".
+                if s["parentSpanId"] == "" {
+                    s.as_object_mut().unwrap().remove("parentSpanId");
+                }
+                s
+            })
+            .collect()
+    };
+    let spans = || read("resourceSpans", "scopeSpans", "spans");
+    let runs = || -> Vec<Value> {
+        let mut all = spans();
+        all.retain(|s| s["name"] == "modbit.run");
+        all
+    };
+
+    let (keys, signed) = priced("registry-px139-otelcol");
+    let (repo, root) = plain_repo(&[
+        ("notes.md", &format!("notes {FILE_SECRET}\n")),
+        ("src/a/.keep", ""),
+        ("src/b/.keep", ""),
+    ]);
+    let spawn_child = |key: &str, dir: &str| json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": key, "objective": format!("create src/{dir}/{dir}.txt"), "write_scope": [format!("src/{dir}/")]}}]});
+    let wait_child = |key: &str| json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": key, "timeout_ms": 60000}}]});
+    let drop_child = |key: &str| json!({"calls": [{"name": "git.merge.abort", "args": {"child": key, "discard": true, "reason": "integration of the fixture"}}]});
+    let parent = vec![
+        plan_with_merge(),
+        spawn_child("k1", "a"),
+        spawn_child("k2", "b"),
+        wait_child("k1"),
+        wait_child("k2"),
+        json!({"calls": [{"name": "fs.read", "args": {"path": "notes.md"}}]}),
+        drop_child("k1"),
+        drop_child("k2"),
+        complete(),
+    ];
+    let (a, b) = (
+        child_script("src/a", "a.txt"),
+        child_script("src/b", "b.txt"),
+    );
+    let reply: Reply = Arc::new(move |body, results| {
+        let text = body["messages"].to_string();
+        let script = if text.contains("Task goal: create src/a/a.txt") {
+            &a
+        } else if text.contains("Task goal: create src/b/b.txt") {
+            &b
+        } else {
+            &parent
+        };
+        let done = || json!({"text": "nothing further"});
+        script.get(results).cloned().unwrap_or_else(done)
+    });
+    let (base, _seen) = scripted_model_fn(reply).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut extra = otlp_env(&endpoint);
+    extra.push(("MODBIT_REGISTRY_KEYS", keys.as_str()));
+    let core = spawn(dir.path(), &base, &extra);
+    let mut c = core.client().await;
+    activate_registry(&mut c, &signed).await;
+    let (session, g) = session_with_lease(&mut c, 0x31).await;
+    let _approver = spawn_approver(&core, &session, g).await;
+    let goal = format!("delegate two files and read the notes {GOAL_SECRET}");
+    let task = create_task(&mut c, &session, g, &root, 0x32, "local_trusted", &goal).await;
+    start_task_turns(&mut c, &task, g, 0x33, 40).await;
+    let st = wait_task(&mut c, &task, 180).await;
+    assert!(!st.loop_alive && st.state == "ReadyForReview", "{st:?}");
+
+    eventually(60, "three run spans in otelcol's file", || {
+        runs().len() >= 3
+    })
+    .await;
+    let (spans, runs) = (spans(), runs());
+    assert_eq!(runs.len(), 3, "{runs:#?}");
+    assert_linked(&spans);
+    assert!(spans.iter().all(|s| s["traceId"] == runs[0]["traceId"]));
+    let (kids, own): (Vec<&Value>, Vec<&Value>) = runs
+        .iter()
+        .partition(|s| s["parentSpanId"].as_str().is_some());
+    assert_eq!((own.len(), kids.len()), (1, 2), "{runs:#?}");
+    for kid in &kids {
+        let parent = spans.iter().find(|s| s["spanId"] == kid["parentSpanId"]);
+        assert_eq!(parent.unwrap()["name"], "modbit.subagent");
+    }
+    let rec = outcome(&mut c, &task).await;
+    let cost = |key: &str| rec["cost"][key].as_i64().unwrap();
+    assert!(cost("total_minor") > 0 && cost("children_minor") > 0);
+    let exported = |s: &Value| int(s, "modbit.cost.minor");
+    assert_eq!(exported(own[0]), cost("total_minor"));
+    assert_eq!(
+        kids.iter().map(|s| exported(s)).sum::<i64>(),
+        cost("children_minor")
+    );
+    assert_eq!(
+        int(own[0], "modbit.cost.subtree_minor"),
+        cost("total_minor") + cost("children_minor")
+    );
+
+    // The metrics it read: the whole subtree, each request once.
+    let metric_cost = || -> Option<i64> {
+        let all = read("resourceMetrics", "scopeMetrics", "metrics");
+        let last = all.iter().rfind(|m| m["name"] == "modbit.cost")?;
+        let v = &last["sum"]["dataPoints"][0];
+        let int = v["asInt"].as_str().and_then(|s| s.parse().ok());
+        int.or_else(|| v["asDouble"].as_f64().map(|f| f as i64))
+    };
+    eventually(30, "the cost in otelcol's file", || {
+        metric_cost() == Some(cost("subtree_minor"))
+    })
+    .await;
+    let all = written();
+    for planted in [GOAL_SECRET, FILE_SECRET, HEADER_SECRET, "create src/a"] {
+        assert!(!all.contains(planted), "{planted} reached otelcol");
+    }
+    let e = health(&core).await.export.unwrap();
+    assert_eq!((e.spans_lost, e.requests_failed), (0, 0), "{e:?}");
+    assert_eq!(e.last_error, "", "{e:?}");
     drop(repo);
 }
