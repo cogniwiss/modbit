@@ -1,0 +1,131 @@
+PX-144 mutation checks, 2026-12-16, macOS arm64, rustc 1.97.1, commit 953e0727. Each mutation was applied alone, run, then restored and the source touched.
+
+=== MUTATION: the kernel ignores the classifier's dependency_install flag
+    crates/policy/src/runmode.rs: '&& self.dependency_install' -> '&& false'
+$ cargo test --locked -p modbit-policy --test run_modes autonomous
+exit 101
+test autonomous_is_durable_and_approves_more_than_every_other_mode ... ok
+test autonomous_approves_a_manifest_install_and_nothing_else_that_always_asks ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+panicked at crates/policy/tests/run_modes.rs:523:18:
+ApprovalRequired { reason: "ExternalSideEffect effects require an approval bound to the intent (ALWAYS_ASK:NETWORK)", scope_json: "{\"ask_classes\":[\"NETWORK\"],\"ask_reason\":\"ALWAYS_ASK:NETWORK\",\"capabilities\":[\"shell.exec\"],\"contained\"
+$ cargo test --locked -p modbit-core --test run_control qual_px_144_autonomous
+exit 101
+test qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_the_rest_gated ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 2.28s
+panicked at services/modbit-core/tests/run_control.rs:2381:5:
+a manifest install does not ask: [ApprovalView { approval_id: Some(Id { value: [1, 162, 126, 8, 27, 70, 122, 80, 156, 204, 79, 43, 28, 127, 23, 180] }), task_id: Some(Id { value: [17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17, 17
+$ cargo test --locked -p modbit-core --test px_144_run_modes autonomous
+exit 101
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.03s
+panicked at services/modbit-core/tests/px_144_run_modes.rs:300:5:
+[ApprovalView { approval_id: Some(Id { value: [1, 162, 126, 8, 42, 162, 126, 113, 144, 26, 34, 248, 191, 114, 31, 170] }), task_id: Some(Id { value: [33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33] }), tool_call_id: So
+
+=== MUTATION: every origin starts in ALLOWLIST
+    services/modbit-core/src/run_control.rs: '_ => RunMode::Ask,\n    }\n}' -> '_ => RunMode::Allowlist,\n    }\n}'
+$ cargo test --locked -p modbit-core --bin modbit-core default_mode
+exit 101
+test run_control::default_mode_tests::only_an_attended_origin_starts_in_allowlist ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 121 filtered out; finished in 0.00s
+panicked at services/modbit-core/src/run_control.rs:1483:13:
+assertion `left == right` failed: ForgeIssue
+$ cargo test --locked -p modbit-core --test px_144_run_modes webhook
+exit 101
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 2.65s
+panicked at services/modbit-core/tests/px_144_run_modes.rs:443:5:
+assertion `left == right` failed
+$ cargo test --locked -p modbit-core --test surface_protocol -- qual_epr_018_the_review qual_epr_011_an_alt qual_px_010_a_task
+exit 101
+test qual_epr_018_the_review_environment_is_sandboxed_confined_and_disposed ... FAILED
+test qual_px_010_a_task_from_a_forge_issue_carries_the_issue_as_untrusted_context_and_runs_the_ordinary_loop ... FAILED
+test qual_epr_011_an_alternative_replays_isolated_on_the_exact_snapshot_and_is_observed ... FAILED
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 207 filtered out; finished in 4.75s
+panicked at services/modbit-core/tests/surface_protocol.rs:31097:5:
+assertion `left == right` failed: review: RunModeView { task_id: Some(Id { value: [1, 162, 126, 9, 41, 138, 125, 243, 134, 138, 190, 122, 248, 70, 138, 0] }), mode: "ALLOWLIST", acknowledged: false, always_ask: ["OUTSIDE_WORKSPACE_W
+panicked at services/modbit-core/tests/surface_protocol.rs:31097:5:
+assertion `left == right` failed: forge_issue: RunModeView { task_id: Some(Id { value: [180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180, 180] }), mode: "ALLOWLIST", acknowledged: false, always_ask: ["OUTSID
+panicked at services/modbit-core/tests/surface_protocol.rs:31097:5:
+assertion `left == right` failed: replay: RunModeView { task_id: Some(Id { value: [1, 162, 126, 9, 52, 114, 125, 83, 163, 38, 242, 30, 197, 33, 149, 162] }), mode: "ALLOWLIST", acknowledged: false, always_ask: ["OUTSIDE_WORKSPACE_WR
+
+=== MUTATION: a mode that approves more needs no acknowledgement
+    services/modbit-core/src/run_control.rs: '&& !p.acknowledge_risk' -> '&& !p.acknowledge_risk\n        && false'
+$ cargo test --locked -p modbit-core --test px_144_run_modes autonomous
+exit 101
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 2.26s
+panicked at services/modbit-core/tests/px_144_run_modes.rs:295:14:
+called `Result::unwrap_err()` on an `Ok` value: RunModeView { task_id: Some(Id { value: [33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33] }), mode: "AUTONOMOUS", acknowledged: false, always_ask: ["OUTSIDE_WORKSPACE_WRI
+
+=== MUTATION: main does not refuse a rule for an Ask task
+    apps/desktop/src/main/control-ipc.ts
+$ node build.mjs && npx playwright test -c e2e/playwright.config.ts approvals.spec.ts -g 'PX-144|PX-057/058: Allowlist'
+exit 1
+  ✓  1 e2e/approvals.spec.ts:256:1 › PX-057/058: Allowlist plus Always on a card makes a durable rule through the Core; the same kind of command then runs silently and its receipt names the rule; the rule can be revoked (15.8s)
+  ✘  2 e2e/approvals.spec.ts:388:1 › PX-144: a card from an Ask task withholds Always, says why, and main refuses a rule for it (5.8s)
+  ✓  3 e2e/approvals.spec.ts:433:1 › PX-144: an Always rule for this task only has no expiry of its own (4.5s)
+  ✓  4 e2e/approvals.spec.ts:457:1 › PX-144: Autonomous shows its warning and is set only once the person has acknowledged it (4.2s)
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "ALWAYS_INEFFECTIVE"
+    Received string:    "accepted"
+  1 failed
+  3 passed (31.2s)
+
+=== MUTATION: the card offers Always in Ask mode
+    apps/desktop/src/renderer/approvals/model.ts
+$ node build.mjs && npx playwright test -c e2e/playwright.config.ts approvals.spec.ts -g 'PX-144|PX-057/058: Allowlist'
+exit 1
+  ✓  1 e2e/approvals.spec.ts:256:1 › PX-057/058: Allowlist plus Always on a card makes a durable rule through the Core; the same kind of command then runs silently and its receipt names the rule; the rule can be revoked (5.8s)
+  ✘  2 e2e/approvals.spec.ts:388:1 › PX-144: a card from an Ask task withholds Always, says why, and main refuses a rule for it (19.3s)
+  ✓  3 e2e/approvals.spec.ts:433:1 › PX-144: an Always rule for this task only has no expiry of its own (10.5s)
+  ✓  4 e2e/approvals.spec.ts:457:1 › PX-144: Autonomous shows its warning and is set only once the person has acknowledged it (4.9s)
+    Error: expect(locator).toHaveCount(expected) failed
+    Expected: 0
+    Received: 1
+  1 failed
+  3 passed (41.5s)
+
+=== MUTATION: a repository rule never expires
+    apps/desktop/src/renderer/approvals/approval-dock.tsx
+$ node build.mjs && npx playwright test -c e2e/playwright.config.ts approvals.spec.ts -g 'PX-144|PX-057/058: Allowlist'
+exit 1
+  ✘  1 e2e/approvals.spec.ts:256:1 › PX-057/058: Allowlist plus Always on a card makes a durable rule through the Core; the same kind of command then runs silently and its receipt names the rule; the rule can be revoked (7.0s)
+  ✓  2 e2e/approvals.spec.ts:388:1 › PX-144: a card from an Ask task withholds Always, says why, and main refuses a rule for it (3.4s)
+  ✓  3 e2e/approvals.spec.ts:433:1 › PX-144: an Always rule for this task only has no expiry of its own (2.7s)
+  ✓  4 e2e/approvals.spec.ts:457:1 › PX-144: Autonomous shows its warning and is set only once the person has acknowledged it (2.4s)
+    Error: 30 days, give or take the clocks of two processes
+    Expected: < 60000
+    Received:   1800003005308
+  1 failed
+  3 passed (16.2s)
+
+=== RESTORED, same command
+exit 0
+  ✓  1 e2e/approvals.spec.ts:256:1 › PX-057/058: Allowlist plus Always on a card makes a durable rule through the Core; the same kind of command then runs silently and its receipt names the rule; the rule can be revoked (6.3s)
+  ✓  2 e2e/approvals.spec.ts:388:1 › PX-144: a card from an Ask task withholds Always, says why, and main refuses a rule for it (3.3s)
+  ✓  3 e2e/approvals.spec.ts:433:1 › PX-144: an Always rule for this task only has no expiry of its own (7.1s)
+  ✓  4 e2e/approvals.spec.ts:457:1 › PX-144: Autonomous shows its warning and is set only once the person has acknowledged it (4.1s)
+  4 passed (21.1s)
+
+=== MUTATION: every always-ask class passes in AUTONOMOUS
+    crates/policy/src/runmode.rs: '&& self.dependency_install\n                    && *c == AskClass::Network)' -> ')'
+$ cargo test --locked -p modbit-policy --test run_modes autonomous
+exit 101
+test autonomous_is_durable_and_approves_more_than_every_other_mode ... ok
+test autonomous_approves_a_manifest_install_and_nothing_else_that_always_asks ... FAILED
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.00s
+panicked at crates/policy/tests/run_modes.rs:537:5:
+assertion `left == right` failed
+$ cargo test --locked -p modbit-core --test run_control qual_px_144_autonomous
+exit 101
+test qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_the_rest_gated ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 5.29s
+panicked at services/modbit-core/tests/run_control.rs:2422:9:
+assertion `left == right` failed: g-install-pkg must ask under AUTONOMOUS
+$ cargo test --locked -p modbit-core --test px_144_run_modes autonomous
+exit 101
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 11.07s
+panicked at services/modbit-core/tests/px_144_run_modes.rs:347:9:
+assertion `left == right` failed: `npm install left-pad` must ask under AUTONOMOUS

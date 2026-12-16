@@ -652,14 +652,13 @@ pub fn adversarial_summary(c: &modbit_verification::adversarial::GeneratedCheck)
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod linked_path_tests {
     use super::*;
 
     /// A link among the candidate's changes is judged as what Git records for
     /// it, its target's name: the file it points at is not the candidate's,
     /// and its lines must not come back in a finding.
-    #[cfg(unix)]
     #[test]
     fn a_changed_link_is_its_target_and_never_the_file_it_points_at() {
         let outside = tempfile::tempdir().unwrap();
