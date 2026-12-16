@@ -66,6 +66,7 @@ export const PANE_CHANNELS: Readonly<Record<string, PaneChannel>> = {
   "core:status": { kinds: POPPABLE, task: null, session: null },
   // Terminal (REQ-PX-048): the task's terminals, attached by cursor; the attachment handles are the window's own (terminal-host.ts).
   "terminal:list": { kinds: T, task: 0, session: null },
+  "terminal:open": { kinds: T, task: 1, session: 0 },
   "terminal:attach": { kinds: T, task: 1, session: 0 },
   "terminal:ack": { kinds: T, task: null, session: null },
   "terminal:detach": { kinds: T, task: null, session: null },

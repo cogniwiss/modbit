@@ -44,6 +44,8 @@ export async function launch(dataDir: string, opts: LaunchOptions = {}): Promise
   // A window the OS reports as covered gets no animation frames, and xterm.js paints its rows in one: the run must not depend on the runner's window stacking.
   const flags = ["--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
   const env: Record<string, string> = { ...(process.env as Record<string, string>), MODBIT_DATA_DIR: dataDir, MODBIT_CORE_BIN: coreBin, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", MODBIT_SUPPRESS_OS_NOTIFICATIONS: "1", MODBIT_QUIT_PROMPT: "off", ...opts.env };
+  // A terminal the person opens runs their own shell: here a plain one, so the run does not depend on the machine's shell setup.
+  if (process.platform !== "win32") env.SHELL = "/bin/sh";
   if (PACKAGED) {
     if (opts.outDir) throw new Error(`a packaged run has no ${opts.outDir}/ build to launch`);
     delete env.MODBIT_CORE_BIN;

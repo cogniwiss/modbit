@@ -1481,6 +1481,10 @@ async fn serve_frames(
                         )
                         .await?
                     }
+                    // PX-048: the person's own terminal in a task's workspace.
+                    _ if env.command_type == "OpenTerminal" => {
+                        crate::terminal_stream::open_terminal(core, env).await
+                    }
                     // PX-043: stopping a task's background terminal.
                     _ if env.command_type == "KillTerminal" => {
                         crate::background_process::kill_terminal(core, env).await
@@ -1819,7 +1823,11 @@ fn required_client_capability(env: &CommandEnvelope) -> Option<&'static str> {
                 "events.subscribe"
             }
         }
-        "SetTerminalInput" | "ResizeTerminal" | "WriteTerminal" | "KillTerminal" => {
+        "OpenTerminal"
+        | "SetTerminalInput"
+        | "ResizeTerminal"
+        | "WriteTerminal"
+        | "KillTerminal" => {
             "session.control"
         }
         "BrowserViewInput" => "session.control",

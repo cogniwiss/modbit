@@ -21,6 +21,7 @@ const toHex =(b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padS
 export interface TerminalViewJson {
   terminalId: string;
   taskId: string;
+  /** Whose it is: "agent" (the person reads it), "user" (the person types into it) or "host". */
   owner: string;
   title: string;
   state: string;
@@ -142,6 +143,15 @@ export class TerminalHost {
   async list(taskId?: string): Promise<{ terminals: TerminalViewJson[]; nowMs: number; defaultWindowBytes: string; stallMs: string }> {
     const l = await this.client().listTerminals(taskId);
     return { terminals: l.terminals.map(viewJson), nowMs: Number(l.nowMs), defaultWindowBytes: l.defaultWindowBytes.toString(), stallMs: l.stallMs.toString() };
+  }
+
+  /** Open a terminal of the person's own in the task's workspace: the Core picks the program and the policy decides. */
+  async openOwn(sessionId: string, taskId: string, rows: number, cols: number): Promise<TerminalViewJson> {
+    const c = this.client();
+    await this.ensureLease(c, sessionId);
+    const r = await c.openTerminal(sessionId, taskId, rows, cols);
+    if (!r.terminal) throw new Error("CORE_PROTOCOL: the open answered without the terminal");
+    return viewJson(r.terminal);
   }
 
   async attach(sessionId: string, taskId: string, terminalId: string, afterCursor: bigint, opts: { windowBytes: bigint; takeInputLease: boolean; stealInputLease: boolean; owner: number }): Promise<{ attachId: string; terminal: TerminalViewJson; afterCursor: string; windowBytes: string; inputLeaseHeld: boolean }> {

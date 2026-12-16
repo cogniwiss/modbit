@@ -84,6 +84,33 @@ test("the panel keeps its own tab for each task, by the task's id, across select
     await expect(page.getByTestId("apps-panel")).toHaveAttribute("data-task-id", a);
     await expect(page.getByTestId("pane-files")).toBeVisible();
     await expect(page.getByTestId("pane-evidence")).toHaveCount(0);
+
+    // A stored tab belongs to the task whose id it is stored under, and to no other. Task A's entry is taken away and its tab is
+    // planted under an id no task has; B keeps its own. After a restart A must open with nothing restored: neither the planted
+    // tab nor B's.
+    const foreign = "c".repeat(32);
+    await page.evaluate(([a, foreign]) => {
+      const prefs = JSON.parse(localStorage.getItem("modbit.ui.v1")!);
+      prefs.panelByTask[foreign!] = prefs.panelByTask[a!];
+      delete prefs.panelByTask[a!];
+      // The app writes its own copy when it closes or changes; this one is put back as the last word before the window goes.
+      const planted = JSON.stringify(prefs);
+      localStorage.setItem("modbit.ui.v1", planted);
+      addEventListener("pagehide", () => localStorage.setItem("modbit.ui.v1", planted));
+    }, [a, foreign]);
+    await page.reload();
+    await expect(page.getByTestId("core-status")).toContainText("Core connected", { timeout: 60_000 });
+    const planted = await page.evaluate(() => JSON.parse(localStorage.getItem("modbit.ui.v1")!).panelByTask as Record<string, { panes: string[] }>);
+    expect(planted[foreign], "the foreign entry was there to be restored").toMatchObject({ panes: ["files"] });
+    expect(planted[a]?.panes ?? []).toEqual([]);
+    await expectTaskState(page, a, "ReadyForReview", 30_000);
+    await row(page, a).click();
+    await expect(page.locator(`[data-testid="conversation"][data-task-id="${a}"]`)).toBeVisible();
+    await expect(page.getByTestId("region-apps"), "task A restores no tab of another id").toHaveCount(0);
+    await row(page, b).click();
+    await expect(page.getByTestId("apps-panel")).toHaveAttribute("data-task-id", b);
+    await expect(page.getByTestId("pane-evidence"), "task B still has its own").toBeVisible();
+    await expect(page.getByTestId("pane-files")).toHaveCount(0);
   } finally {
     await closeApp(app);
     server.close();

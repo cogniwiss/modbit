@@ -729,6 +729,66 @@ async fn qual_m4_5_a_killed_broker_comes_back_with_its_durable_sessions_and_an_o
     assert!(exit.cancelled, "{exit:?}");
 }
 
+/// PX-048: the orphan grace starts when the last Core is gone, whatever the
+/// sessions it watched are doing. A terminal that prints nothing (a person's
+/// shell at its prompt) must not hold the closed connection open: the broker
+/// stops the process, records it as cancelled and exits.
+#[tokio::test]
+async fn px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut orphan = Command::new(env!("CARGO_BIN_EXE_modbit-execd"))
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("--orphan-grace-secs")
+        .arg("1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(orphan.stdout.take().unwrap()).lines();
+    let ready = loop {
+        let l = lines.next().expect("ready line").unwrap();
+        if let Some(r) = ReadyLine::parse(&l) {
+            break r;
+        }
+    };
+    std::thread::spawn(move || for _ in lines {});
+    let mut c = ExecClient::connect(
+        &ready.endpoint,
+        &decode_hex(&ready.boot_secret_hex).unwrap(),
+    )
+    .await
+    .unwrap();
+    c.exec(req("silent", "sleep-until-killed", &[]))
+        .await
+        .unwrap();
+    let Event::Started(s) = c.next().await.unwrap().unwrap() else {
+        panic!()
+    };
+    drop(c);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(st) = orphan.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() >= deadline {
+            let _ = orphan.kill();
+            panic!("the orphaned broker did not exit while a silent terminal was open");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(status.success(), "{status:?}");
+    let next = Execd::spawn(dir.path());
+    let mut d = next.client().await;
+    d.attach(&s.session_id, 0).await.unwrap();
+    let exit = loop {
+        if let Event::Exited(e) = d.next().await.unwrap().unwrap() {
+            break e;
+        }
+    };
+    assert!(exit.cancelled, "{exit:?}");
+}
+
 /// M9.6 (docs/52 "Shell injection"): argv-first execution. Every hostile
 /// argument — metacharacters, command substitution, quoting, newlines, a
 /// leading dash, an environment reference, a NUL-free control character —

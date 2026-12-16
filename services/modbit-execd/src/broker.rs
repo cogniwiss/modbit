@@ -1488,7 +1488,17 @@ async fn serve(broker: Arc<Broker>, mut stream: BoxedStream) -> Result<()> {
     }
     drop(acks);
     drop(tx);
-    let _ = writer_task.await;
+    // What is already queued is flushed, briefly. The writer is not waited for
+    // beyond that: the forwarder of a session that prints nothing holds its
+    // queue open, and a connection that never ends would keep the orphan grace
+    // from ever starting (a person's idle shell, PX-048).
+    let writer = writer_task.abort_handle();
+    if tokio::time::timeout(Duration::from_secs(1), writer_task)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
     Ok(())
 }
 
@@ -1763,8 +1773,12 @@ fn spawn_forwarder(
                 }
                 return;
             }
-            if rx.changed().await.is_err() {
-                return;
+            tokio::select! {
+                more = rx.changed() => if more.is_err() {
+                    return;
+                },
+                // Nobody reads this connection any more.
+                () = tx.closed() => return,
             }
         }
     });

@@ -1,0 +1,70 @@
+# Packaged app (macOS arm64, UNSIGNED, package:dir from this branch), real Core and broker from the package, Chromium --use-mock-keychain
+  ✓   1 e2e/apps-browser.spec.ts:18:1 › Browser tab: the lease badge follows the Core, Take control moves the lease and blocks the agent's input, Return control lets the agent act (37.5s)
+  ✓   2 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (31.4s)
+  ✓   3 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (8.3s)
+  ✓   4 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (1.6s)
+  ✓   5 e2e/apps-panel.spec.ts:165:1 › the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back (1.3s)
+  ✓   6 e2e/apps-panel.spec.ts:186:1 › the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either (1.2s)
+  ✓   7 e2e/apps-panel.spec.ts:220:1 › replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact) (514ms)
+  ✓   8 e2e/apps-panel.spec.ts:263:1 › resize: the viewer's size reaches the PTY and the child prints it (90ms)
+  ✓   9 e2e/apps-panel.spec.ts:288:1 › slow consumer at the IPC level: the Core sends no more than the window beyond the last acknowledgement (2.1s)
+  ✓  10 e2e/apps-panel.spec.ts:350:1 › a stopped terminal: Stop warns that a running process ends, and the list shows it stopped (398ms)
+  ✓  11 e2e/apps-panel.spec.ts:362:1 › Files: the workspace is browsable read-only; binary, oversized, protected and outside paths are refused in the Core's terms (590ms)
+  ✓  12 e2e/apps-panel.spec.ts:413:1 › Evidence: the task's receipts, checks and context accounting are shown read-only (986ms)
+  ✓  13 e2e/apps-panel.spec.ts:451:1 › the apps are keyboard reachable: panes by their toggles, Shift+Escape leaves the terminal, and the terminal keeps the keys it is typed into (417ms)
+  ✓  14 e2e/apps-panel.spec.ts:477:1 › invalid arguments to the new calls are rejected by main (25ms)
+  ✓  15 e2e/changes-app.spec.ts:98:1 › the Changes tab shows the finished task's change set with its index, branch and remote (5.1s)
+  ✓  16 e2e/changes-app.spec.ts:121:1 › reverting one hunk goes through the Core, leaves the other, and a checkpoint undoes it (1.7s)
+  ✓  17 e2e/changes-app.spec.ts:139:1 › a revert of a file edited since the view was read is refused as stale and writes nothing (2.3s)
+  ✓  18 e2e/changes-app.spec.ts:156:1 › staging moves the real git index; a staged path cannot be reverted under it (4.7s)
+  ✓  19 e2e/changes-app.spec.ts:176:1 › Commit and push asks for an approval that shows the exact intent, and runs only after it (3.7s)
+  ✓  20 e2e/changes-app.spec.ts:223:1 › a denied approval commits and pushes nothing (6.0s)
+  ✓  21 e2e/changes-app.spec.ts:239:1 › a protected path is refused by the Core, not hidden by the app (18ms)
+  ✓  22 e2e/changes-app.spec.ts:263:1 › the Core killed in the middle of a push: the effect is shown as in doubt after the restart, and the retry converges (8.3s)
+  ✓  23 e2e/terminal-history.spec.ts:126:1 › a real build streams live into the Terminal tab: output arrives while the compiler runs, on one attachment, and the exit is shown when it ends (20.8s)
+  ✓  24 e2e/terminal-history.spec.ts:157:1 › scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view (5.6s)
+  ✓  25 e2e/terminal-history.spec.ts:281:1 › a build that is still running has no sealed output: the Core refuses a history read, and the view offers none (61ms)
+  ✓  26 e2e/terminal-history.spec.ts:314:1 › a terminal watched while it printed more lines than the view holds: once it ends, the lines that fell off the top are read as ranges (854ms)
+  ✓  27 e2e/terminal-history.spec.ts:341:1 › input policy: a finished terminal takes no keystroke; a write to an agent's terminal is refused by the Core, and to the person's own without the lease or where policy forbids it; none reaches a process (2.7s)
+  ✓  28 e2e/terminal-renderer-restart.spec.ts:28:1 › a background terminal survives a crashed renderer: same handle, same Core, replayed screen, live input (11.9s)
+  28 passed (2.9m)
+
+# Same package, the machine's real keychain: three specs fail before any terminal opens (providerStatus waits on safeStorage.isAsyncEncryptionAvailable; the task is created and never started)
+  ✓   1 e2e/apps-browser.spec.ts:18:1 › Browser tab: the lease badge follows the Core, Take control moves the lease and blocks the agent's input, Return control lets the agent act (20.8s)
+  ✘   2 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (1.3m)
+  ✓   3 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (3.2s)
+  ✓   4 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (1.5s)
+  ✓   5 e2e/apps-panel.spec.ts:165:1 › the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back (696ms)
+  ✓   6 e2e/apps-panel.spec.ts:186:1 › the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either (382ms)
+  ✓   7 e2e/apps-panel.spec.ts:220:1 › replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact) (716ms)
+  ✓   8 e2e/apps-panel.spec.ts:263:1 › resize: the viewer's size reaches the PTY and the child prints it (184ms)
+  ✓   9 e2e/apps-panel.spec.ts:288:1 › slow consumer at the IPC level: the Core sends no more than the window beyond the last acknowledgement (2.1s)
+  ✓  10 e2e/apps-panel.spec.ts:350:1 › a stopped terminal: Stop warns that a running process ends, and the list shows it stopped (389ms)
+  ✓  11 e2e/apps-panel.spec.ts:362:1 › Files: the workspace is browsable read-only; binary, oversized, protected and outside paths are refused in the Core's terms (641ms)
+  ✓  12 e2e/apps-panel.spec.ts:413:1 › Evidence: the task's receipts, checks and context accounting are shown read-only (989ms)
+  ✓  13 e2e/apps-panel.spec.ts:451:1 › the apps are keyboard reachable: panes by their toggles, Shift+Escape leaves the terminal, and the terminal keeps the keys it is typed into (915ms)
+  ✓  14 e2e/apps-panel.spec.ts:477:1 › invalid arguments to the new calls are rejected by main (10ms)
+  ✘  15 e2e/changes-app.spec.ts:98:1 › the Changes tab shows the finished task's change set with its index, branch and remote (1.5m)
+  -  16 e2e/changes-app.spec.ts:121:1 › reverting one hunk goes through the Core, leaves the other, and a checkpoint undoes it
+  -  17 e2e/changes-app.spec.ts:139:1 › a revert of a file edited since the view was read is refused as stale and writes nothing
+  -  18 e2e/changes-app.spec.ts:156:1 › staging moves the real git index; a staged path cannot be reverted under it
+  -  19 e2e/changes-app.spec.ts:176:1 › Commit and push asks for an approval that shows the exact intent, and runs only after it
+  -  20 e2e/changes-app.spec.ts:223:1 › a denied approval commits and pushes nothing
+  -  21 e2e/changes-app.spec.ts:239:1 › a protected path is refused by the Core, not hidden by the app
+  -  22 e2e/changes-app.spec.ts:263:1 › the Core killed in the middle of a push: the effect is shown as in doubt after the restart, and the retry converges
+  ✓  23 e2e/terminal-history.spec.ts:126:1 › a real build streams live into the Terminal tab: output arrives while the compiler runs, on one attachment, and the exit is shown when it ends (18.3s)
+  ✓  24 e2e/terminal-history.spec.ts:157:1 › scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view (5.5s)
+  ✓  25 e2e/terminal-history.spec.ts:281:1 › a build that is still running has no sealed output: the Core refuses a history read, and the view offers none (93ms)
+  ✓  26 e2e/terminal-history.spec.ts:314:1 › a terminal watched while it printed more lines than the view holds: once it ends, the lines that fell off the top are read as ranges (837ms)
+  ✓  27 e2e/terminal-history.spec.ts:341:1 › input policy: a finished terminal takes no keystroke; a write to an agent's terminal is refused by the Core, and to the person's own without the lease or where policy forbids it; none reaches a process (1.2s)
+  ✘  28 e2e/terminal-renderer-restart.spec.ts:28:1 › a background terminal survives a crashed renderer: same handle, same Core, replayed screen, live input (1.3m)
+      - Expect "toHaveAttribute" locator('[data-testid="agent-row"][data-task-id="8e9f59f07b23147f600ebed42ef24135"]') with timeout 60000ms
+      - waiting for locator('[data-testid="agent-row"][data-task-id="8e9f59f07b23147f600ebed42ef24135"]')
+            - unexpected value "Queued"
+      - Expect "toHaveAttribute" locator('[data-testid="agent-row"][data-task-id="98211002c1c2a31fca567a503cbacd22"]') with timeout 90000ms
+      - waiting for locator('[data-testid="agent-row"][data-task-id="98211002c1c2a31fca567a503cbacd22"]')
+            - unexpected value "Queued"
+      - Expect "toHaveAttribute" locator('[data-testid="agent-row"][data-task-id="023b6c47018a38c9593b3df82f4cf5b2"]') with timeout 60000ms
+      - waiting for locator('[data-testid="agent-row"][data-task-id="023b6c47018a38c9593b3df82f4cf5b2"]')
+            - unexpected value "Queued"
+  18 passed (5.8m)

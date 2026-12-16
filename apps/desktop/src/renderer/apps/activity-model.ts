@@ -128,9 +128,9 @@ function eventEntry(e: DeliveredEvent): ActivityEntry {
 
 /**
  * Events that record the window's own housekeeping, not something the task did: that a person has read the conversation, and
- * that a terminal view attached, acknowledged output or changed size. They are delivered like any other and are not activity.
+ * that a terminal view attached, acknowledged output or changed size, or that the person opened or ended a terminal of their own. They are delivered like any other and are not activity.
  */
-export const HOUSEKEEPING: ReadonlySet<string> = new Set(["ConversationRead", "TerminalControlRecorded"]);
+export const HOUSEKEEPING: ReadonlySet<string> = new Set(["ConversationRead", "TerminalControlRecorded", "UserTerminalOpened", "UserTerminalEnded"]);
 
 const big = (offset: string): bigint => (/^\d+$/.test(offset) ? BigInt(offset) : 0n);
 

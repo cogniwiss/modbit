@@ -15,7 +15,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { BIG_OUTPUT, ECHO_LOOP, EXIT_THREE, expectTerminals, SIZE_REPORTER, gate, handlesIn, nodeTerminal, readTerminal, steppedModel, toolResults, type Step } from "./support/apps-harness.ts";
+import { BIG_OUTPUT, ECHO_LOOP, EXIT_THREE, expectTerminals, SIZE_REPORTER, gate, handlesIn, nodeTerminal, openOwnTerminal, readTerminal, runNodeInOwnTerminal, steppedModel, toolResults, type Step } from "./support/apps-harness.ts";
 import { expectTaskState, queueTask, soloPane } from "./support/new-task.ts";
 import { accessible, closeApp, describeRenderer, git, launch, makeRepo, MOD, setContentSize } from "./support/ui-harness.ts";
 
@@ -31,6 +31,8 @@ let taskId = "";
 const modelGate = gate();
 const seen: { shellInput: string | null } = { shellInput: null };
 const handles: string[] = [];
+/** The terminal the person opened. */
+let own = "";
 const sha = (bytes: number[]) => createHash("sha256").update(Uint8Array.from(bytes)).digest("hex");
 
 const terminalView = () => page.getByTestId("terminal-view");
@@ -110,7 +112,7 @@ test("the panel is absent until the task runs; then Changes shows the live diff 
   await expect(page.locator('[data-testid="changes-full"] [data-changed="true"]')).toContainText("line 2 changed");
 });
 
-test("Terminal: owners and states are listed, an exited terminal shows its code, typing reaches the PTY and the output comes back", async () => {
+test("Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly", async () => {
   await soloPane(page, "terminal");
   const rows = page.getByTestId("terminal-row");
   await expect(rows).toHaveCount(4);
@@ -142,27 +144,67 @@ test("Terminal: owners and states are listed, an exited terminal shows its code,
 
   await pickTerminal(echo.terminalId);
   await expect(screen()).toContainText("READY");
-  await expect(page.getByTestId("terminal-owner-note")).toContainText("Agent terminal");
+  await expect(page.getByTestId("terminal-owner-note")).toContainText("Agent terminal, read-only");
+  // Typing into it: the Core refuses (DR-PX-2026-10-03-007), the view says so, no lease is taken and the process sees nothing.
+  const before = (await listTerminals()).find((t) => t.terminalId === echo.terminalId)!;
   await screen().click();
-  await page.keyboard.type("hello-pty");
+  await page.keyboard.type("hello-agent");
   await page.keyboard.press("Enter");
-  await expect(screen()).toContainText("got:hello-pty");
-  await accessible(page, "terminal app, a live terminal with typed input", '[data-testid="region-apps"]');
+  await expect(page.getByTestId("terminal-notice")).toContainText("input refused");
+  await expect(page.getByTestId("terminal-notice")).toContainText("AGENT_TERMINAL_READ_ONLY");
+  await expect(page.getByTestId("terminal-status")).toContainText("Read-only");
+  await expect(terminalView()).toHaveAttribute("data-lease", "free");
+  expect((await listTerminals()).find((t) => t.terminalId === echo.terminalId)!.inputLeaseHolder).toBe("");
+  const log = await readTerminal(page, { sessionId, taskId, terminalId: echo.terminalId, after: "0", windowBytes: 65536 });
+  const text = new TextDecoder().decode(Uint8Array.from(log.bytes));
+  expect(text).not.toContain("hello-agent");
+  if (process.platform !== "win32") expect((await listTerminals()).find((t) => t.terminalId === echo.terminalId)!.bytesSoFar, "not even an echo").toBe(before.bytesSoFar);
+  await accessible(page, "terminal app, an agent's terminal that refused typing", '[data-testid="region-apps"]');
 });
 
-test("the person's input lease: held while typing, the agent's shell.input is refused meanwhile, released on blur", async () => {
-  const echo = handles[0]!;
+test("the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back", async () => {
+  own = await openOwnTerminal(page, taskId);
+  const listed = (await listTerminals()).find((t) => t.terminalId === own)!;
+  expect(listed.owner).toBe("user");
+  expect(realpathSync.native(listed.cwd)).toBe(realpathSync.native(repo));
+  await expect(page.getByTestId("terminal-owner-note")).toContainText("Your terminal");
+  await expect(page.locator(`[data-testid="terminal-row"][data-terminal-id="${own}"]`)).toHaveAttribute("data-owner", "user");
+  await runNodeInOwnTerminal(page, screen(), ECHO_LOOP);
+  await expect(screen()).toContainText("READY", { timeout: 30_000 });
+  await page.keyboard.type("hello-pty");
+  await page.keyboard.press("Enter");
+  await expect(screen()).toContainText("got:hello-pty", { timeout: 30_000 });
   await expect(terminalView()).toHaveAttribute("data-lease", "held");
+  await expect.poll(async () => (await listTerminals()).find((t) => t.terminalId === own)!.inputLeaseHolder).toMatch(/^user:/);
+  await accessible(page, "terminal app, the person's terminal with typed input", '[data-testid="region-apps"]');
+  // Leaving the terminal gives the lease back: the button, clicked as a person clicks it.
+  await page.getByTestId("terminal-leave").click();
+  await expect(terminalView()).toHaveAttribute("data-lease", "free");
+  await expect.poll(async () => (await listTerminals()).find((t) => t.terminalId === own)!.inputLeaseHolder).toBe("");
+});
+
+test("the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either", async () => {
+  const echo = handles[0]!;
+  await pickTerminal(echo);
+  const held = await page.evaluate(
+    async ({ sessionId, taskId, echo }) => {
+      const a = await window.modbit.terminalAttach(sessionId, taskId, echo, "0", { windowBytes: 4096, takeInputLease: true });
+      const write = await window.modbit.terminalWrite(a.attachId, "holder-typed\n").then(() => "ALLOWED", (e: Error) => e.message);
+      return { attachId: a.attachId, held: a.inputLeaseHeld, write };
+    },
+    { sessionId, taskId, echo },
+  );
+  expect(held.held).toBe(true);
+  expect(held.write, "the lease is not a licence to type").toContain("AGENT_TERMINAL_READ_ONLY");
   await expect.poll(async () => (await listTerminals()).find((t) => t.terminalId === echo)!.inputLeaseHolder).toMatch(/^user:/);
   // Now the agent tries to type into the terminal the person holds. Its next call in the same turn (closing a worktree) waits for the
   // person's approval, so the card asks for it only after the input attempt has been decided: the lease is still held until then.
   modelGate.open();
   await expect(page.getByTestId("approval-card")).toBeVisible({ timeout: 60_000 });
-  await expect(terminalView()).toHaveAttribute("data-lease", "held");
+  expect((await listTerminals()).find((t) => t.terminalId === echo)!.inputLeaseHolder).toMatch(/^user:/);
   expect(await screen().textContent()).not.toContain("agent-typed");
-  // Leaving the terminal gives the lease back: the button, clicked as a person clicks it.
-  await page.getByTestId("terminal-leave").click();
-  await expect(terminalView()).toHaveAttribute("data-lease", "free");
+  expect(await screen().textContent()).not.toContain("holder-typed");
+  await page.evaluate((id) => window.modbit.terminalInput(id, false).then(() => window.modbit.terminalDetach(id)), held.attachId);
   await expect.poll(async () => (await listTerminals()).find((t) => t.terminalId === echo)!.inputLeaseHolder).toBe("");
 
   // The agent's worktree close is waiting for the person: run the exact intent the docked card shows.
@@ -176,7 +218,9 @@ test("the person's input lease: held while typing, the agent's shell.input is re
 });
 
 test("replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact)", async () => {
-  const echo = handles[0]!;
+  const echo = own;
+  await pickTerminal(echo);
+  await expect(screen()).toContainText("got:hello-pty", { timeout: 30_000 });
   const before = await terminalView().getAttribute("data-cursor");
   const first = await readTerminal(page, { sessionId, taskId, terminalId: echo, after: "0", windowBytes: 4096 });
   expect(first.bytes.length).toBeGreaterThan(0);
@@ -414,8 +458,8 @@ test("the apps are keyboard reachable: panes by their toggles, Shift+Escape leav
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("pane-evidence")).toHaveCount(0);
   await expect(page.getByTestId("pane-toggle-terminal")).toHaveAttribute("aria-pressed", "true");
-  await pickTerminal(handles[0]!);
-  // The selected ID appears before xterm mounts. Wait for the echo terminal's
+  await pickTerminal(own);
+  // The selected ID appears before xterm mounts. Wait for the person's terminal's
   // replay and click its rendered screen so the keys reach its input.
   await expect(screen()).toContainText("got:hello-pty");
   await screen().locator(".xterm-screen").click();
@@ -435,6 +479,10 @@ test("invalid arguments to the new calls are rejected by main", async () => {
     async ({ sessionId, taskId }) => {
       const ask = async (fn: () => Promise<unknown>) => fn().then(() => "ALLOWED", (e: Error) => e.message);
       return [
+        await ask(() => window.modbit.terminalOpen("short", taskId, 24, 80)),
+        await ask(() => window.modbit.terminalOpen(sessionId, "short", 24, 80)),
+        await ask(() => window.modbit.terminalOpen(sessionId, taskId, 0, 80)),
+        await ask(() => window.modbit.terminalOpen(sessionId, taskId, 24, 100000)),
         await ask(() => window.modbit.terminalAttach("short", taskId, "abcd", "0")),
         await ask(() => window.modbit.terminalAttach(sessionId, "short", "abcd", "0")),
         await ask(() => window.modbit.terminalAttach(sessionId, taskId, "../../x", "0")),
