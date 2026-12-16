@@ -20288,8 +20288,10 @@ async fn qual_ev_0012_0013_e2e_007_checkpoint_epochs_are_fenced_and_restore_vali
     let env = [
         ("OPENAI_API_KEY", ""),
         ("ANTHROPIC_API_KEY", ""),
-        // docs/54 fault 9: epoch 1 is held for 1.5 s between capture and commit.
-        ("MODBIT_FAULT_CHECKPOINT_DELAY", "1:1500"),
+        // docs/54 fault 9: epoch 1 is held between capture and commit, for far
+        // longer than epoch 2 needs. 1.5 s was too short on a busy Windows
+        // runner: epoch 1 committed first (main run 49794008026).
+        ("MODBIT_FAULT_CHECKPOINT_DELAY", "1:10000"),
     ];
     let mut core = CoreProcess::spawn_with_env(dir.path(), &env);
     let mut c = core.client().await;
