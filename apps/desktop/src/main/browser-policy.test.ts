@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -153,6 +154,22 @@ test("PX-073: the CDP deny list covers the domains and methods, only the host's 
   };
   assert.deepEqual([...CDP_DENIED_DOMAINS].sort(), listOf("CDP_DENIED_DOMAINS").sort());
   assert.deepEqual([...CDP_DENIED_METHODS].sort(), listOf("CDP_DENIED_METHODS").sort());
+});
+
+test("PX-073: every command of the protocol that reaches cookies, the user agent or the viewport is denied, whatever it is called", () => {
+  // The protocol as Chromium publishes it (Playwright ships its typings): an alias the list misses fails here, not in a raw rung.
+  const from = createRequire(import.meta.url);
+  const runner = createRequire(createRequire(from.resolve("@playwright/test/package.json")).resolve("playwright/package.json"));
+  const types = readFileSync(join(dirname(runner.resolve("playwright-core/package.json")), "types", "protocol.d.ts"), "utf8");
+  const commands = [...types.slice(types.indexOf("interface CommandParameters"), types.indexOf("interface CommandReturnValues")).matchAll(/"([A-Za-z]+\.[A-Za-z]+)": /g)].map((m) => m[1]!);
+  assert.ok(commands.length > 400, `${commands.length} commands read`);
+  // These two only answer whether a wipe is possible.
+  const harmless = new Set(["Network.canClearBrowserCookies", "Network.canClearBrowserCache", "Emulation.canEmulate"]);
+  const powers = /cookie|useragent|extrahttpheaders|navigatoroverrides|devicemetrics|touchemulation|touchevents|visiblesize|pagescalefactor|browsercache|cachedisabled|fileinput|navigationhistory|historyentry|\.navigate$|\.reload$|downloadbehavior/i;
+  const reach = commands.filter((m) => powers.test(m) && !harmless.has(m));
+  for (const m of ["Network.setUserAgentOverride", "Page.setDeviceMetricsOverride", "Page.clearDeviceMetricsOverride", "Page.setTouchEmulationEnabled"]) assert.ok(reach.includes(m), `${m} is seen`);
+  assert.deepEqual(reach.filter((m) => !cdpDenied(m)), []);
+  for (const m of reach) if (!["Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"].includes(m)) assert.throws(() => guardCdp(m, true), CdpDenied, `${m}, even from the host's own dispatch`);
 });
 
 test("PX-121: URLs and console lines lose credentials, tokens and held secrets before they leave the host", () => {

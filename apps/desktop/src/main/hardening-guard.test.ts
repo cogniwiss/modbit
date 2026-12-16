@@ -92,7 +92,11 @@ const PINS = {
   // a row and column count main checks) forwards the one typed Core command OpenTerminal under the session's lease. The Core picks
   // the program (the person's shell) and the Capability Kernel decides it; the renderer names no command, no path and no environment.
   // It is on the Terminal pane window's allow list, for its own task and session only (pane-windows.ts).
-  preloadSha256: "21d7db6978a150d0c22ff935ce18b451fb32436e2194d65e784b4eb7c73f124b",
+  // PX-073 (2026-12-16, for review with its pull request): one channel and type-only additions. `browser:setEmulation` (a browser
+  // session id main checks, and null or four values the host checks against its bounds) sets or resets the viewport a browser view
+  // emulates. Metrics only: no user agent, script, path or DevTools-protocol method crosses the bridge for it. `BrowserViewDescription`
+  // gains `emulation` (with whose it is, and `pending` while the page has not taken it). It is on no pane window's allow list (pane-windows.ts).
+  preloadSha256: "2f6d3f1a87d36dce3b4eafa991546497c03aa0ae1e1438e93f0b4ec09b577b0d",
   cspSha256: "e8c3fcc4286ba170b02ea95b02189f132b16228341d2002412facfec6eb929d1",
   webPreferencesSha256: "28515878dc43e119f2360de779e5a3733283d120b31a113837f7f7a6cf2356ee",
   windowOptionKeys: ["width", "height", "minWidth", "minHeight", "show", "webPreferences"],

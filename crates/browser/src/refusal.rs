@@ -76,6 +76,7 @@ pub fn escalation_for(code: &str) -> Escalation {
         | "ORIGIN_NOT_ALLOWED"
         | "CERTIFICATE_REJECTED"
         | "CERTIFICATE_PENDING"
+        | "EMULATION_HELD_BY_USER"
         | "NO_BROWSER_HOST"
         | "NO_BROWSER_SESSION" => Escalation::AskUser,
         // This route does not work.
@@ -110,7 +111,9 @@ pub const CDP_DENIED_DOMAINS: &[&str] = &[
 ];
 
 /// Methods denied outside the denied domains: cookies, the cache, file
-/// inputs, navigation and navigation history.
+/// inputs, navigation and navigation history, and device emulation, which
+/// only the host's own dispatch may use (it keeps the person's viewport and
+/// reverts the agent's at the end of its turn).
 pub const CDP_DENIED_METHODS: &[&str] = &[
     "Network.getCookies",
     "Network.getAllCookies",
@@ -134,6 +137,25 @@ pub const CDP_DENIED_METHODS: &[&str] = &[
     "Fetch.fulfillRequest",
     "Fetch.continueRequest",
     "Emulation.setUserAgentOverride",
+    "Emulation.setDeviceMetricsOverride",
+    "Emulation.clearDeviceMetricsOverride",
+    "Emulation.setTouchEmulationEnabled",
+    // The same powers under another name: the protocol keeps deprecated
+    // aliases, and headers carry cookies and the user agent.
+    "Network.setUserAgentOverride",
+    "Network.setExtraHTTPHeaders",
+    "Network.setCookieControls",
+    "Page.deleteCookie",
+    "Page.getCookies",
+    "Page.setDeviceMetricsOverride",
+    "Page.clearDeviceMetricsOverride",
+    "Page.setTouchEmulationEnabled",
+    "Emulation.setNavigatorOverrides",
+    "Emulation.setDocumentCookieDisabled",
+    "Emulation.setEmitTouchEventsForMouse",
+    "Emulation.setVisibleSize",
+    "Emulation.setPageScaleFactor",
+    "Emulation.resetPageScaleFactor",
 ];
 
 /// Whether a DevTools-protocol method is on the deny list. The check is on
@@ -154,6 +176,10 @@ mod tests {
     fn every_refusal_has_an_escalation_and_the_new_codes_ask_the_person() {
         assert_eq!(escalation_for("TARGET_NOT_ALLOWED"), Escalation::AskUser);
         assert_eq!(escalation_for("ORIGIN_NOT_ALLOWED"), Escalation::AskUser);
+        assert_eq!(
+            escalation_for("EMULATION_HELD_BY_USER"),
+            Escalation::AskUser
+        );
         assert_eq!(escalation_for("TARGET_STALE"), Escalation::ReObserve);
         assert_eq!(escalation_for("HUMAN_ACTIVE"), Escalation::Retry);
         assert_eq!(escalation_for("PERMISSION_REQUIRED"), Escalation::Abandon);
@@ -184,6 +210,11 @@ mod tests {
             "DOM.setFileInputFiles",
             "Page.navigate",
             "Page.getNavigationHistory",
+            "Emulation.setDeviceMetricsOverride",
+            "Emulation.setUserAgentOverride",
+            "Network.setUserAgentOverride",
+            "Page.setDeviceMetricsOverride",
+            "Page.setTouchEmulationEnabled",
         ] {
             assert!(cdp_denied(m), "{m} must be denied");
         }

@@ -1,0 +1,175 @@
+Running 7 tests using 1 worker
+Downloading Electron binary...
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  ✘  1 e2e/browser-boundary.spec.ts:77:1 › PX-073: every denied DevTools-protocol domain and method is refused typed at the running host, before the debugger is attached and after, and the page is untouched (14.9s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  ✘  2 e2e/browser-boundary.spec.ts:163:1 › PX-073: every browser tool is refused on a page that redirected itself to an origin outside the policy, and on a file: page, and the click that would resolve there never lands (3.7s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+Worker teardown timeout of 120000ms exceeded.
+Failed worker ran 1 test:
+e2e/browser-boundary.spec.ts:163:1 › PX-073: every browser tool is refused on a page that redirected itself to an origin outside the policy, and on a file: page, and the click that would resolve there never lands
+  ✘  3 e2e/browser-boundary.spec.ts:220:1 › PX-073: a page asking for the camera or the microphone is denied and the agent is told which, with a camera present (4.7s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+Worker teardown timeout of 120000ms exceeded.
+Failed worker ran 1 test:
+e2e/browser-boundary.spec.ts:220:1 › PX-073: a page asking for the camera or the microphone is denied and the agent is told which, with a camera present
+(Use `Electron --trace-warnings ...` to show where the warning was created)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  ✓  4 e2e/browser-boundary.spec.ts:249:1 › PX-073: a certificate nobody decides on is held for 60 seconds, then rejected, and no request is ever sent (1.4m)
+  ✘  5 e2e/browser-boundary.spec.ts:324:1 › PX-073: signing out leaves nothing the site stored in the partition's files - cookie, storage, service worker, cache storage, HTTP cache - and a download the page starts is never kept (18.0s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  ✘  6 e2e/browser-boundary.spec.ts:392:1 › PX-073: at the cap the product ships, the seventh hidden view reclaims the least recently used of them and the reset is stated (3.6s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  ✘  7 e2e/browser-boundary.spec.ts:434:1 › PX-073: a view that is loading a page is not reclaimed, however long ago it was used (16.9s)
+For help, see: https://nodejs.org/learn/getting-started/debugging
+  1) e2e/browser-boundary.spec.ts:77:1 › PX-073: every denied DevTools-protocol domain and method is refused typed at the running host, before the debugger is attached and after, and the page is untouched 
+    Error: electronApplication.evaluate: TypeError: globalThis.__modbitRawCdp is not a function
+        at eval (eval at evaluate (:311:30), <anonymous>:1:32)
+        at UtilityScript.evaluate (<anonymous>:313:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at eval (eval at evaluate (:311:30), <anonymous>:1:32)
+        at UtilityScript.evaluate (<anonymous>:313:16)
+        at UtilityScript.<anonymous> (<anonymous>:1:44)
+        at raw (apps/desktop/e2e/browser-boundary.spec.ts:110:11)
+        at apps/desktop/e2e/browser-boundary.spec.ts:129:18
+    attachment #1: app-at-close (image/jpeg) ───────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-ev-95635-r-and-the-page-is-untouched/at-close-1.jpg
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+    attachment #2: app-at-close (text/html) ────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-ev-95635-r-and-the-page-is-untouched/at-close-1.html
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+    Error Context: test-results/browser-boundary-PX-073-ev-95635-r-and-the-page-is-untouched/error-context.md
+    attachment #4: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-ev-95635-r-and-the-page-is-untouched/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-ev-95635-r-and-the-page-is-untouched/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  2) e2e/browser-boundary.spec.ts:163:1 › PX-073: every browser tool is refused on a page that redirected itself to an origin outside the policy, and on a file: page, and the click that would resolve there never lands 
+    Error: browser.emulate on the redirected page
+    expect(received).toContain(expected) // indexOf
+    Expected substring: "ORIGIN_NOT_ALLOWED"
+    Received string:    "status: REFUSED
+    error_code: TOOL_NOT_VISIBLE
+    error: the tool is not in this task's compiled surface (host support x policy)"
+      200 |     await toolResults(model, 5 + N, 90_000);
+      201 |     everyTool("").forEach((c, i) => {
+    > 202 |       expect(model.toolTexts[4 + i], `${c.name} on the redirected page`).toContain("ORIGIN_NOT_ALLOWED");
+          |                                                                          ^
+      203 |       expect(model.toolTexts[4 + i], c.name).toContain('"escalation":"ask_user"');
+      204 |     });
+      205 |     expect(landed.hits, "the page was reached by its own redirect and never acted on").toEqual(["/landed"]);
+        at forEach (apps/desktop/e2e/browser-boundary.spec.ts:202:74)
+        at apps/desktop/e2e/browser-boundary.spec.ts:201:19
+    Error Context: test-results/browser-boundary-PX-073-ev-0a80c-d-resolve-there-never-lands/error-context.md
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-ev-0a80c-d-resolve-there-never-lands/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-ev-0a80c-d-resolve-there-never-lands/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  3) e2e/browser-boundary.spec.ts:220:1 › PX-073: a page asking for the camera or the microphone is denied and the agent is told which, with a camera present 
+    Error: expect(received).toContain(expected) // indexOf
+    Expected substring: "the page asked for camera after the click"
+    Received string:    "status: APPLICATIONFAILURE
+    error_code: PERMISSION_REQUIRED
+    error: the page asked for media after the click; the session grants no permission; the page asked for a permission the session never grants (camera, location, notifications, …): the task cannot use that feature; say so
+    bytes_total: 53
+    bytes_included: 0..53
+    output:
+    {\"code\":\"PERMISSION_REQUIRED\",\"escalation\":\"abandon\"}failure_class: APPLICATION
+    retryable: true
+    recovery: the operation ran and reported failure; read its output and change the command or the code before running it again
+    repair: {\"code\":\"PERMISSION_REQUIRED\",\"evidence_refs\":[\"950b466bf02852a16cb674bc846c10d0f760699ed9939af1fdd3d0896c1cebdd\"],\"failure_class\":\"APPLICATION\",\"recovery_path\":\"the operation ran and reported failure; read its output and change the command or the code before running it again\",\"retryable\":true,\"user_action\":\"\"}
+    "
+      236 |     await toolResults(model, 6, 90_000);
+      237 |     expect(model.toolTexts[3]).toContain("PERMISSION_REQUIRED");
+    > 238 |     expect(model.toolTexts[3]).toContain("the page asked for camera after the click");
+          |                                ^
+      239 |     expect(model.toolTexts[5]).toContain("PERMISSION_REQUIRED");
+      240 |     expect(model.toolTexts[5]).toContain("the page asked for microphone after the click");
+      241 |     await expect.poll(async () => (await ui.evaluate((id) => window.modbit.describeBrowser(id), bsid))!.title).toBe("refused NotAllowedError");
+        at apps/desktop/e2e/browser-boundary.spec.ts:238:32
+    Error Context: test-results/browser-boundary-PX-073-a--83d52-which-with-a-camera-present/error-context.md
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-a--83d52-which-with-a-camera-present/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-a--83d52-which-with-a-camera-present/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  4) e2e/browser-boundary.spec.ts:324:1 › PX-073: signing out leaves nothing the site stored in the partition's files - cookie, storage, service worker, cache storage, HTTP cache - and a download the page starts is never kept 
+    Error: expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 3
+    - Array []
+    + Array [
+    +   "Cache/Cache_Data/8daaf55f98d2b334_0",
+    + ]
+      374 |     expect(site.hits, "the link was followed as far as the server").toContain("/dl");
+      375 |     expect([paths.downloads, paths.temp, dir].filter((p) => existsSync(join(p, `${MARK}.bin`))), "the download was not kept").toEqual([]);
+    > 376 |     expect(filesWith(dir, `${MARK}-download`)).toEqual([]);
+          |                                                ^
+      377 |
+      378 |     const cleared = await ui.evaluate((id) => window.modbit.clearBrowserData(id), bsid);
+      379 |     expect(cleared.cleared).toEqual([bsid]);
+        at apps/desktop/e2e/browser-boundary.spec.ts:376:48
+    Error Context: test-results/browser-boundary-PX-073-si-fe3d3-e-page-starts-is-never-kept/error-context.md
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-si-fe3d3-e-page-starts-is-never-kept/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-si-fe3d3-e-page-starts-is-never-kept/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  5) e2e/browser-boundary.spec.ts:392:1 › PX-073: at the cap the product ships, the seventh hidden view reclaims the least recently used of them and the reset is stated 
+    Error: six hidden views are kept
+    expect(received).toEqual(expected) // deep equality
+    - Expected  - 1
+    + Received  + 8
+    - Array []
+    + Array [
+    +   1,
+    +   2,
+    +   3,
+    +   4,
+    +   5,
+    +   6,
+    + ]
+      408 |   for (let i = 1; i <= 6; i += 1) views.push(await open(i));
+      409 |   await sleep(1_000);
+    > 410 |   expect(await reclaimed(), "six hidden views are kept").toEqual([]);
+          |                                                          ^
+      411 |   // The first is used again, so the second is the least recently used.
+      412 |   await ui.evaluate(([t, b]) => window.modbit.selectBrowserView(t!, b!), [views[0]!.taskId, views[0]!.bsid]);
+      413 |   views.push(await open(7));
+        at apps/desktop/e2e/browser-boundary.spec.ts:410:58
+    Error Context: test-results/browser-boundary-PX-073-at-ef12e-hem-and-the-reset-is-stated/error-context.md
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-at-ef12e-hem-and-the-reset-is-stated/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-at-ef12e-hem-and-the-reset-is-stated/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  6) e2e/browser-boundary.spec.ts:434:1 › PX-073: a view that is loading a page is not reclaimed, however long ago it was used 
+    Error: expect(received).toBe(expected) // Object.is equality
+    Expected: true
+    Received: false
+    Call Log:
+    - Timeout 15000ms exceeded while waiting on the predicate
+      458 |     expect(order, "the loading view is the least recently used").toEqual([...order].sort((a, b) => a - b));
+      459 |     // Two hidden are allowed and three are open: the idle one goes, the loading one stays, though it is older.
+    > 460 |     await expect.poll(async () => (await state(second)).reclaimed, { timeout: 15_000 }).toBe(true);
+          |                                                                                         ^
+      461 |     expect((await state(slow)).reclaimed).toBe(false);
+      462 |     release.open();
+      463 |     await readyForReview(ui, model);
+        at apps/desktop/e2e/browser-boundary.spec.ts:460:89
+    Error Context: test-results/browser-boundary-PX-073-a--671ef-owever-long-ago-it-was-used/error-context.md
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    test-results/browser-boundary-PX-073-a--671ef-owever-long-ago-it-was-used/trace.zip
+    Usage:
+        npx playwright show-trace test-results/browser-boundary-PX-073-a--671ef-owever-long-ago-it-was-used/trace.zip
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+  6 failed
+    e2e/browser-boundary.spec.ts:77:1 › PX-073: every denied DevTools-protocol domain and method is refused typed at the running host, before the debugger is attached and after, and the page is untouched 
+    e2e/browser-boundary.spec.ts:163:1 › PX-073: every browser tool is refused on a page that redirected itself to an origin outside the policy, and on a file: page, and the click that would resolve there never lands 
+    e2e/browser-boundary.spec.ts:220:1 › PX-073: a page asking for the camera or the microphone is denied and the agent is told which, with a camera present 
+    e2e/browser-boundary.spec.ts:324:1 › PX-073: signing out leaves nothing the site stored in the partition's files - cookie, storage, service worker, cache storage, HTTP cache - and a download the page starts is never kept 
+    e2e/browser-boundary.spec.ts:392:1 › PX-073: at the cap the product ships, the seventh hidden view reclaims the least recently used of them and the reset is stated 
+    e2e/browser-boundary.spec.ts:434:1 › PX-073: a view that is loading a page is not reclaimed, however long ago it was used 
+  1 passed (6.5m)
+  2 errors were not a part of any test, see above for details

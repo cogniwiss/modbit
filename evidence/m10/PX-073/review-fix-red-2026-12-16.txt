@@ -1,0 +1,214 @@
+# The tests of the review fixes on the reviewed product (browser.ts and browser-policy.ts of 4b6a7caa), 2026-12-16, macOS arm64.
+# The deny-list case of browser-boundary passes there: it walks the list itself and cannot see a missing alias. The unit test below does.
+
+Running 3 tests using 1 worker
+
+  ✓  1 e2e/browser-boundary.spec.ts:102:1 › PX-073: every denied DevTools-protocol domain and method is refused typed at the running host, before the debugger is attached and after, and the page is untouched (7.0s)
+  ✘  2 e2e/browser-emulation.spec.ts:215:1 › PX-073: a turn that ends while the page has a dialog open gives the viewport back when the person answers, and the agent reads the page afterwards (22.8s)
+  ✘  3 e2e/browser-emulation.spec.ts:276:1 › PX-073: on a page whose script does not yield, the person's viewport and Reset and the agent's request end while it still hangs, and the host keeps watching the page (39.5s)
+
+
+  1) e2e/browser-emulation.spec.ts:215:1 › PX-073: a turn that ends while the page has a dialog open gives the viewport back when the person answers, and the agent reads the page afterwards 
+
+    Error: the DevTools session outlives the wait
+
+    expect(received).toBe(expected) // Object.is equality
+
+    Expected: true
+    Received: false
+
+      249 |     await sleep(5_000);
+      250 |     expect(await titleOf(app, webContentsId)).toBe("Layout");
+    > 251 |     expect(await debuggerAttached(app, webContentsId), "the DevTools session outlives the wait").toBe(true);
+          |                                                                                                  ^
+      252 |     expect((await describeView(ui, bsid)).emulation).toBeNull();
+      253 |     // It also still knows the dialog: the task goes on, and the agent is told what blocks the page instead of waiting on it.
+      254 |     const sessionId = (await ui.evaluate(() => window.modbit.localState())).sessionId!;
+        at apps/desktop/e2e/browser-emulation.spec.ts:251:98
+
+    test-results/browser-emulation-PX-073-a-16bbb-t-reads-the-page-afterwards/at-close-4.jpg
+
+    test-results/browser-emulation-PX-073-a-16bbb-t-reads-the-page-afterwards/at-close-4.html
+
+
+
+
+
+
+  2) e2e/browser-emulation.spec.ts:276:1 › PX-073: on a page whose script does not yield, the person's viewport and Reset and the agent's request end while it still hangs, and the host keeps watching the page 
+
+    Error: the panel does not claim the page took it
+
+    expect(locator).toContainText(expected) failed
+
+    Locator: getByTestId('browser-emulation')
+    Expected substring: "has not taken it yet"
+    Received string:    "the page is laid out for 390 by 844 (touch), set by the agent for this turn: it ends with the turn"
+    Timeout: 15000ms
+
+    Call log:
+      - the panel does not claim the page took it getByTestId('browser-emulation') with timeout 15000ms
+      - waiting for getByTestId('browser-emulation')
+        34 × locator resolved to <span class="meta" role="status" data-by="AGENT" data-testid="browser-emulation">…</span>
+           - unexpected value "the page is laid out for 390 by 844 (touch), set by the agent for this turn: it ends with the turn"
+
+
+      299 |     await sleep(600);
+      300 |     await ui.getByTestId("browser-viewport-select").selectOption({ label: "Tablet, 768 by 1024" });
+    > 301 |     await expect(ui.getByTestId("browser-emulation"), "the panel does not claim the page took it").toContainText("has not taken it yet", { timeout: 15_000 });
+          |                                                                                                    ^
+      302 |     // The window is dragged to another size meanwhile: the Reset does not wait behind a refit for every step of it.
+      303 |     const steps = await app.evaluate(async ({ BrowserWindow }) => {
+      304 |       const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes("index.html")) ?? BrowserWindow.getAllWindows()[0]!;
+        at apps/desktop/e2e/browser-emulation.spec.ts:301:100
+
+    test-results/browser-emulation-PX-073-o-56fa4-ost-keeps-watching-the-page/at-close-1.jpg
+
+    test-results/browser-emulation-PX-073-o-56fa4-ost-keeps-watching-the-page/at-close-1.html
+
+
+
+
+
+
+  2 failed
+    e2e/browser-emulation.spec.ts:215:1 › PX-073: a turn that ends while the page has a dialog open gives the viewport back when the person answers, and the agent reads the page afterwards 
+    e2e/browser-emulation.spec.ts:276:1 › PX-073: on a page whose script does not yield, the person's viewport and Reset and the agent's request end while it still hangs, and the host keeps watching the page 
+  1 passed (1.2m)
+exit 1
+
+# node --test src/main/browser-policy.test.ts
+✔ PX-120: addresses are classified, IPv4-embedded IPv6 and every spelling of the metadata endpoint included (1.1485ms)
+✔ PX-120: a literal destination is refused unless the policy names the host, the address or the range; every spelling of an address is the address (0.820625ms)
+✔ PX-120: the connection check is on the address connected to — a name that resolves privately is refused whatever its name says (0.12775ms)
+✔ PX-120: a rule that is not a rule is dropped, never widened; the policy parses defensively (0.569ms)
+✔ PX-073: the per-call origin gate — file: never, unknown closed, the allow-list when configured (0.408041ms)
+✖ PX-073: the CDP deny list covers the domains and methods, only the host's structural methods pass, and it matches the Rust list (1.708083ms)
+✖ PX-073: every command of the protocol that reaches cookies, the user agent or the viewport is denied, whatever it is called (4.548959ms)
+✔ PX-121: URLs and console lines lose credentials, tokens and held secrets before they leave the host (0.685708ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 6
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 174.420125
+
+✖ failing tests:
+
+test at src/main/browser-policy.test.ts:133:1
+✖ PX-073: the CDP deny list covers the domains and methods, only the host's structural methods pass, and it matches the Rust list (1.708083ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  ... Skipped lines
+  
+    [
+      'DOM.setFileInputFiles',
+      'Emulation.clearDeviceMetricsOverride',
+  -   'Emulation.resetPageScaleFactor',
+      'Emulation.setDeviceMetricsOverride',
+  -   'Emulation.setDocumentCookieDisabled',
+  -   'Emulation.setEmitTouchEventsForMouse',
+  -   'Emulation.setNavigatorOverrides',
+  -   'Emulation.setPageScaleFactor',
+      'Emulation.setTouchEmulationEnabled',
+      'Emulation.setUserAgentOverride',
+  -   'Emulation.setVisibleSize',
+      'Fetch.continueRequest',
+      'Fetch.enable',
+      'Fetch.fulfillRequest',
+      'Network.clearBrowserCache',
+      'Network.clearBrowserCookies',
+  ...
+      'Network.setCookie',
+  -   'Network.setCookieControls',
+      'Network.setCookies',
+  -   'Network.setExtraHTTPHeaders',
+  -   'Network.setUserAgentOverride',
+      'Page.addScriptToEvaluateOnLoad',
+  -   'Page.clearDeviceMetricsOverride',
+  -   'Page.deleteCookie',
+  -   'Page.getCookies',
+      'Page.getNavigationHistory',
+      'Page.navigate',
+      'Page.navigateToHistoryEntry',
+      'Page.reload',
+      'Page.resetNavigationHistory',
+  -   'Page.setDeviceMetricsOverride',
+      'Page.setDownloadBehavior',
+  -   'Page.setTouchEmulationEnabled'
+    ]
+  
+      at TestContext.<anonymous> (apps/desktop/src/main/browser-policy.test.ts:156:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'DOM.setFileInputFiles', 'Emulation.clearDeviceMetricsOverride', 'Emulation.setDeviceMetricsOverride', 'Emulation.setTouchEmulationEnabled', 'Emulation.setUserAgentOverride', 'Fetch.continueRequest', 'Fetch.enable', 'Fetch.fulfillRequest', 'Network.clearBrowserCache', 'Network.clearBrowserCookies', 'Network.deleteCookies', 'Network.getAllCookies', 'Network.getCookies', 'Network.getResponseBody', 'Network.loadNetworkResource', 'Network.setCacheDisabled', 'Network.setCookie', 'Network.setCookies', 'Page.addScriptToEvaluateOnLoad', 'Page.getNavigationHistory', 'Page.navigate', 'Page.navigateToHistoryEntry', 'Page.reload', 'Page.resetNavigationHistory', 'Page.setDownloadBehavior' ],
+    expected: [
+      'DOM.setFileInputFiles',               'Emulation.clearDeviceMetricsOverride',
+      'Emulation.resetPageScaleFactor',      'Emulation.setDeviceMetricsOverride',
+      'Emulation.setDocumentCookieDisabled', 'Emulation.setEmitTouchEventsForMouse',
+      'Emulation.setNavigatorOverrides',     'Emulation.setPageScaleFactor',
+      'Emulation.setTouchEmulationEnabled',  'Emulation.setUserAgentOverride',
+      'Emulation.setVisibleSize',            'Fetch.continueRequest',
+      'Fetch.enable',                        'Fetch.fulfillRequest',
+      'Network.clearBrowserCache',           'Network.clearBrowserCookies',
+      'Network.deleteCookies',               'Network.getAllCookies',
+      'Network.getCookies',                  'Network.getResponseBody',
+      'Network.loadNetworkResource',         'Network.setCacheDisabled',
+      'Network.setCookie',                   'Network.setCookieControls',
+      'Network.setCookies',                  'Network.setExtraHTTPHeaders',
+      'Network.setUserAgentOverride',        'Page.addScriptToEvaluateOnLoad',
+      'Page.clearDeviceMetricsOverride',     'Page.deleteCookie',
+      'Page.getCookies',                     'Page.getNavigationHistory',
+      'Page.navigate',                       'Page.navigateToHistoryEntry',
+      'Page.reload',                         'Page.resetNavigationHistory',
+      'Page.setDeviceMetricsOverride',       'Page.setDownloadBehavior',
+      'Page.setTouchEmulationEnabled'
+    ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at src/main/browser-policy.test.ts:159:1
+✖ PX-073: every command of the protocol that reaches cookies, the user agent or the viewport is denied, whatever it is called (4.548959ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'Emulation.resetPageScaleFactor',
+  +   'Emulation.setDocumentCookieDisabled',
+  +   'Emulation.setEmitTouchEventsForMouse',
+  +   'Emulation.setNavigatorOverrides',
+  +   'Emulation.setPageScaleFactor',
+  +   'Emulation.setVisibleSize',
+  +   'Network.setExtraHTTPHeaders',
+  +   'Network.setUserAgentOverride',
+  +   'Network.setCookieControls',
+  +   'Page.clearDeviceMetricsOverride',
+  +   'Page.deleteCookie',
+  +   'Page.setDeviceMetricsOverride',
+  +   'Page.setTouchEmulationEnabled'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (apps/desktop/src/main/browser-policy.test.ts:171:10)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'Emulation.resetPageScaleFactor', 'Emulation.setDocumentCookieDisabled', 'Emulation.setEmitTouchEventsForMouse', 'Emulation.setNavigatorOverrides', 'Emulation.setPageScaleFactor', 'Emulation.setVisibleSize', 'Network.setExtraHTTPHeaders', 'Network.setUserAgentOverride', 'Network.setCookieControls', 'Page.clearDeviceMetricsOverride', 'Page.deleteCookie', 'Page.setDeviceMetricsOverride', 'Page.setTouchEmulationEnabled' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }

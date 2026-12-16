@@ -3,15 +3,22 @@ import { SiteAskCard } from "./site-ask.tsx";
 import type { TaskCard } from "../model.ts";
 import { browserState } from "../screens.ts";
 import { StateLine } from "../shell/state-line.tsx";
-import type { BrowserSessionSummary } from "../../preload/preload.ts";
+import type { BrowserDevice, BrowserEmulation, BrowserSessionSummary } from "../../preload/preload.ts";
 import "../state/types.ts";
+
+/** PX-073: the viewports the person picks from. */
+const VIEWPORTS: { label: string; device: BrowserDevice }[] = [
+  { label: "Phone, 390 by 844", device: { width: 390, height: 844, device_scale_factor: 3, mobile: true } },
+  { label: "Tablet, 768 by 1024", device: { width: 768, height: 1024, device_scale_factor: 2, mobile: true } },
+  { label: "Laptop, 1366 by 768", device: { width: 1366, height: 768, device_scale_factor: 1, mobile: false } },
+];
 
 /** Browser panel (M7.1, docs/22): the task's live Chromium session — main's
  *  sandboxed view placed over the placeholder below; the URL, title and
  *  state version are what the host reports, the lease what the Core
  *  records. The page's content never reaches this renderer. */
 export function Browser({ browsing, card, sessionId, onReopen, onClose }: { browsing: { taskId: string; browserSessionId: string | null; error: string | null }; card: TaskCard | null; sessionId: string | null; onReopen: () => void; onClose: () => void }) {
-  const [host, setHost] = useState<{ attached: boolean; shown: boolean; url: string; title: string; stateVersion: number; leaseGeneration: number; controller: "AGENT" | "USER"; stopped?: string | null; humanInputAt?: number; reclaimed?: boolean; certPending?: { id: string; hostPort: string; error: string; issuer: string; subject: string; validStart: number; validExpiry: number; fingerprint: string } | null; siteAsk?: { id: string; origin: string; url: string; atMs: number } | null; refusals?: number } | null>(null);
+  const [host, setHost] = useState<{ attached: boolean; shown: boolean; url: string; title: string; stateVersion: number; leaseGeneration: number; controller: "AGENT" | "USER"; stopped?: string | null; humanInputAt?: number; reclaimed?: boolean; certPending?: { id: string; hostPort: string; error: string; issuer: string; subject: string; validStart: number; validExpiry: number; fingerprint: string } | null; siteAsk?: { id: string; origin: string; url: string; atMs: number } | null; refusals?: number; emulation?: BrowserEmulation | null } | null>(null);
   const [controlBusy, setControlBusy] = useState(false);
   // PX-073: the certificates the person trusted (per workspace), and the last note about the view (reset, cleared).
   const [trusts, setTrusts] = useState<{ workspace: string; hostPort: string; fingerprint: string; issuer: string }[]>([]);
@@ -32,6 +39,12 @@ export function Browser({ browsing, card, sessionId, onReopen, onClose }: { brow
     const n = await window.modbit.clearBrowserCertificateTrusts();
     setViewNote(`${n} trusted certificate(s) forgotten`);
     loadTrusts();
+  };
+  // PX-073: whose viewport the page is laid out for; Reset drops whichever stands.
+  const emulation = host?.emulation ?? null;
+  const emulate = async (device: BrowserDevice | null) => {
+    if (!bsid) return;
+    await window.modbit.setBrowserEmulation(bsid, device).catch((e: Error) => setViewNote(e.message));
   };
   const [stopped, setStopped] = useState<string | null>(null);
   // IMP-EV-0085: the emergency stop — the host's input halts at once, the
@@ -164,6 +177,41 @@ export function Browser({ browsing, card, sessionId, onReopen, onClose }: { brow
           </button>
         </div>
       )}
+      <div className="actions" data-testid="browser-viewport">
+        <label>
+          Viewport{" "}
+          <select
+            data-testid="browser-viewport-select"
+            disabled={!bsid}
+            value={emulation ? (emulation.by === "USER" ? String(VIEWPORTS.findIndex((v) => v.device.width === emulation.width && v.device.height === emulation.height)) : "agent") : "own"}
+            onChange={(e) => void emulate(VIEWPORTS[Number(e.target.value)]?.device ?? null)}
+          >
+            <option value="own">Fit the panel</option>
+            {emulation?.by === "AGENT" && (
+              <option value="agent" disabled>
+                Set by the agent
+              </option>
+            )}
+            {VIEWPORTS.map((v, i) => (
+              <option key={v.label} value={String(i)}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {emulation && (
+          <>
+            <span className="meta" role="status" data-testid="browser-emulation" data-by={emulation.by}>
+              the page is laid out for {emulation.width} by {emulation.height}
+              {emulation.mobile ? " (touch)" : ""}, set by {emulation.by === "USER" ? "you: the agent cannot change it" : "the agent for this turn: it ends with the turn"}
+              {emulation.pending ? "; the page is busy and has not taken it yet" : ""}
+            </span>
+            <button type="button" data-testid="browser-emulation-reset" onClick={() => void emulate(null)}>
+              Reset viewport
+            </button>
+          </>
+        )}
+      </div>
       <div className="actions" data-testid="browser-data">
         <button type="button" data-testid="browser-clear-data" onClick={() => void clearData()} disabled={!bsid}>
           Sign out of sites (clear browser data)

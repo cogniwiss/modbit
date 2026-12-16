@@ -197,6 +197,20 @@ pub enum HostRequest {
         #[serde(default)]
         dy: i32,
     },
+    /// Emulate a device viewport for the rest of the turn, or (`device` absent)
+    /// drop the one the agent set (PX-073, CUC-G04). An agent input like
+    /// `Act`. The host shows it to the person with a Reset, refuses it over a
+    /// viewport the person set, and reverts it at [`HostRequest::EndEmulation`].
+    Emulate {
+        /// The viewport to emulate; `None` = back to the view's own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<Device>,
+    },
+    /// The turn is over (PX-073): revert whatever emulation the agent left.
+    /// The Core's own housekeeping, not an agent input: it is served whoever
+    /// holds control, under an emergency stop and whatever page the view is
+    /// on, and it leaves the person's emulation alone.
+    EndEmulation,
     /// The page's console messages after `since`, newest last (PX-121).
     Console {
         /// Return entries with a larger sequence number.
@@ -224,6 +238,20 @@ pub enum HostRequest {
     Isolation,
     /// Release the session's view.
     Close,
+}
+
+/// A device viewport to emulate (PX-073): metrics only. The user agent is
+/// never part of it (`Emulation.setUserAgentOverride` is on the deny list).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Device {
+    /// Viewport width in CSS pixels.
+    pub width: u32,
+    /// Viewport height in CSS pixels.
+    pub height: u32,
+    /// Device pixel ratio.
+    pub device_scale_factor: u32,
+    /// A touch device: the viewport meta tag is honoured and touch points are reported.
+    pub mobile: bool,
 }
 
 /// A rectangle in CSS pixels.
@@ -323,6 +351,17 @@ pub enum HostResponse {
         moved: bool,
         /// What scrolled: `page` or a description of the container.
         container: String,
+    },
+    /// The outcome of an `Emulate` or an `EndEmulation` (PX-073).
+    Emulated {
+        /// The page after.
+        state: PageState,
+        /// The viewport emulated now; `None` = the view's own.
+        #[serde(default)]
+        device: Option<Device>,
+        /// An emulation was dropped by this request.
+        #[serde(default)]
+        reverted: bool,
     },
     /// Console messages (PX-121; already redacted by the host, redacted
     /// again by the Core).

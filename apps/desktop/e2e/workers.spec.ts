@@ -112,7 +112,7 @@ async function launch(dataDir: string, extraEnv: Record<string, string>): Promis
 /** The bridge as the renderer sees it: typed requests by name, nothing generic. */
 const BRIDGE_ALLOW_LIST = [
   // PX-073 / PX-120 (browser hardening): policy, view ownership, certificate trust, sign-out.
-  "browserPolicy", "setBrowserPolicy", "listBrowserViews", "selectBrowserView", "browserRefusals", "decideBrowserCertificate", "browserCertificateTrusts", "clearBrowserCertificateTrusts", "clearBrowserData",
+  "browserPolicy", "setBrowserPolicy", "listBrowserViews", "selectBrowserView", "browserRefusals", "decideBrowserCertificate", "browserCertificateTrusts", "clearBrowserCertificateTrusts", "clearBrowserData", "setBrowserEmulation",
   // PX-127 (forge evidence): CI results and pull-request comments ingested by the Core, on the person's command.
   "ingestCiResults", "ingestReviewComments",
   // PX-046 / PX-047 (agent list and conversation): the Core's header, transcript and search projections, and its read and archive commands.

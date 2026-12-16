@@ -17,7 +17,8 @@ process.env.MODBIT_NEXT_PROMPT_SUGGESTIONS ??= "off";
 
 // PX-048: the typed apps panel (Changes, Terminal with a live build, its older output, the person's own terminal and a renderer crash, per-task panel state, the Browser app) runs on
 // the packaged build too, against the execd and Core the package carries.
-export const PACKAGED_SUBSET = ["conversation", "approvals", "supervision", "perf-budgets", "apps-panel", "terminal-history", "terminal-renderer-restart", "changes-app", "apps-panel-state", "apps-browser", "context"];
+// PX-073: the browser host's boundary (hardening, the deny list and what surrounds it, device emulation) is proven on the packaged build too.
+export const PACKAGED_SUBSET = ["conversation", "approvals", "supervision", "perf-budgets", "apps-panel", "terminal-history", "terminal-renderer-restart", "changes-app", "apps-panel-state", "apps-browser", "context", "browser-hardening", "browser-boundary", "browser-emulation"];
 
 export default defineConfig({
   testDir: ".",
