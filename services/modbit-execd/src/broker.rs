@@ -479,6 +479,9 @@ struct Broker {
     boot_secret: Vec<u8>,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
     by_request: Mutex<HashMap<String, String>>,
+    /// Held while a request is looked up, started and registered: two
+    /// requests with one id start one process.
+    starting: Mutex<()>,
     /// Authenticated connections right now (the orphan grace starts at 0).
     clients: AtomicUsize,
 }
@@ -704,6 +707,7 @@ pub async fn run(config: Config) -> Result<()> {
         boot_secret: boot_secret.clone(),
         sessions: Mutex::new(sessions),
         by_request: Mutex::new(by_request),
+        starting: Mutex::new(()),
         clients: AtomicUsize::new(0),
     });
     for s in broker.sessions.lock().await.values() {
@@ -1820,6 +1824,7 @@ impl Broker {
         if req.request_id.is_empty() {
             anyhow::bail!("request_id is required");
         }
+        let _starting = self.starting.lock().await;
         let existing = self.by_request.lock().await.get(&req.request_id).cloned();
         if let Some(id) = existing
             && let Some(s) = self.sessions.lock().await.get(&id).cloned()
@@ -1905,6 +1910,23 @@ impl Broker {
             process: std::sync::Mutex::new(None),
         });
         session.write_meta().await;
+        let started = Instant::now();
+        let stdin_open = req.stdin_mode == "open";
+        let spawned = if req.pty {
+            self.spawn_pty(Arc::clone(&session), &req, &cwd, started)
+                .await
+        } else {
+            self.spawn_piped(Arc::clone(&session), &req, &cwd, stdin_open, started)
+                .await
+        };
+        // A command that did not start is no session: neither spawn fails
+        // once its process runs, so there is nothing to end, list or replay,
+        // and a retry of the request tries again.
+        if let Err(e) = spawned {
+            session.log.lock().expect("log").remove_all();
+            let _ = std::fs::remove_file(&session.meta_path);
+            return Err(e);
+        }
         self.sessions
             .lock()
             .await
@@ -1913,15 +1935,6 @@ impl Broker {
             .lock()
             .await
             .insert(req.request_id.clone(), id.clone());
-        let started = Instant::now();
-        let stdin_open = req.stdin_mode == "open";
-        if req.pty {
-            self.spawn_pty(Arc::clone(&session), &req, &cwd, started)
-                .await?;
-        } else {
-            self.spawn_piped(Arc::clone(&session), &req, &cwd, stdin_open, started)
-                .await?;
-        }
         Ok((session, false))
     }
 
@@ -2151,6 +2164,16 @@ impl Broker {
         for (k, v) in req.env.iter().filter(|(k, _)| !secret_bearing(k)) {
             cmd.env(k, v);
         }
+        // Both ends of the terminal first: once the process runs nothing here
+        // can fail and leave it behind with no session.
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|e| anyhow::anyhow!("pty reader: {e}"))?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|e| anyhow::anyhow!("pty writer: {e}"))?;
         let child = pair
             .slave
             .spawn_command(cmd)
@@ -2165,14 +2188,6 @@ impl Broker {
         if let Some(h) = child.as_raw_handle() {
             *s.job.lock().await = crate::job::confine(h);
         }
-        let mut reader = pair
-            .master
-            .try_clone_reader()
-            .map_err(|e| anyhow::anyhow!("pty reader: {e}"))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| anyhow::anyhow!("pty writer: {e}"))?;
         *s.stdin.lock().await = Stdin::Pty(writer);
         let child = Arc::new(std::sync::Mutex::new(Some(child)));
         *s.killer.lock().await = Some(Killer::Pty(Arc::clone(&child)));

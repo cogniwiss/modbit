@@ -1206,6 +1206,55 @@ pub(crate) async fn write_terminal(
 /// The most of the person's terminals one task may have running.
 const MAX_USER_TERMINALS: usize = 8;
 
+/// Held from the count of a task's terminals to the record of the new one:
+/// opens that come at once cannot pass the bound together, and whoever holds
+/// it sees no shell that is started and not yet on the log.
+pub(crate) fn opening() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Failure injection for the proof of REQ-PX-048: abort the process at a
+/// named point, as a `SIGKILL` there would. `MODBIT_FAULT_TERMINAL_OPEN`
+/// names the point (`AFTER_START`: the broker runs the shell and the log does
+/// not know of it); unset in production.
+fn fault_point(point: &str) {
+    if std::env::var("MODBIT_FAULT_TERMINAL_OPEN").is_ok_and(|v| v == point) {
+        eprintln!("modbit-core: fault injection: aborting at {point}");
+        std::process::abort();
+    }
+}
+
+/// The record of a person's terminal the log does not know of: the Core that
+/// asked for it died before it wrote one, or the broker answered it too late.
+/// The kernel had allowed it: nothing is asked for before that. `None` for any
+/// other session.
+pub(crate) fn unrecorded_open(info: &modbit_terminal::SessionInfo) -> Option<TaskEvent> {
+    let (user_id, _) = info.owner.strip_prefix("user:")?.split_once("/task:")?;
+    Some(TaskEvent::UserTerminalOpened {
+        handle_id: info.session_id.clone(),
+        user_id: user_id.to_owned(),
+        argv: info.argv.clone(),
+        cwd: info.cwd.clone(),
+        decision: "recovered: the shell was found with no record of its start; which rule allowed it is not known".into(),
+    })
+}
+
+/// Whether the platform would run `p` as a program at all.
+fn is_program(p: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.is_absolute()
+            && p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
+}
+
 /// The person's shell: the account's own where the environment names a real
 /// one, the platform's otherwise. The client never names a program.
 fn user_shell() -> Vec<String> {
@@ -1213,7 +1262,7 @@ fn user_shell() -> Vec<String> {
     {
         let cmd = std::env::var("ComSpec")
             .ok()
-            .filter(|p| std::path::Path::new(p).is_file())
+            .filter(|p| is_program(std::path::Path::new(p)))
             .unwrap_or_else(|| "cmd.exe".into());
         vec![cmd]
     }
@@ -1221,10 +1270,7 @@ fn user_shell() -> Vec<String> {
     {
         let shell = std::env::var("SHELL")
             .ok()
-            .filter(|p| {
-                let p = std::path::Path::new(p);
-                p.is_absolute() && p.is_file()
-            })
+            .filter(|p| is_program(std::path::Path::new(p)))
             .unwrap_or_else(|| "/bin/sh".into());
         // A login shell: an app started from the desktop has a bare PATH.
         vec![shell, "-l".into()]
@@ -1246,6 +1292,9 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
     if p.rows > 500 || p.cols > 1000 {
         return reject(cid, "BAD_SIZE", "at most 500 rows by 1000 columns");
     }
+    // Before the task, the lease and the policy are read: what is decided
+    // below is decided on what holds when the shell starts.
+    let _opening = opening().lock().await;
     let task = match core.store.lock().await.task(&task_id) {
         Ok(Some(t)) => t,
         Ok(None) => return reject(cid, "UNKNOWN_TASK", task_id.to_string()),
@@ -1281,6 +1330,13 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
             &[env.command_type.as_bytes(), b"\0", &env.payload].concat(),
         ),
     };
+    // The command's own id names the request: a retry that finds no record
+    // (the Core died before it was written) finds the same shell.
+    let request_id = format!(
+        "user-terminal-{}",
+        modbit_protocol::local::encode_hex(&command_id)
+    );
+    let principal = user_principal(core, task_id);
     let prior = {
         let store = core.store.lock().await;
         match store.prior_command(&record) {
@@ -1328,6 +1384,24 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
             None => reject(cid, "UNKNOWN_SESSION", handle),
         };
     }
+    // Started by a Core that died before its record, and recorded since by
+    // the watcher, under no command: the answer is that terminal.
+    let mine = sessions
+        .iter()
+        .find(|s| s.request_id == request_id && s.owner == principal);
+    if let Some(info) = mine {
+        let store = core.store.lock().await;
+        let recorded = store
+            .read_aggregate_of_types(task_id.as_bytes(), &["UserTerminalOpened"], 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| Some((store.payload(&e.envelope).ok()?, e.offset)))
+            .find(|(p, _)| p["handle_id"] == info.session_id.as_str());
+        if let Some((p, offset)) = recorded {
+            let decision = p["decision"].as_str().unwrap_or_default().into();
+            return opened(info, decision, offset, true);
+        }
+    }
     let decision = match user_gate(core, &task)
         .await
         .decide_user_effect("terminal.open", &format!("open:{task_id}:{root}"))
@@ -1342,12 +1416,12 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
             );
         }
     };
-    let principal = user_principal(core, task_id);
-    if sessions
-        .iter()
-        .filter(|s| s.running && s.owner == principal)
-        .count()
-        >= MAX_USER_TERMINALS
+    if mine.is_none()
+        && sessions
+            .iter()
+            .filter(|s| s.running && s.owner == principal)
+            .count()
+            >= MAX_USER_TERMINALS
     {
         return reject(
             cid,
@@ -1370,12 +1444,7 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
     let mut client = client.act_as(principal);
     if let Err(e) = client
         .exec(wire::ExecRequest {
-            // The command's own id: a retry that finds no record (the Core
-            // died before it was written) finds the same shell.
-            request_id: format!(
-                "user-terminal-{}",
-                modbit_protocol::local::encode_hex(&command_id)
-            ),
+            request_id,
             argv: argv.clone(),
             cwd: root.clone(),
             env: vars,
@@ -1408,6 +1477,7 @@ pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandA
             }
         }
     };
+    fault_point("AFTER_START");
     let (offset, replayed) = match journal_as(
         core,
         &env,

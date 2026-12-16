@@ -43,6 +43,9 @@ export const PACKAGED = process.env.MODBIT_E2E_PACKAGED === "1";
 export async function launch(dataDir: string, opts: LaunchOptions = {}): Promise<{ app: ElectronApplication; page: Page }> {
   // A window the OS reports as covered gets no animation frames, and xterm.js paints its rows in one: the run must not depend on the runner's window stacking.
   const flags = ["--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"];
+  // An UNSIGNED package on a Mac can wait on the login keychain for leave that nobody is there to give. Off unless asked for: a run with
+  // MODBIT_E2E_MOCK_KEYCHAIN=1 says nothing about the real keychain.
+  if (process.env.MODBIT_E2E_MOCK_KEYCHAIN === "1") flags.push("--use-mock-keychain");
   const env: Record<string, string> = { ...(process.env as Record<string, string>), MODBIT_DATA_DIR: dataDir, MODBIT_CORE_BIN: coreBin, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", MODBIT_SUPPRESS_OS_NOTIFICATIONS: "1", MODBIT_QUIT_PROMPT: "off", ...opts.env };
   // A terminal the person opens runs their own shell: here a plain one, so the run does not depend on the machine's shell setup.
   if (process.platform !== "win32") env.SHELL = "/bin/sh";

@@ -94,7 +94,8 @@ Status unchanged: REAL_TESTING. Tier: release-critical. This section replaces it
 ### Runs (macOS arm64; `terminal-ownership/`)
 - `tests.log`: the full modbit-core and modbit-execd suites, clippy, lint policy, examples, typecheck, unit tests.
 - `desktop-e2e.log`: 65 passed, 2 skipped (one needs a live model, one is Windows only). px-202, agent-workspace and apps-panel-state passed in a separate run (4 passed).
-- `packaged.log`: the UNSIGNED package built from this branch, with its own Core and broker, 28 of 28, **with Chromium's mock keychain**. With this machine's real keychain, 18 passed, 3 failed and 7 did not run: `providerStatus` did not return, so the task was created and never started. `approvals.spec.ts`, which this change does not touch, fails the same way on that package. The likely cause is `safeStorage.isAsyncEncryptionAvailable` (#294) waiting on the keychain for an unsigned build; inferred from the mock keychain curing it, not traced. The flag was a local edit of the harness and is not committed.
+- `packaged.log`: the UNSIGNED package built from this branch, with its own Core and broker, 28 of 28, **with Chromium's mock keychain**. With this machine's real keychain, 18 passed, 3 failed and 7 did not run: `providerStatus` did not return, so the task was created and never started. `approvals.spec.ts`, which this change does not touch, fails the same way on that package. The likely cause is `safeStorage.isAsyncEncryptionAvailable` (#294) waiting on the keychain for an unsigned build; inferred from the mock keychain curing it, not traced. The flag was a local edit of the harness then; it is now `MODBIT_E2E_MOCK_KEYCHAIN=1`.
+- These runs are of 175ad1f7, except where the review section below says otherwise.
 - `mutations.log`: thirteen mutations (M1 to M12 and M9b), each killed. M1 and M12 restore the behaviour before this change, so they are also the failing-first runs. M6's test process hung after its tests had failed and was ended by hand.
 
 ### Not proven or not done
@@ -105,3 +106,25 @@ Status unchanged: REAL_TESTING. Tier: release-critical. This section replaces it
 5. Human review of the preload pin, now including `terminalOpen`.
 6. The packaged app on a Mac with its real keychain, unsigned (see Runs).
 7. `qual_px_132_three_dev_servers_...` is intermittent: 1 failure in 8 runs here, 3 in 8 on unmodified origin/main. Not caused by this change and not fixed by it.
+
+### Review of 175ad1f7: what was wrong and what changed (2026-12-16)
+
+Status unchanged: REAL_TESTING. Tier: release-critical. Every defect was reproduced by a failing test before its fix, except where said.
+
+- **A failed open could become a running terminal (blocker; real).** `modbit-execd` registered a session before it spawned, and kept it when the spawn failed; the same request then replayed it as started. This was there before this branch, for the agent's commands as well. Now a session is registered once its process runs; a failed start removes its files, frees the request id and is refused again on a retry. Both ends of the PTY are taken before the spawn, so nothing can fail after it. The lookup, the start and the registration are one step, so two requests with one id start one process. `OpenTerminal` takes `$SHELL` only when it is executable, and `/bin/sh` otherwise.
+- **The bound of eight could be passed (real: 14 parallel opens beside one running gave 15).** Opens hold one lock from the count to the record.
+- **A Core killed between the start and the record left a shell on no log (real).** The Core's watcher records such a shell (and, by reading only, one the broker started after the open had stopped waiting for it) as `UserTerminalOpened`, its decision marked `recovered`, and then its end. The command sent again answers with that terminal and is not counted as a ninth. Proven with the Core aborted at that point by `MODBIT_FAULT_TERMINAL_OPEN=AFTER_START`, which does nothing when unset.
+- **M1 did not prove that the lease holder is refused (real).** M1b does: only clients without the lease are refused, and the test fails at the holder's write.
+- **The live build's last assertion on Windows (likely real; not run).** Every platform now also checks that the compiler wrote each of the 150 outputs. macOS and Linux still require each project named exactly once, in order. On Windows, where the pseudo-console repaints and can drop a line, the names must come in build order and reach the last one; a repeated or a missing name is not caught there.
+- **ASK under the person's own command (docs gap; real).** docs/21 says it, and a test opens a terminal under `shell.exec: ASK` and reads the decision.
+- **The packaged run could not be repeated (real).** `MODBIT_E2E_MOCK_KEYCHAIN=1` gives the flag from the commit, and the package built from these fixes passed 34 of 34 that way with no local edit (the specs named in `review-fixes.log`, not the whole packaged subset). It proves nothing of the real keychain. The evidence for "on the packaged app" has to be the hosted packaged jobs.
+- **The manifest is stale (real; not done here).** docs/21 and this directory changed and the reseal is left to the landing.
+
+Evidence in `terminal-ownership/`: `review-fixes.log` (failing first, then the whole modbit-core and modbit-execd suites, clippy, lints, unit tests and the terminal, panel, dock and workers specs after the fixes) and `mutations.log` (M1b and M13 to M18, each killed). M13 restores the broker's old behaviour and is killed in the broker's suite and in the Core's.
+
+Limits of these fixes:
+1. On Unix the PTY library closes the pipe on which a failed `exec` is reported, so a program that passes the permission check and then cannot be executed (a script whose interpreter is missing) is reported as started. It is listed as running for an instant, then as ended, its end is recorded and its place is free. Tested; not a refusal.
+2. A shell started by a Core that died, in a broker that was then itself replaced and whose retention dropped the session, is on no log.
+3. The failed-start tests use a file its owner may not execute, so they fail if the suite is run as root.
+
+For the owner: the requirement's "scrolling beyond the window loads OutputRef ranges" holds for ended terminals only, and the text makes no exception. The Background list of the rail and the composer's tray stop a terminal on a second click and do not say that the process ends; the Terminal app does.

@@ -39,7 +39,9 @@ use prost::Message;
 
 use crate::runtime::{Lineage, append, typed};
 use crate::server::{Core, accept, error_code, id16, reject, require_lease, wire_id};
-use crate::terminal_stream::{Owner, broker, owner_task, sessions_of, user_gate};
+use crate::terminal_stream::{
+    Owner, broker, opening, owner_task, sessions_of, unrecorded_open, user_gate,
+};
 use crate::verify::UserEffect;
 
 /// A reason longer than this is cut.
@@ -445,8 +447,10 @@ fn watch_every() -> std::time::Duration {
 }
 
 /// Watch the broker's sessions for task-owned processes that ended without a
-/// record on their task's log, and record them (once each). Runs for the
-/// life of the Core; with no broker there is nothing to watch.
+/// record on their task's log, and record them (once each); and for a
+/// person's terminal whose start no log has, because the Core that started it
+/// died first. Runs for the life of the Core; with no broker there is nothing
+/// to watch.
 pub(crate) fn spawn_watcher(core: Arc<Core>) {
     if core.tools.execd.is_none() {
         return;
@@ -459,6 +463,8 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
         // `shell.start` is a terminal whose end is news).
         let mut seen: HashSet<String> = HashSet::new();
         let mut waiting: HashMap<String, std::time::Instant> = HashMap::new();
+        // The person's terminals whose start is known to be on the log.
+        let mut opened: HashSet<String> = HashSet::new();
         loop {
             tokio::time::sleep(every).await;
             let Ok((mut client, _)) = broker(&core).await else {
@@ -467,6 +473,47 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
             let Ok(sessions) = sessions_of(&mut client).await else {
                 continue;
             };
+            for info in &sessions {
+                let Owner::User(task_id) = Owner::of(&info.owner) else {
+                    continue;
+                };
+                if opened.contains(&info.session_id) {
+                    continue;
+                }
+                // An open in progress writes its own record.
+                let Ok(_opening) = opening().try_lock() else {
+                    break;
+                };
+                let mut store = core.store.lock().await;
+                let Ok(Some(task)) = store.task(&task_id) else {
+                    continue;
+                };
+                if !recorded_ends(&store, task_id)
+                    .started
+                    .contains(&info.session_id)
+                {
+                    let Some(event) = unrecorded_open(info) else {
+                        continue;
+                    };
+                    if append(
+                        &mut store,
+                        &core,
+                        Lineage::task(core.tenant_id, task.session_id, task_id),
+                        AggregateType::Task,
+                        *task_id.as_bytes(),
+                        vec![typed(
+                            event.event_type(),
+                            &event,
+                            Actor::Core("background-watcher".into()),
+                        )],
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
+                }
+                opened.insert(info.session_id.clone());
+            }
             for info in sessions {
                 if info.running || seen.contains(&info.session_id) {
                     continue;

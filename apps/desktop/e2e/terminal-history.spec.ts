@@ -149,9 +149,20 @@ test("a real build streams live into the Terminal tab: output arrives while the 
   expect(done.state).toBe("EXITED");
   expect(done.exitCode).toBe(0);
   expect(await terminalView().getAttribute("data-cursor"), "the view stands at the Core's head").toBe(done.bytesSoFar);
-  // It was a build: the compiler wrote the last project's output, and the view names every project once, in build order.
-  expect(existsSync(outputOf(repo, last))).toBe(true);
-  expect(await view()).toEqual(Array.from({ length: PROJECTS }, (_, i) => i));
+  // It was a build: the compiler wrote every project's output.
+  const all = Array.from({ length: PROJECTS }, (_, i) => i);
+  expect(all.filter((i) => !existsSync(outputOf(repo, i)))).toEqual([]);
+  const named = await view();
+  if (process.platform === "win32") {
+    // A Windows pseudo-console paints its own screen: it repaints lines already shown when the view attaches at another size, and can
+    // drop one (see the next test). So the count is not the compiler's; what holds there is that the names come in build order, each
+    // new one after the last, and reach the end.
+    const firsts = [...new Set(named)];
+    expect(firsts, "new projects only go forward").toEqual([...firsts].sort((a, b) => a - b));
+    expect(firsts.at(-1)).toBe(last);
+    return;
+  }
+  expect(named, "the view names every project once, in build order").toEqual(all);
 });
 
 test("scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view", async () => {

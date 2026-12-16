@@ -159,3 +159,132 @@ exit: 1 (KILLED)
     Received: 1
   1 failed
 
+## M13 a command that failed to start stays registered as a running session (the broker before this fix)
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-execd --test broker px_048
+exit: 101 (KILLED)
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... FAILED
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+thread 'px_048_a_command_that_cannot_start_leaves_no_session_behind' (35812809) panicked at services/modbit-execd/tests/broker.rs:817:13:
+pty true, attempt 0: [SessionInfo { session_id: "14b88fc3d46c893d", request_id: "absent-true", argv: ["/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpD9COGP/absent"], running: true, bytes_so_far: 0, exit_code: None, status: "RUNNING", replay_generation: 
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 2.33s
+
+## M13c the same mutation, seen from the Core
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... FAILED
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+thread 'px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place' (35830890) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:912:9:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+
+## M14 opens are counted and started with no lock across them
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_parallel_opens_never_pass_the_bound ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_parallel_opens_never_pass_the_bound' (35840768) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1034:5:
+  left: (14, 0)
+ right: (7, 7)
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.11s
+
+## M15 a shell that is not executable is taken
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... FAILED
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms' (35847436) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:958:33:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.98s
+
+## M16 a shell whose Core died before its record is never recorded
+file: services/modbit-core/src/background_process.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... FAILED
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... FAILED
+thread 'px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next' (35955753) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1081:9:
+no UserTerminalOpened after the restart: [("TaskCreated", Object {"base_revision": Null, "event_type": String("TaskCreated"), "execution_profile": String("local_trusted"), "goal_text": String("x"), "origin": String("cli"), "policy_profile_id": Null, "session_i
+thread 'px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end' (35955760) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1081:9:
+no UserTerminalEnded after the restart: [("TaskCreated", Object {"base_revision": Null, "event_type": String("TaskCreated"), "execution_profile": String("local_trusted"), "goal_text": String("x"), "origin": String("cli"), "policy_profile_id": Null, "session_id
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.03s
+
+## M17 a command sent again does not look for the record the next Core wrote
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next' (36008311) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1119:5:
+  left: Accepted
+ right: Replayed
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.35s
+
+## M18 two requests with one id may start at the same time
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-execd --test broker px_048
+exit: 101 (KILLED)
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... FAILED
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+thread 'px_048_a_command_that_cannot_start_leaves_no_session_behind' (36043138) panicked at services/modbit-execd/tests/broker.rs:839:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 2.51s
+
+## M1b an agent terminal refuses only a client that does not hold its input lease
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease' (36091319) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:500:9:
+expected a typed rejection, got Ok(TerminalWritten { bytes: 14, cursor: 8, offset: 13 })
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.40s
+
