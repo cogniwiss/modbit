@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { CoreSupervisor, freshId, type CoreClient, type CoreStatus } from "@modbit/ide-adapter-core";
 import { serializeEvent, type WireEvent } from "./events.js";
 import { BrowserHost } from "./browser.js";
-import { CredentialStore, type Decrypted } from "./credentials.js";
+import { answerWithin, CredentialStore, type Decrypted } from "./credentials.js";
 import { platformState } from "./platform.js";
 import { headersView, observeStreamEvent, pullRequestView, registerConversationHandlers } from "./conversation-ipc.js";
 import { notificationTarget, UpdatesRecord, withReadState, type HeaderFacts } from "./inbox-record.js";
@@ -1061,7 +1061,8 @@ handle("onboarding:providerStatus", async () => {
   // what this profile will hand it on the next start.
   const endpoints = await requireClient().listProviders().catch(() => []);
   const ready = endpoints.filter((e) => e.credentialAvailable).map((e) => e.endpoint);
-  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: await keychainUsable(), keychainBackend: keychainBackend() };
+  // Run waits for this answer, and a provider the Core already has does not need the keychain.
+  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: await answerWithin(keychainUsable(), 2000, false), keychainBackend: keychainBackend() };
 });
 handle("onboarding:trust", async (_e: IpcMainInvokeEvent, sessionId: unknown, workspaceRoot: unknown) => {
   const sid = requireSessionId(sessionId);

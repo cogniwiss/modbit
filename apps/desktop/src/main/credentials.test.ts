@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { CredentialStore, originOf, type SecretCrypto } from "./credentials.ts";
+import { answerWithin, CredentialStore, originOf, type SecretCrypto } from "./credentials.ts";
 
 /** A reversible stand-in for safeStorage: the store's rules are what is under test. */
 const fake: SecretCrypto = {
@@ -93,4 +93,11 @@ test("a secret under a rotated key is encrypted again; one that cannot be read y
   await store.unlock();
   assert.deepEqual(store.secretValues(), ["hunter2"]);
   assert.match(readFileSync(file, "utf8"), /"secretCiphertext":"new:/);
+});
+
+test("a keychain that does not answer holds up nothing that only reports its state", async () => {
+  const never = new Promise<boolean>(() => {});
+  assert.equal(await answerWithin(never, 20, false), false);
+  assert.equal(await answerWithin(Promise.resolve(true), 1000, false), true);
+  assert.equal(await answerWithin(Promise.reject(new Error("locked")), 1000, false), false);
 });

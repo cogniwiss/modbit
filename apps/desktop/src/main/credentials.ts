@@ -34,6 +34,25 @@ export function originOf(url: string): string | null {
 export type Decrypted = { plain: string; stale: boolean };
 export type SecretCrypto = { available(): Promise<boolean>; encrypt(plain: string): Promise<string>; decrypt(cipher: string): Promise<Decrypted> };
 
+/**
+ * What `ask` answers within `ms`, else `otherwise`. The operating system may hold its answer back for as long as a question of
+ * its own is on screen (the macOS keychain asking for access); what only reports the keychain's state does not wait for that.
+ * A rejection is `otherwise` too.
+ */
+export async function answerWithin<T>(ask: Promise<T>, ms: number, otherwise: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<T>((done) => {
+    timer = setTimeout(() => done(otherwise), ms);
+  });
+  try {
+    return await Promise.race([ask, late]);
+  } catch {
+    return otherwise;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class CredentialStore {
   /** Ciphertext records on disk; secrets in memory only when the OS offers no encryption. */
   private readonly memoryOnly = new Map<string, string>();
