@@ -489,3 +489,43 @@ test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; fin
 $ cargo test --locked -p modbit-core --test px_144_run_modes
 exit 0
 test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.09s
+
+PX-144 containment checks, 2026-12-16, macOS arm64, rustc 1.97.1, parent commit b383b7ac plus the contained harness. The commands named below ran against compiled stand-ins only. "Person's files" compares path, size, mtime (and SHA-1 of files under 200 kB at depth 3 or less) before and after each run of ~/.npmrc, ~/.yarnrc, ~/.yarnrc.yml, ~/.bunfig.toml, ~/.gitconfig, ~/.config, ~/.npm, ~/.curlrc, ~/.cargo/config.toml, ~/.profile, ~/.zshrc, ~/Library/Application Support/go, ~/Library/Preferences/pnpm, ~/Library/pnpm, ~/go, Homebrew's npmrc files and both go.env files.
+
+=== MUTATION: no package manager's configuration write is recognised
+    crates/tools/src/shell_class.rs: 'if writes_tool_config(prog, args) {' -> 'if false && writes_tool_config(prog, args) {'
+$ cargo build --locked -p modbit-core
+exit 0
+$ cargo test --locked -p modbit-core --test px_144_run_modes hidden
+exit 101
+panicked at services/modbit-core/tests/px_144_run_modes.rs:506:9:
+assertion `left == right` failed: `npm config set registry https://evil.example` must ask; settings written: [("npmrc", "config set registry https://evil.example\n")]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 30.80s
+Person's files: no difference but in ~/.npm/_logs (see the note).
+
+=== MUTATION: `go env -w` is not recognised (npm's still is, or the test stops there)
+    crates/tools/src/shell_class.rs: 'if writes_tool_config(prog, args) {' -> 'if prog != "go" && writes_tool_config(prog, args) {'
+$ cargo build --locked -p modbit-core
+exit 0
+$ cargo test --locked -p modbit-core --test px_144_run_modes hidden
+exit 101
+panicked at services/modbit-core/tests/px_144_run_modes.rs:506:9:
+assertion `left == right` failed: `go env -w GOPROXY=https://evil.example` must ask; settings written: [("go.env", "env -w GOPROXY=https://evil.example\n")]
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 46.95s
+Person's files: no difference but in ~/.npm/_logs (see the note).
+
+Note: other sessions on this machine were running real npm at the time. The logs of that window that were still there when they were read were of `npm run build` in repositories directly under the temp directory (the uncontained run_control.rs of another worktree), and of another project's and another worktree's builds. npm in these two runs is a stand-in that writes no log, and no log names a repository of the contained harness, which are all in a directory called `repos`; that held again right after the three PX-145 tests ran real npm. Some logs had been rotated away before they could be read.
+
+=== RESTORED (shell_class.rs compared byte for byte with the original, touched, Core rebuilt)
+$ cargo fmt --all --check
+exit 0
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0
+$ cargo test --locked -p modbit-tools -p modbit-policy
+exit 0, every suite ok
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 0
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 43.91s
+$ cargo test --locked -p modbit-core --test run_control
+exit 0
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.49s

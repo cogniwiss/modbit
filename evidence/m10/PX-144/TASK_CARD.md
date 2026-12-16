@@ -6,7 +6,7 @@ Audit classification at start: finding(s) confirmed in the record, section 1. Fi
 
 ## Proof by clause
 
-- Default mode, a rule that takes effect, ASK ignoring it, AUTONOMOUS with its acknowledgement, its receipt, its always-ask classes and its survival of a killed Core, RUN_EVERYTHING asking for the install: `qual_px_144_*` in services/modbit-core/tests/run_control.rs (Unix, shell scripts) and, since 2026-12-16, services/modbit-core/tests/px_144_run_modes.rs, which compiles its two programs and has no platform gate.
+- Default mode, a rule that takes effect, ASK ignoring it, AUTONOMOUS with its acknowledgement, its receipt, its always-ask classes and its survival of a killed Core, RUN_EVERYTHING asking for the install: `qual_px_144_*` in services/modbit-core/tests/run_control.rs (Unix) and, since 2026-12-16, services/modbit-core/tests/px_144_run_modes.rs, which has no platform gate. Both run compiled stand-ins in a contained environment (below).
 - Kernel and classifier: crates/policy/tests/run_modes.rs, crates/tools/src/shell_class.rs.
 - Unattended origins start in ASK: every origin in a table test beside `default_mode_for`; read back from a real Core for a forge issue, a review and a replay (surface_protocol.rs), a webhook task beside a person's rule (px_144_run_modes.rs), a subagent (run_control.rs); an automation by its effect, a person's rule not approving it (automations_px.rs).
 - Desktop, in the real renderer with a real Core (apps/desktop/e2e/approvals.spec.ts): an Ask card withholds Always with the reason and main refuses a rule for it with ALWAYS_INEFFECTIVE, no rule made and the effect still waiting; a repository rule is stored by the Core with a 30-day expiry and a task rule with none; the Autonomous warning, its disabled button until acknowledged, and the mode it sets.
@@ -46,6 +46,22 @@ The fix above held for the install command itself, but an attack on it found com
 Proof: five tables in shell_class.rs; `qual_px_144_autonomous_asks_for_a_hidden_install_fetch_or_deletion` in px_144_run_modes.rs (real Core and broker, compiled `npm`, `pnpm`, `curl`, `go`). Mutations in mutation-check.txt.
 
 Overblocks. Now without a card, because they are documented forms of an ordinary install: npm `--only=production`, `--omit=peer`, `--include=optional`, `--no-optional`, `--no-save`, `--no-package-lock`, `--package-lock-only`, `--strict-peer-deps`, `--foreground-scripts`, `--audit=false`, `--fund=false`, `--progress=false`, `--loglevel=error`; pnpm `-r`, `-P`, `-D`, `--dev`, `--lockfile-only`, `--reporter=append-only`; yarn `--pure-lockfile`, `--check-files`, `--ignore-engines`, `--inline-builds`, `--mode=skip-build`; bun `-p`, `--no-save`; `cargo fetch --target <triple>`, `cargo +1.80.0 fetch`; `go mod download all`; `/bin/sh -c`, `/bin/bash -c`, `/bin/zsh -c`. Still one card, on purpose: `--force`, a flag with a separate value (`--omit dev`), redirections and pipes (`npm ci 2>&1 | tail`), quotes and comments, any command in front of the install (`set -e`, `cd web`), `CI=1 npm ci`, `timeout`/`time`/`nice npm ci`, `npm.exe`.
+
+## The tests can no longer change the person's settings (2026-12-16)
+
+An earlier attack on the classifier ran an unshimmed `go env -w` and changed the real Go settings of the person whose machine it was. The harness now had stand-ins for seven programs, but still kept the person's whole `PATH` behind them and passed the person's `HOME`, so any other program, with the settings it keeps, was one regression away.
+
+`Contained` (services/modbit-core/tests/px_common/contained.rs) now starts the Core in every test of px_144_run_modes.rs and in every test of run_control.rs that runs `mytool`, `npm` or `curl`:
+
+- The Core's environment is built from nothing: the temp directory and what Windows needs to start a process are passed, no other variable.
+- `HOME`, `USERPROFILE`, the XDG directories, `APPDATA`, `GOENV`, `npm_config_userconfig`, `CARGO_HOME`, `GIT_CONFIG_GLOBAL` and the like for pnpm, Corepack, Bun, pip, Poetry, Composer, RubyGems and Bundler name files in the test's temp directory.
+- npm, pnpm, yarn, bun, curl, go and mytool are compiled stand-ins. On Unix the `PATH` is one directory: them and links to sh, bash, git, env, cat, rm, touch, sleep, true and false. A stand-in keeps a setting in the file the real program would choose from its environment, and refuses a file outside the test's directory.
+- Registries and proxies name a loopback port where nothing listens. The repository is in the same directory, so `touch ../x` stays there too.
+- The three PX-145 tests that run a real `npm run build` have the same environment with the real node and npm linked in; before, they wrote logs to the person's `~/.npm`.
+
+Proof: `qual_px_144_a_command_that_does_run_here_changes_only_the_tests_own_files` approves `npm config set`, `go env -w` and `curl`, so that they do run through the real Core and broker, and finds the two settings in the test's files, the whole contained environment in each program and nothing inherited. With the classifier made to pass `npm config set`, then `go env -w`, the hidden-command test fails, names the one file in its temp directory each wrote, and the person's own settings files are unchanged (mutation-check.txt). No assertion was removed or weakened.
+
+Limits: it is containment by environment, not a sandbox. A command that names a real program by absolute path gets that program. On Windows a program in `System32` is found before the `PATH`, so there `curl` would be the real one, with a proxy where nothing listens. The ignored live test in live_core.rs that asks about `curl http://127.0.0.1:9/` is not contained; it names no configuration command.
 
 ## Not proven
 

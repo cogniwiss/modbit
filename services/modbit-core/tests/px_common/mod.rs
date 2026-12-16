@@ -5,6 +5,7 @@
 //! drive. The model is a stand-in; everything the Core does with it is real.
 #![allow(dead_code)]
 
+pub mod contained;
 pub mod mcp_support;
 
 use std::io::{BufRead, BufReader};
@@ -36,12 +37,18 @@ impl CoreProcess {
         env: &[(&str, &str)],
         args: &[&str],
     ) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_modbit-core"))
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_modbit-core"));
+        cmd.envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        Self::launch(cmd, data_dir, args)
+    }
+
+    /// Start `cmd`, which is the Core with its environment decided.
+    fn launch(mut cmd: Command, data_dir: &std::path::Path, args: &[&str]) -> Self {
+        let mut child = cmd
             .arg("--data-dir")
             .arg(data_dir)
             .args(args)
             .stdin(Stdio::piped())
-            .envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())))
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -320,11 +327,19 @@ pub const NOOP_CHECK: (&str, &str) = (
 
 /// A committed repository of `files` with the no-op mandatory check (FIX-03).
 pub fn plain_repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+    plain_repo_in(&std::env::temp_dir(), files)
+}
+
+/// The same in a directory of `parent`.
+pub fn plain_repo_in(
+    parent: &std::path::Path,
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, String) {
     let mut with_check = files.to_vec();
     if !files.iter().any(|(p, _)| *p == NOOP_CHECK.0) {
         with_check.push(NOOP_CHECK);
     }
-    let repo = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir_in(parent).unwrap();
     for (p, c) in &with_check {
         let path = repo.path().join(p);
         if let Some(dir) = path.parent() {
