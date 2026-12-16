@@ -865,6 +865,10 @@ impl Risky {
         assert_equals_record("derived", &o, &derived);
         assert_equals_record("recorded", &o, &recorded);
         assert_eq!(derived["request"], recorded["request"]);
+        let r = &derived["request"];
+        assert_eq!(r["verification"], "PASSED", "what the checks showed: {r}");
+        assert_eq!(r["verified_success"], false, "{r}");
+        assert_eq!(r["final_outcome"], "open", "{r}");
     }
 }
 

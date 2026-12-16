@@ -1300,7 +1300,8 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
         };
         let mut cursor = core.store.lock().await.last_offset().unwrap_or(0);
         // Completed runs whose request was still open when they ended (an
-        // independent review pending): sealed once the record settles.
+        // independent review pending or unmet): sealed once the record
+        // settles.
         let mut open: Vec<(TaskId, modbit_domain::RunId, String)> = Vec::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
@@ -1362,9 +1363,9 @@ const OPEN_TRACE_BOUND: usize = 64;
 /// One run as a lab trace: the compiled skill configuration, the memory its
 /// prompts carried, each tool call with its arguments and response, the
 /// capability snapshot, the verification outcome and the cost — redacted.
-/// With it, whether the run's request is still open (its review pending), in
-/// which case the trace is not yet the one to seal. `None` for a run that is
-/// not on the log.
+/// With it, whether the run's request is still open (its review pending, or
+/// required and not to be had: a person decides), in which case the trace is
+/// not yet the one to seal. `None` for a run that is not on the log.
 fn trace_of_run(
     core: &Core,
     store: &modbit_event_store::EventStore,
@@ -1510,9 +1511,10 @@ fn trace_of_run(
     // Whether the run is a verified one is the accounting record's to say
     // (EPR-010, docs/27 §11.3): the request passed — a candidate stands, its
     // COMPLETION run passed with checks, neither the gate nor the independent
-    // reviewer turned it down at that revision, and no review is pending. A
-    // second definition here once sealed a candidate as VERIFIED the moment
-    // its run ended, and left it so when its reviewer returned it.
+    // reviewer turned it down at that revision, and no review it requires is
+    // still to be had. A second definition here once sealed a candidate as
+    // VERIFIED the moment its run ended, and left it so when its reviewer
+    // returned it.
     //
     // The record is the whole request's. A run whose candidate was sent back
     // is judged by it as of then: no candidate of this run stands, and the
@@ -1537,8 +1539,9 @@ fn trace_of_run(
     let verified = request.is_some_and(|r| r.verified_success && r.final_outcome == "pass");
     // A completed run whose request is open is not yet either: the caller
     // holds it until the record settles.
-    let pending =
-        end == "RunCompleted" && returned.is_none() && request.is_some_and(|r| r.review_pending);
+    let pending = end == "RunCompleted"
+        && returned.is_none()
+        && request.is_some_and(|r| r.review_pending || r.review_unmet);
     if let Some(r) = request.filter(|r| !r.verification.is_empty()) {
         verification.clone_from(&r.verification);
     }

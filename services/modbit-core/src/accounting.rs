@@ -497,8 +497,9 @@ pub(crate) struct RequestOutcome {
     /// The Acceptance Gate requires an independent review of the standing
     /// candidate, none has decided it and none is under way: it could not be
     /// started, or ended without a report. The obligation stands for a
-    /// person. `verified_success` speaks of the checks and is not changed by
-    /// it; a delegation is not verified while it stands (REQ-PX-220).
+    /// person, and until it is met the request is open and not verified,
+    /// whatever its checks showed (the owner's decision of 2026-12-16);
+    /// `verification` says what they showed.
     #[serde(default)]
     pub review_unmet: bool,
 }
@@ -1452,8 +1453,11 @@ pub(crate) fn derive_until(
         && !decisions_by_person
             .iter()
             .any(|(_, _, d)| at_revision(d) && d["decision"] == "ACCEPT");
-    rec.request.verified_success =
-        candidate_stands && verification == "PASSED" && !gate_rejects && !reviewer_returned;
+    rec.request.verified_success = candidate_stands
+        && verification == "PASSED"
+        && !gate_rejects
+        && !reviewer_returned
+        && !rec.request.review_unmet;
     rec.request.first_pass_success = rec.request.verified_success
         && rec.request.repair_turns == 0
         && rec.request.escalations == 0
@@ -1464,7 +1468,7 @@ pub(crate) fn derive_until(
     );
     rec.request.final_outcome = if task_state == "Cancelled" {
         "cancelled"
-    } else if rec.request.review_pending {
+    } else if rec.request.review_pending || rec.request.review_unmet {
         "open"
     } else if rec.request.verified_success {
         "pass"
@@ -2871,7 +2875,9 @@ mod tests {
 
     /// A review the gate requires and nothing decided is stated as unmet,
     /// not as pending, until a person accepts the candidate or a reviewer
-    /// decides at its revision. What the checks showed is left as it is.
+    /// decides at its revision. Until then the request is open and not
+    /// verified, whoever asked for it; what the checks showed is left as it
+    /// is.
     #[test]
     fn a_required_review_nobody_decided_is_unmet_until_someone_does() {
         let core = Actor::Core("test".into());
@@ -2938,7 +2944,12 @@ mod tests {
                 .unwrap();
             let r = request(&f, &ready);
             assert_eq!(r.review_unmet, unmet, "{why}: {r:?}");
-            assert!(!r.review_pending && r.verified_success, "{why}: {r:?}");
+            assert!(!r.review_pending, "{why}: {r:?}");
+            assert_eq!(r.verification, "PASSED", "{why}: {r:?}");
+            assert_eq!(r.verified_success, !unmet, "{why}: {r:?}");
+            assert_eq!(r.first_pass_success, !unmet, "{why}: {r:?}");
+            let outcome = if unmet { "open" } else { "pass" };
+            assert_eq!(r.final_outcome, outcome, "{why}: {r:?}");
             // A reviewer that starts with the run's end is under way.
             let started = Pending {
                 review_pending: true,
@@ -2974,11 +2985,16 @@ mod tests {
             let event = ev("ReviewDecisionRecorded", &event, core.clone());
             f.append(f.tenant, AggregateType::Task, false, vec![event])
                 .unwrap();
-            assert_eq!(
-                request(&f, &ready).review_unmet,
-                unmet,
-                "{decision} by {provenance} at {revision}"
-            );
+            let r = request(&f, &ready);
+            let why = format!("{decision} by {provenance} at {revision}");
+            assert_eq!(r.review_unmet, unmet, "{why}");
+            assert_eq!(r.verified_success, decision == "ACCEPT" && !unmet, "{why}");
+            let outcome = match (unmet, decision) {
+                (true, _) => "open",
+                (false, "ACCEPT") => "pass",
+                (false, _) => "partial",
+            };
+            assert_eq!(r.final_outcome, outcome, "{why}");
         }
     }
 

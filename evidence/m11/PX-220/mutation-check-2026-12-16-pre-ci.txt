@@ -88,3 +88,13 @@ assertion `left == right` failed: a parked child whose Core died as it was cance
 === BASELINE restored exit=0
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.32s
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.71s
+
+=== THE OWNER'S DECISION ON A PERSON'S OWN REQUEST (2026-12-16, later), macOS arm64
+Each mutation was applied, modbit-core rebuilt, the test run, the source restored.
+
+--- verified_success ignores review_unmet
+KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides (px_189_trace_outcome: 2 passed, 1 failed)
+--- final_outcome is open only for a pending review
+KILLED accounting::tests::a_required_review_nobody_decided_is_unmet_until_someone_does (8 passed, 1 failed)
+--- the lab holds a trace only for a pending review
+KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides (2 passed, 1 failed)

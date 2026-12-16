@@ -2567,7 +2567,7 @@ fn delegation_outcome(
         output_tokens: c.output_tokens,
         wall_clock_ms: c.wall_clock_ms,
         verification: r.verification.clone(),
-        verified: r.verified_success && r.final_outcome == "pass" && !r.review_unmet,
+        verified: r.verified_success && r.final_outcome == "pass",
         first_pass: r.first_pass_success,
         final_outcome: r.final_outcome.clone(),
         review_pending: r.review_pending,

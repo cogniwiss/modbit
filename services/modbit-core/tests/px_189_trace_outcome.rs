@@ -8,7 +8,9 @@
 //!   the trace agrees with `GetRequestOutcome`;
 //! * a candidate that needs an independent review is not sealed while the
 //!   review is pending; it is sealed `FAILED` when the reviewer returns it and
-//!   `VERIFIED` when the reviewer passes it; the request leaves one trace.
+//!   `VERIFIED` when the reviewer passes it; the request leaves one trace;
+//! * a candidate whose required review cannot run is open and not verified,
+//!   and it is not sealed either until a person decides.
 //!
 //! The model is a stand-in; the Core, its log, its verification engine, its
 //! isolated review and the lab are real.
@@ -263,7 +265,8 @@ mod reviewed {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use modbit_protocol::v1::{
-        ActivateModelRegistry, ModelRegistryView, StartTask, TaskRunStarted,
+        ActivateModelRegistry, DecideReview, ModelRegistryView, ReviewDecided, StartTask,
+        TaskRunStarted,
     };
     use modbit_providers::registry::{
         Economics, Governance, Latency, QualityFloor, REGISTRY_SCHEMA_VERSION, RegistryDocument,
@@ -381,6 +384,16 @@ mod reviewed {
     }
 
     pub async fn run(verdict: &'static str) -> Reviewed {
+        decided(verdict, None).await
+    }
+
+    /// The same candidate on a host with no review sandbox, so that the
+    /// review it requires cannot run and `person` decides.
+    pub async fn unreviewed(person: &'static str) -> Reviewed {
+        decided("", Some(person)).await
+    }
+
+    async fn decided(verdict: &'static str, person: Option<&str>) -> Reviewed {
         let key = SigningKey::from_bytes(&[43u8; 32]);
         let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
         let (_repo, root) = plain_repo(&[
@@ -425,6 +438,9 @@ mod reviewed {
         let lab_env = lab_dir.to_string_lossy().into_owned();
         let mut env: Vec<(String, String)> = model_env(&base);
         env.push(("MODBIT_REGISTRY_KEYS".into(), keys));
+        if person.is_some() {
+            env.push(("MODBIT_REVIEW_SANDBOX_DISABLE".into(), "1".into()));
+        }
         env.push(("MODBIT_SKILL_LAB_DIR".into(), lab_env));
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let core = CoreProcess::spawn_with_env(data.path(), &env);
@@ -491,16 +507,45 @@ mod reviewed {
         // is still out.
         tokio::time::sleep(Duration::from_secs(2)).await;
         let held = all_sealed(&lab_dir);
-        std::fs::write(&release, b"go").unwrap();
+        let settled_by = if let Some(decision) = person {
+            let before = outcome(&mut c, &task).await;
+            let r = &before["request"];
+            assert_eq!(r["review_unmet"], true, "{r}");
+            assert_eq!(r["review_pending"], false, "{r}");
+            assert_eq!(r["verification"], "PASSED", "{r}");
+            assert_eq!(r["verified_success"], false, "{r}");
+            assert_eq!(r["final_outcome"], "open", "{r}");
+            let ack = c
+                .command(envelope_fenced(
+                    rand_id(),
+                    "DecideReview",
+                    DecideReview {
+                        task_id: Some(task.clone()),
+                        decision: decision.into(),
+                        rejected: vec![],
+                        note: "read by a person".into(),
+                        expected_workspace_revision: 0,
+                    }
+                    .encode_to_vec(),
+                    g,
+                ))
+                .await
+                .unwrap();
+            let _: ReviewDecided = Client::result(&ack).unwrap();
+            "ReviewDecisionRecorded"
+        } else {
+            std::fs::write(&release, b"go").unwrap();
+            "ReviewerResultRecorded"
+        };
         let deadline = std::time::Instant::now() + Duration::from_secs(180);
         let events = loop {
             let evs = replay(&core, &session).await;
-            if types(&evs, "ReviewerResultRecorded") > 0 {
+            if types(&evs, settled_by) > 0 {
                 break evs;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "no review result: {:?}",
+                "no {settled_by}: {:?}",
                 evs.iter()
                     .filter_map(|e| e["event_type"].as_str())
                     .collect::<Vec<_>>()
@@ -511,7 +556,7 @@ mod reviewed {
         while all_sealed(&lab_dir).is_empty() {
             assert!(
                 std::time::Instant::now() < deadline,
-                "no trace was sealed after the review reported"
+                "no trace was sealed after {settled_by}"
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -594,5 +639,39 @@ async fn px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided()
             r.record["request"]
         );
         assert_eq!(t.verification_result, "PASSED", "{verdict}");
+    }
+}
+
+/// A candidate whose required review cannot run is nobody's success yet: its
+/// request is open, the lab holds its run, and a person's decision settles
+/// both.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides() {
+    for (decision, verified, outcome) in [("RETURN", false, "FAILED"), ("ACCEPT", true, "VERIFIED")]
+    {
+        let r = reviewed::unreviewed(decision).await;
+        assert!(
+            !r.events
+                .iter()
+                .any(|e| e["event_type"] == "ReviewLegActivated"),
+            "{decision}: the premise: no reviewer was started"
+        );
+        assert!(
+            r.held.is_empty(),
+            "{decision}: nothing is sealed before a person decides: {:?}",
+            r.held.iter().map(|t| &t.outcome).collect::<Vec<_>>()
+        );
+        let request = &r.record["request"];
+        assert_eq!(
+            request["verified_success"], verified,
+            "{decision}: {request}"
+        );
+        if verified {
+            assert_eq!(request["final_outcome"], "pass", "{decision}: {request}");
+            assert_eq!(request["review_unmet"], false, "{decision}: {request}");
+        }
+        assert_eq!(r.traces.len(), 1, "{decision}: one trace");
+        assert_eq!(r.traces[0].outcome, outcome, "{decision}: {request}");
     }
 }
