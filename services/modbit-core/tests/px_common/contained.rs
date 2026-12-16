@@ -17,7 +17,9 @@ use std::path::{Path, PathBuf};
 
 /// The programs the tests name that install, fetch or keep settings. A test
 /// whose commands name another adds it here before it runs them.
-const STAND_INS: &[&str] = &["npm", "pnpm", "yarn", "bun", "curl", "go", "mytool"];
+const STAND_INS: &[&str] = &[
+    "npm", "pnpm", "yarn", "bun", "curl", "go", "mytool", "make", "cp", "sed", "fd", "deno",
+];
 
 /// The real programs a command, or the Core's own Git, needs.
 const BASICS: &[&str] = &[
