@@ -5,13 +5,14 @@
 //! terminal result settles the work node it owned, with the envelope as the
 //! node's evidence; a child whose verification failed never closes a node,
 //! whatever it says about itself; a spawn on a node with an open dependency
-//! is refused with a typed reason.
+//! is refused with a typed reason; a Core that dies at the child's end comes
+//! back to one envelope and one settlement.
 //!
 //! Real: the `modbit-core` binary and its socket, the SQLite store, real
 //! child tasks in real Git worktrees, the repository's real verification
 //! commands, the priced model registry. Stand-in: the model, a scripted
-//! OpenAI-compatible server.
-#![cfg(unix)]
+//! OpenAI-compatible server. The repositories' checks are `git` commands, so
+//! the file runs on Windows, Linux and macOS alike.
 
 mod px_common;
 
@@ -116,6 +117,66 @@ fn child(dir: &str, file: &str, follow_ups: &[&str]) -> Vec<Value> {
     ]
 }
 
+/// What src/b/b.txt holds while the repository's check passes.
+const GOOD: &str = "good\n";
+
+/// A child whose one change breaks the repository's check.
+fn overwriting_child() -> Vec<Value> {
+    use sha2::Digest;
+    let hash = hex::encode(sha2::Sha256::digest(GOOD.as_bytes()));
+    vec![
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "the file is written", "expected_files": ["src/b/b.txt"]}}]}),
+        json!({"calls": [{"name": "change.apply", "args": {"path": "src/b/b.txt", "op": "replace", "content": "x\n", "expected_content_hash": hash}}]}),
+        json!({"calls": [{"name": "task.complete", "args": {"summary": "done, verified and ready to merge", "self_review": {"findings": []}}}]}),
+    ]
+}
+
+/// The envelope's outcome is the child's own accounting record, field by
+/// field: cost, time and verdict alike.
+fn assert_equals_record(node: &str, o: &Value, record: &Value) {
+    let (req, cost) = (&record["request"], &record["cost"]);
+    assert_eq!(
+        o["cost_minor"], cost["total_minor"],
+        "{node}: cost\n{o}\n{cost}"
+    );
+    assert_eq!(o["subtree_minor"], cost["subtree_minor"], "{node}");
+    assert_eq!(o["input_tokens"], cost["input_tokens"], "{node}");
+    assert_eq!(o["output_tokens"], cost["output_tokens"], "{node}");
+    assert_eq!(o["currency"], cost["currency"], "{node}");
+    // Time: the run's, from its first event to its end. What the Core does
+    // about a run that is over (its ticket, its worktree) is not in it.
+    assert_eq!(
+        o["wall_clock_ms"], cost["wall_clock_ms"],
+        "{node}: time\n{o}\n{cost}"
+    );
+    assert_eq!(
+        o["verification"], req["verification"],
+        "{node}: verdict\n{o}\n{req}"
+    );
+    assert_eq!(o["first_pass"], req["first_pass_success"], "{node}");
+    assert_eq!(o["final_outcome"], req["final_outcome"], "{node}");
+    assert_eq!(
+        o["verified"].as_bool().unwrap(),
+        req["verified_success"].as_bool().unwrap() && req["final_outcome"] == "pass",
+        "{node}"
+    );
+    assert_eq!(
+        o["accounting_version"], record["accounting_version"],
+        "{node}"
+    );
+}
+
+/// The result object an envelope names, from the Core's object store.
+fn result_object(data: &std::path::Path, envelope: &Value) -> Value {
+    let r = envelope["result_ref"].as_str().unwrap();
+    let path = data
+        .join("core")
+        .join("objects")
+        .join(&r[..2])
+        .join(&r[2..]);
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
 /// The latest state of each work node of `task`, from the log.
 fn work_nodes(events: &[Value], task: &str) -> std::collections::BTreeMap<String, Value> {
     let mut nodes = std::collections::BTreeMap::new();
@@ -135,16 +196,17 @@ async fn qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_n
     let key = ed25519_dalek::SigningKey::from_bytes(&[220u8; 32]);
     let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
     let signed = registry(&key);
-    // The repository's one mandatory check fails once src/b/b.txt exists: the
-    // child that writes it cannot be verified, whatever its summary says.
+    // The repository's one mandatory check fails once src/b/b.txt is
+    // overwritten: the child that writes it cannot be verified, whatever its
+    // summary says.
     let (_repo, root) = plain_repo(&[
         ("notes.md", "notes\n"),
         ("src/a/.keep", ""),
-        ("src/b/.keep", ""),
+        ("src/b/b.txt", GOOD),
         ("src/c/.keep", ""),
         (
             ".modbit/verification.json",
-            "{\"commands\": [{\"id\": \"no-b\", \"argv\": [\"test\", \"!\", \"-e\", \"src/b/b.txt\"]}]}",
+            "{\"commands\": [{\"id\": \"no-b\", \"argv\": [\"git\", \"grep\", \"-q\", \"good\", \"--\", \"src/b/b.txt\"]}]}",
         ),
     ]);
     let parent = vec![
@@ -165,7 +227,7 @@ async fn qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_n
     ];
     let (a, b, d) = (
         child("src/a", "a.txt", &["add a test for src/a/a.txt", "  "]),
-        child("src/b", "b.txt", &[]),
+        overwriting_child(),
         child("src/c", "c.txt", &[]),
     );
     let reply: Reply = Arc::new(move |body, results| {
@@ -301,40 +363,14 @@ async fn qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_n
             "{node}: the envelope carries no outcome: {env}"
         );
         let record = outcome(&mut c, &admitted[node]).await;
-        let (req, cost) = (&record["request"], &record["cost"]);
-        assert_eq!(
-            o["cost_minor"], cost["total_minor"],
-            "{node}: cost\n{o}\n{cost}"
-        );
-        assert_eq!(o["subtree_minor"], cost["subtree_minor"], "{node}");
-        assert_eq!(o["input_tokens"], cost["input_tokens"], "{node}");
-        assert_eq!(o["output_tokens"], cost["output_tokens"], "{node}");
-        assert_eq!(o["currency"], cost["currency"], "{node}");
-        assert_eq!(
-            o["verification"], req["verification"],
-            "{node}: verdict\n{o}\n{req}"
-        );
-        assert_eq!(o["first_pass"], req["first_pass_success"], "{node}");
-        assert_eq!(o["final_outcome"], req["final_outcome"], "{node}");
-        assert_eq!(
-            o["verified"].as_bool().unwrap(),
-            req["verified_success"].as_bool().unwrap() && req["final_outcome"] == "pass",
-            "{node}"
-        );
-        assert_eq!(
-            o["accounting_version"], record["accounting_version"],
-            "{node}"
-        );
-        // Time is the record's as it stood when the run ended: never more
-        // than the record read afterwards, and a real duration.
-        let (at_end, later) = (
-            o["wall_clock_ms"].as_u64().unwrap(),
-            cost["wall_clock_ms"].as_u64().unwrap(),
-        );
-        assert!(at_end > 0 && at_end <= later, "{node}: {at_end} vs {later}");
+        assert_equals_record(node, o, &record);
         assert!(
             o["cost_minor"].as_u64().unwrap() > 0,
             "{node}: a priced run costs something"
+        );
+        assert!(
+            o["wall_clock_ms"].as_u64().unwrap() > 0,
+            "{node}: a run takes time"
         );
     }
 
@@ -361,6 +397,28 @@ async fn qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_n
         wa["proposed_follow_ups"],
         json!(["add a test for src/a/a.txt"]),
         "{wa}"
+    );
+
+    // ... and what the parent expected of the delegation is recorded with it,
+    //    beside what the child changed.
+    let kept = result_object(dir.path(), wa);
+    assert_eq!(kept["expected_artifacts"], json!(["src/a/a.txt"]), "{kept}");
+    assert_eq!(
+        kept["expected_verification"], "the repository check passes",
+        "{kept}"
+    );
+    assert_eq!(kept["artifacts"], json!(["src/a/a.txt"]), "{kept}");
+    assert_eq!(kept["outcome"], wa["outcome"], "{kept}");
+    // A delegation that stated no expectation records none.
+    let kept = result_object(dir.path(), result_of("wb"));
+    assert!(
+        kept["expected_artifacts"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+            && kept["expected_verification"]
+                .as_str()
+                .is_none_or(str::is_empty),
+        "{kept}"
     );
 
     // 3. The child whose verification failed did not close its node, though
@@ -501,24 +559,23 @@ async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_o
             "tests/test_login.py",
             "def test_login():\n    assert True\n",
         ),
-        ("check.sh", "grep -q 'validated' src/auth/login.py\n"),
         ("notes.md", "notes\n"),
         (
             ".modbit/verification.json",
-            "{\"commands\": [{\"id\": \"gate\", \"argv\": [\"sh\", \"check.sh\"]}]}",
+            "{\"commands\": [{\"id\": \"gate\", \"argv\": [\"git\", \"grep\", \"-q\", \"validated\", \"--\", \"src/auth/login.py\"]}]}",
         ),
     ]);
     let hash = hex::encode(sha2::Sha256::digest(LOGIN.as_bytes()));
     let files = json!(["src/auth/login.py", "db/migrations/002_add.sql"]);
     let child = vec![
-        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["sh check.sh"]}}]}),
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["git grep -q validated -- src/auth/login.py"]}}]}),
         json!({"calls": [{"name": "fs.read", "args": {"path": "src/auth/login.py"}}]}),
         json!({"calls": [{"name": "change.apply", "args": {"path": "src/auth/login.py", "op": "replace", "content": "def login(u, p):\n    # validated\n    return u == 'a' and p\n", "expected_content_hash": hash}}]}),
         json!({"calls": [{"name": "change.apply", "args": {"path": "db/migrations/002_add.sql", "op": "create", "content": "alter table t add column name text;\n"}}]}),
         // The migration is declared again once it exists (diff invariant DI-2).
-        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["sh check.sh"], "reason": "the migration is part of the plan"}}]}),
-        json!({"calls": [{"name": "test.run", "args": {"argv": ["sh", "check.sh"], "inherit_env": true}}]}),
-        json!({"calls": [{"name": "task.complete", "args": {"summary": "validated login, migration added, all verified", "self_review": {"findings": []}, "verification": ["sh check.sh"]}}]}),
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["git grep -q validated -- src/auth/login.py"], "reason": "the migration is part of the plan"}}]}),
+        json!({"calls": [{"name": "test.run", "args": {"argv": ["git", "grep", "-q", "validated", "--", "src/auth/login.py"], "inherit_env": true}}]}),
+        json!({"calls": [{"name": "task.complete", "args": {"summary": "validated login, migration added, all verified", "self_review": {"findings": []}, "verification": ["git grep -q validated -- src/auth/login.py"]}}]}),
     ];
     let parent = vec![
         json!({"calls": [{"name": "plan.update", "args": {"outcome": "note", "expected_files": ["notes.md"], "protected_effects": ["git.merge"]}}]}),
@@ -731,7 +788,8 @@ fn unchecked_repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
         .canonicalize()
         .unwrap()
         .to_string_lossy()
-        .into_owned();
+        .trim_start_matches(r"\\?\")
+        .to_owned();
     (repo, root)
 }
 
@@ -820,4 +878,612 @@ async fn qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_n
     assert_eq!(record["request"]["verified_success"], false, "{record}");
     let nodes = work_nodes(&events, &hex_id(&task));
     assert_ne!(nodes["wa"]["status"], "DONE", "{:#?}", nodes["wa"]);
+}
+
+/// One parent that delegates, its children and the Core they run on. The
+/// Core can be killed and started again on the same data directory.
+struct Rig {
+    _repo: tempfile::TempDir,
+    dir: tempfile::TempDir,
+    base: String,
+    seen: Seen,
+    session: Id,
+    task: Id,
+    core: CoreProcess,
+    c: Client,
+    g: Option<u64>,
+    _approver: tokio::task::JoinHandle<()>,
+}
+
+/// Start `parent` on a Core with `fault` in its environment. `children` are
+/// scripts by the goal that selects them.
+async fn rig(parent: Vec<Value>, children: Vec<(&str, Vec<Value>)>, fault: &[(&str, &str)]) -> Rig {
+    // The check passes until src/b/b.txt is overwritten.
+    let (repo, root) = plain_repo(&[
+        ("notes.md", "notes\n"),
+        ("src/a/.keep", ""),
+        ("src/b/b.txt", GOOD),
+        (
+            ".modbit/verification.json",
+            "{\"commands\": [{\"id\": \"good-b\", \"argv\": [\"git\", \"grep\", \"-q\", \"good\", \"--\", \"src/b/b.txt\"]}]}",
+        ),
+    ]);
+    let children: Vec<(String, Vec<Value>)> = children
+        .into_iter()
+        .map(|(goal, script)| (format!("Task goal: {goal}"), script))
+        .collect();
+    let reply: Reply = Arc::new(move |body, results| {
+        let text = body["messages"].to_string();
+        children
+            .iter()
+            .find(|(goal, _)| text.contains(goal.as_str()))
+            .map_or(&parent, |(_, script)| script)
+            .get(results)
+            .cloned()
+            .unwrap_or_else(|| json!({"text": "nothing further"}))
+    });
+    let (base, seen) = scripted_model_fn(reply).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = spawn_core(dir.path(), &base, fault);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x61).await;
+    let approver = spawn_approver(&core, &session, g).await;
+    let task = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x62,
+        "local_trusted",
+        "delegate the work",
+    )
+    .await;
+    start(&mut c, &task, g).await;
+    Rig {
+        _repo: repo,
+        dir,
+        base,
+        seen,
+        session,
+        task,
+        core,
+        c,
+        g,
+        _approver: approver,
+    }
+}
+
+fn spawn_core(data: &std::path::Path, base: &str, fault: &[(&str, &str)]) -> CoreProcess {
+    let mut env = model_env(base);
+    env.push(("MODBIT_CAPACITY".into(), "model=4,provider=8".into()));
+    let mut refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    refs.extend_from_slice(fault);
+    CoreProcess::spawn_with_env(data, &refs)
+}
+
+/// `StartTask`, which also resumes a suspended one; whether it did.
+async fn start(c: &mut Client, task: &Id, g: Option<u64>) -> bool {
+    let ack = c
+        .command(envelope_fenced(
+            rand_id(),
+            "StartTask",
+            modbit_protocol::v1::StartTask {
+                task_id: Some(task.clone()),
+                endpoint: String::new(),
+                model: "gpt-5-mini".into(),
+                max_turns: 40,
+                max_tool_calls: 0,
+                max_no_progress_turns: 6,
+                skills: vec![],
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let r: modbit_protocol::v1::TaskRunStarted = Client::result(&ack).unwrap();
+    r.resumed
+}
+
+impl Rig {
+    /// Wait for the injected fault to take the Core down at its point.
+    async fn wait_for_death(&mut self) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !self.core.has_exited() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the fault point was never reached"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    /// The same data directory under a new Core, killed first if it lives.
+    async fn restart(&mut self) {
+        self.core.kill();
+        self.core = spawn_core(self.dir.path(), &self.base, &[]);
+        self.c = self.core.client().await;
+        let ack = self
+            .c
+            .command(envelope(
+                rand_id(),
+                "AcquireSessionLease",
+                modbit_protocol::v1::AcquireSessionLease {
+                    session_id: Some(self.session.clone()),
+                    owner: "after-the-kill".into(),
+                }
+                .encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+        let l: modbit_protocol::v1::SessionLeaseAcquired = Client::result(&ack).unwrap();
+        self.g = Some(l.lease_generation);
+        self._approver = spawn_approver(&self.core, &self.session, self.g).await;
+    }
+
+    async fn resume(&mut self) {
+        assert!(start(&mut self.c, &self.task, self.g).await, "resumed");
+    }
+
+    async fn events(&self) -> Vec<Value> {
+        replay(&self.core, &self.session).await
+    }
+
+    /// The parent's run over, and the log as it then stands.
+    async fn finish(&mut self) -> Vec<Value> {
+        let st = wait_task(&mut self.c, &self.task, 180).await;
+        let events = self.events().await;
+        assert!(
+            !st.loop_alive && st.state == "ReadyForReview",
+            "the parent completes: {st:?}\n{:#?}\n{:#?}",
+            brief(&events),
+            self.tool_results()
+        );
+        events
+    }
+
+    /// What the parent's model was last told by its tools, shortened.
+    fn tool_results(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|b| {
+                b["messages"]
+                    .to_string()
+                    .contains("Task goal: delegate the work")
+            })
+            .map(|b| {
+                b["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|m| m["role"] == "tool")
+                    .map(|m| m["content"].to_string().chars().take(4_000).collect())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// The delegation's events, for a failure message.
+fn brief(events: &[Value]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|e| {
+            let t = e["event_type"].as_str().unwrap_or_default();
+            t.starts_with("Subagent")
+                || t.starts_with("Task")
+                || (t.starts_with("Run") && t != "RunStepStarted")
+                || t == "WorkNodesChanged"
+                || t == "AgentNodeTransitioned"
+        })
+        .map(|e| {
+            format!(
+                "{} {} {}",
+                e["task_id"].as_str().unwrap_or_default(),
+                e["event_type"],
+                e["payload"]["payload"]
+            )
+            .chars()
+            .take(500)
+            .collect()
+        })
+        .collect()
+}
+
+/// The child admitted for work node `node`: its agent and its task.
+fn admitted(events: &[Value], node: &str) -> (String, String) {
+    events
+        .iter()
+        .filter(|e| e["event_type"] == "SubagentAdmitted")
+        .map(|e| &e["payload"]["payload"])
+        .find(|p| p["work_node"] == node)
+        .map(|p| {
+            (
+                p["agent_id"].as_str().unwrap().to_owned(),
+                p["child_task_id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .unwrap_or_else(|| panic!("no child for {node}: {:#?}", brief(events)))
+}
+
+fn envelopes(events: &[Value]) -> Vec<Value> {
+    events
+        .iter()
+        .filter(|e| e["event_type"] == "SubagentResultRecorded")
+        .map(|e| e["payload"]["payload"].clone())
+        .collect()
+}
+
+/// Where `agent` stands on its parent's graph, from the log.
+fn agent_status(events: &[Value], agent: &str) -> String {
+    events
+        .iter()
+        .rev()
+        .filter(|e| e["event_type"] == "AgentNodeTransitioned")
+        .map(|e| &e["payload"]["payload"])
+        .find(|p| p["agent_id"] == agent)
+        .map(|p| p["to"].as_str().unwrap().to_owned())
+        .unwrap_or_default()
+}
+
+/// How many times work node `id` of `task` was recorded in `status`.
+fn settlements(events: &[Value], task: &str, id: &str, status: &str) -> usize {
+    events
+        .iter()
+        .filter(|e| e["event_type"] == "WorkNodesChanged" && e["task_id"] == task)
+        .flat_map(|e| {
+            e["payload"]["payload"]["changed"]
+                .as_array()
+                .unwrap()
+                .clone()
+        })
+        .filter(|n| n["id"] == id && n["status"] == status)
+        .count()
+}
+
+fn plan_step() -> Value {
+    json!({"calls": [{"name": "plan.update", "args": {"outcome": "note", "expected_files": ["notes.md"], "protected_effects": ["git.merge"]}}]})
+}
+
+fn spawn_step(node: &str, objective: &str, dir: &str) -> Value {
+    json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": objective, "write_scope": [dir], "work_node": node}}]})
+}
+
+fn wait_step() -> Value {
+    json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 20000}}]})
+}
+
+fn complete_step() -> Value {
+    json!({"calls": [{"name": "task.complete", "args": {"summary": "done", "self_review": {"findings": []}}}]})
+}
+
+/// The Core dies between a child's end and the update of the node it owned:
+/// right before the append that holds the envelope, and right after the one
+/// that holds the child's terminal events. Either way the restart converges
+/// to one envelope and one settlement, the parent reads the result and
+/// completes, and another restart adds nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges() {
+    for fault in [
+        ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"),
+        ("MODBIT_FAULT_KILL_AFTER_EVENT", "TaskReadyForReview:1"),
+    ] {
+        // Brought back with its completion accepted and its end lost, the
+        // child's model is asked again, and completes again.
+        let mut script = child("src/a", "a.txt", &["add a test for src/a/a.txt"]);
+        script.push(script[2].clone());
+        let mut rig = rig(
+            vec![
+                plan_step(),
+                spawn_step("wa", "create src/a/a.txt", "src/a/"),
+                wait_step(),
+                json!({"calls": [{"name": "git.merge.abort", "args": {"child": "k1", "discard": true, "reason": "fixture"}}]}),
+                complete_step(),
+            ],
+            vec![("create src/a/a.txt", script)],
+            &[fault],
+        )
+        .await;
+        rig.wait_for_death().await;
+        rig.restart().await;
+        // The child's end and the parent's record of it are one append: the
+        // log holds both or neither, before anything is resumed.
+        let events = rig.events().await;
+        let (agent, child_task) = admitted(&events, "wa");
+        let child_log = child_task.replace('-', "");
+        let ended = events
+            .iter()
+            .any(|e| e["event_type"] == "TaskReadyForReview" && e["task_id"] == child_log);
+        assert_eq!(
+            ended,
+            envelopes(&events).len() == 1,
+            "{fault:?}: the child ended {ended}, and the parent's record says otherwise: {:#?}",
+            brief(&events)
+        );
+        assert_eq!(ended, fault.0 == "MODBIT_FAULT_KILL_AFTER_EVENT");
+
+        rig.resume().await;
+        let events = rig.finish().await;
+        let parent = hex_id(&rig.task);
+        let check = |events: &[Value]| -> Value {
+            let all = envelopes(events);
+            assert_eq!(
+                all.len(),
+                1,
+                "{fault:?}: one envelope: {:#?}",
+                brief(events)
+            );
+            assert_eq!(all[0]["status"], "COMPLETED", "{fault:?}: {}", all[0]);
+            assert_eq!(all[0]["summary"], "done, verified and ready to merge");
+            assert_eq!(
+                all[0]["proposed_follow_ups"],
+                json!(["add a test for src/a/a.txt"])
+            );
+            assert_eq!(all[0]["outcome"]["verified"], true, "{fault:?}: {}", all[0]);
+            assert_eq!(
+                settlements(events, &parent, "wa", "DONE"),
+                1,
+                "{fault:?}: one settlement: {:#?}",
+                brief(events)
+            );
+            assert_eq!(
+                work_nodes(events, &parent)["wa"]["evidence_refs"],
+                json!([format!("result:{}", all[0]["result_ref"].as_str().unwrap())]),
+                "{fault:?}"
+            );
+            assert_eq!(agent_status(events, &agent), "COMPLETED", "{fault:?}");
+            all[0].clone()
+        };
+        let result = check(&events);
+        let record = outcome(&mut rig.c, &child_task).await;
+        assert_equals_record("wa", &result["outcome"], &record);
+        assert!(
+            rig.tool_results()
+                .iter()
+                .any(|t| t.contains("status: SUCCESS") && t.contains("first_pass")),
+            "{fault:?}: agent.wait handed the result over: {:#?}",
+            rig.tool_results()
+        );
+        // Again: recovery has nothing left to do and does nothing.
+        rig.restart().await;
+        assert_eq!(check(&rig.events().await), result, "{fault:?}");
+    }
+}
+
+/// The same window for a child whose check fails: its end and its envelope
+/// are on the log together, its node stays open and the agent's node follows
+/// the child, so the parent is never left waiting for a child that stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node() {
+    for fault in [
+        ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"),
+        ("MODBIT_FAULT_KILL_AFTER_EVENT", "TaskWaiting:1"),
+    ] {
+        let mut rig = rig(
+            vec![
+                plan_step(),
+                spawn_step("wb", "overwrite src/b/b.txt", "src/b/"),
+                wait_step(),
+            ],
+            vec![("overwrite src/b/b.txt", overwriting_child())],
+            &[fault],
+        )
+        .await;
+        rig.wait_for_death().await;
+        rig.restart().await;
+        let events = rig.events().await;
+        let (agent, child_task) = admitted(&events, "wb");
+        let parent = hex_id(&rig.task);
+        let stopped_itself = fault.0 == "MODBIT_FAULT_KILL_AFTER_EVENT";
+        let all = envelopes(&events);
+        assert_eq!(
+            all.len(),
+            usize::from(stopped_itself),
+            "{fault:?}: {:#?}",
+            brief(&events)
+        );
+        assert_eq!(
+            agent_status(&events, &agent),
+            "WAITING",
+            "{fault:?}: the node follows the child: {:#?}",
+            brief(&events)
+        );
+        if stopped_itself {
+            assert_eq!(all[0]["outcome"]["verified"], false, "{}", all[0]);
+            let record = outcome(&mut rig.c, &child_task).await;
+            assert_equals_record("wb", &all[0]["outcome"], &record);
+        }
+        // Resumed, the child stops short again; the node never closes.
+        rig.resume().await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        let events = loop {
+            let events = rig.events().await;
+            if envelopes(&events).len() > all.len() {
+                break events;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{fault:?}: no envelope after the resume: {:#?}",
+                brief(&events)
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        };
+        assert_eq!(
+            settlements(&events, &parent, "wb", "DONE"),
+            0,
+            "{fault:?}: {:#?}",
+            brief(&events)
+        );
+        for e in envelopes(&events) {
+            assert_eq!(e["outcome"]["verified"], false, "{fault:?}: {e}");
+        }
+    }
+}
+
+/// A child's CANCELLED envelope leaves its node BLOCKED with the reason.
+fn assert_cancelled(events: &[Value], parent: &str, agent: &str, why: &str) -> Value {
+    let all: Vec<Value> = envelopes(events)
+        .into_iter()
+        .filter(|e| e["status"] != "PARKED")
+        .collect();
+    assert_eq!(all.len(), 1, "{why}: {:#?}", brief(events));
+    let r = all[0].clone();
+    assert_eq!(r["status"], "CANCELLED", "{why}: {r}");
+    assert_eq!(r["work_node"], "wa", "{why}: {r}");
+    assert_eq!(r["outcome"]["verified"], false, "{why}: {r}");
+    assert_eq!(r["outcome"]["final_outcome"], "cancelled", "{why}: {r}");
+    let wa = &work_nodes(events, parent)["wa"];
+    assert_eq!(wa["status"], "BLOCKED", "{why}: {wa:#?}");
+    assert!(
+        wa["blockers"][0].as_str().unwrap().contains("cancelled"),
+        "{why}: {wa:#?}"
+    );
+    assert_eq!(
+        wa["evidence_refs"].as_array().unwrap().last().unwrap(),
+        &json!(format!("result:{}", r["result_ref"].as_str().unwrap())),
+        "{why}: {wa:#?}"
+    );
+    assert_eq!(settlements(events, parent, "wa", "DONE"), 0, "{why}");
+    assert_eq!(agent_status(events, agent), "CANCELLED", "{why}");
+    r
+}
+
+/// A cancelled child is a terminal child: it leaves one envelope equal to its
+/// record and a node that is blocked, not done and not still active - when
+/// its loop ends it, when it had no loop because it was parked, and when the
+/// Core died before the loop could end it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() {
+    let cancel = json!({"calls": [{"name": "agent.cancel", "args": {"idempotency_key": "k1", "reason": "no longer needed"}}]});
+    let park = json!({"calls": [{"name": "agent.park", "args": {"idempotency_key": "k1"}}]});
+    let spawn = || spawn_step("wa", "create src/a/a.txt", "src/a/");
+    let collect = json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 15000}}]});
+    let none: &[(&str, &str)] = &[];
+    for (why, parent, fault) in [
+        (
+            "a running child",
+            vec![
+                plan_step(),
+                spawn(),
+                cancel.clone(),
+                collect.clone(),
+                complete_step(),
+            ],
+            none,
+        ),
+        (
+            "a parked child",
+            vec![
+                plan_step(),
+                spawn(),
+                park.clone(),
+                collect.clone(),
+                cancel.clone(),
+                collect.clone(),
+                complete_step(),
+            ],
+            none,
+        ),
+        (
+            "a child whose Core died before it ended",
+            vec![
+                plan_step(),
+                spawn(),
+                cancel.clone(),
+                collect.clone(),
+                complete_step(),
+            ],
+            &[("MODBIT_FAULT_KILL_BEFORE_EVENT", "RunCancelled:1")][..],
+        ),
+        (
+            "a parked child whose Core died as it was cancelled",
+            vec![
+                plan_step(),
+                spawn(),
+                park,
+                collect.clone(),
+                cancel,
+                collect,
+                complete_step(),
+            ],
+            &[("MODBIT_FAULT_KILL_AFTER_EVENT", "TaskCancelled:1")][..],
+        ),
+    ] {
+        // The child's second answer never comes: it is running, and has
+        // changed nothing, when the parent acts on it.
+        let dir = tempfile::tempdir().unwrap();
+        let never = dir.path().join("never").to_string_lossy().into_owned();
+        let mut script = child("src/a", "a.txt", &[]);
+        script[1]["wait_file"] = json!(never);
+        let mut rig = rig(parent, vec![("create src/a/a.txt", script)], fault).await;
+        if !fault.is_empty() {
+            rig.wait_for_death().await;
+            rig.restart().await;
+            rig.resume().await;
+        }
+        let events = rig.finish().await;
+        let parent = hex_id(&rig.task);
+        let (agent, child_task) = admitted(&events, "wa");
+        let r = assert_cancelled(&events, &parent, &agent, why);
+        let record = outcome(&mut rig.c, &child_task).await;
+        assert_equals_record(why, &r["outcome"], &record);
+        rig.restart().await;
+        assert_eq!(
+            assert_cancelled(&rig.events().await, &parent, &agent, why),
+            r,
+            "{why}: a restart adds nothing"
+        );
+    }
+}
+
+/// A child admitted whose run could not start has failed: its envelope says
+/// so, and the node it was given is FAILED, not left active under an agent
+/// that will never work it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it() {
+    let mut rig = rig(
+        vec![
+            plan_step(),
+            spawn_step("wa", "create src/a/a.txt", "src/a/"),
+            wait_step(),
+            complete_step(),
+        ],
+        vec![("create src/a/a.txt", child("src/a", "a.txt", &[]))],
+        &[("MODBIT_FAULT_SPAWN", "START")],
+    )
+    .await;
+    let events = rig.finish().await;
+    let parent = hex_id(&rig.task);
+    let (agent, child_task) = admitted(&events, "wa");
+    assert_eq!(
+        agent_status(&events, &agent),
+        "FAILED",
+        "{:#?}",
+        brief(&events)
+    );
+    let all = envelopes(&events);
+    assert_eq!(all.len(), 1, "{:#?}", brief(&events));
+    let r = &all[0];
+    assert_eq!(r["status"], "FAILED", "{r}");
+    assert_eq!(r["outcome"]["verified"], false, "{r}");
+    let record = outcome(&mut rig.c, &child_task).await;
+    assert_equals_record("wa", &r["outcome"], &record);
+    let wa = &work_nodes(&events, &parent)["wa"];
+    assert_eq!(wa["status"], "FAILED", "{wa:#?}");
+    assert!(
+        wa["blockers"][0]
+            .as_str()
+            .unwrap()
+            .contains("the child failed"),
+        "{wa:#?}"
+    );
+    assert_eq!(
+        wa["evidence_refs"],
+        json!([format!("result:{}", r["result_ref"].as_str().unwrap())]),
+        "{wa:#?}"
+    );
+    assert_eq!(settlements(&events, &parent, "wa", "DONE"), 0);
 }

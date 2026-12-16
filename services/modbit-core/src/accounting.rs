@@ -44,7 +44,9 @@ use crate::runtime::{Lineage, append, typed};
 use crate::server::Core;
 
 /// Accounting rules version, carried by every record.
-pub(crate) const ACCOUNTING_VERSION: &str = "request-accounting/1";
+/// `/2` ends the wall clock at the request's last run's end; `/1` let it run
+/// on through whatever the Core or a person recorded about it afterwards.
+pub(crate) const ACCOUNTING_VERSION: &str = "request-accounting/2";
 
 /// What the record does not claim.
 const NOT_CLAIMED: &[&str] = &[
@@ -372,7 +374,10 @@ pub(crate) struct Cost {
     pub verification: VerificationCost,
     /// Tool and process time.
     pub tools: ToolCost,
-    /// First to last event of the request, milliseconds.
+    /// From the request's first event to the end of its last run (its
+    /// reviewer's included), milliseconds; to its latest event while a run
+    /// is open. What is recorded about a run that is over - its ticket, its
+    /// worktree, a decision on it - does not lengthen it (REQ-PX-220).
     pub wall_clock_ms: u64,
     /// REQ-PX-139: what the request's subagents (and theirs) cost, each
     /// counted once as its own subtree — the same priced attempts, from the
@@ -726,6 +731,8 @@ pub(crate) struct Pending {
     pub stop: String,
     /// A reviewer leg activates in the same batch.
     pub review_pending: bool,
+    /// When the run ends: the time its terminal events are recorded with.
+    pub at: modbit_domain::Timestamp,
 }
 
 // ---- Derivation ----
@@ -1149,9 +1156,22 @@ pub(crate) fn derive_until(
     let mut stop_marks: Vec<(u64, &'static str)> = Vec::new();
     let mut starts: Vec<u64> = Vec::new();
     let (mut first_at, mut last_at) = (i64::MAX, i64::MIN);
+    // The runs open at this point of the log, and when the last one ended.
+    let mut open_runs: HashSet<RunId> = HashSet::new();
+    let mut run_end_at: Option<i64> = None;
     for e in &evs {
         first_at = first_at.min(e.at);
         last_at = last_at.max(e.at);
+        match (e.ty, e.run) {
+            ("RunStarted" | "RunResumed", Some(r)) => {
+                open_runs.insert(r);
+            }
+            ("RunCompleted" | "RunCancelled" | "RunFailed" | "RunSuspended", Some(r)) => {
+                open_runs.remove(&r);
+                run_end_at = Some(e.at);
+            }
+            _ => {}
+        }
         let x = p(e);
         let request = on_request(e);
         match e.ty {
@@ -1843,10 +1863,10 @@ pub(crate) fn derive_until(
     rec.cost.complete = rec.cost.held_unknown_minor == 0 && rec.cost.unpriced_attempts == 0;
     rec.cost.verification.basis = "LOCAL_PROCESS_UNPRICED".into();
     if last_at >= first_at && first_at != i64::MAX {
-        let end = if pending.is_some() {
-            modbit_domain::Timestamp::now().0.max(last_at)
-        } else {
-            last_at
+        let end = match (run_end_at.filter(|_| open_runs.is_empty()), pending) {
+            (Some(at), _) => at,
+            (None, Some(p)) => p.at.0,
+            (None, None) => last_at,
         };
         rec.cost.wall_clock_ms = u64::try_from(end - first_at).unwrap_or(0);
     }
@@ -2650,6 +2670,7 @@ mod tests {
             task_state: "ReadyForReview",
             stop: String::new(),
             review_pending: false,
+            at: Timestamp::now(),
         };
         for (verdict, decision, provenance, settled) in [
             ("BLOCK", "RETURN", "independent_reviewer", "partial"),
