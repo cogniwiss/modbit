@@ -1,0 +1,12 @@
+# stage 3: enforce_admins on, pull request required; commit with all 19 required checks green (run 49556121306), direct descendant of main, its pull request #292 closed
+2026-12-15T20:59:07Z
+main before: 54f1fefd12c1a97959a9efebd99f35ebd091e2ff	refs/heads/main
+$ git push origin 4c02cb707fe007c5d666b012a9b1b6b9213a8e85:refs/heads/main
+remote: error: GH006: Protected branch update failed for refs/heads/main.        
+remote: 
+remote: - Changes must be made through a pull request.        
+To https://github.com/cogniwiss/modbit.git
+ ! [remote rejected]   4c02cb707fe007c5d666b012a9b1b6b9213a8e85 -> main (protected branch hook declined)
+error: failed to push some refs to 'https://github.com/cogniwiss/modbit.git'
+exit=1
+main after:  54f1fefd12c1a97959a9efebd99f35ebd091e2ff	refs/heads/main

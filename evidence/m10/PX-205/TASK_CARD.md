@@ -93,3 +93,9 @@ Whole desktop suite, local, macOS arm64, once (see `desktop-e2e-full-results.txt
 - CI run 43821013355 on head e04f148a: every job passed. Merged to main as 1a8298f5 (moss101/modbit#223).
 - The owner reviewed the screenshots of the running app beside board A1 and answered "Yes, seal when green" on 2026-11-16.
 - Left open at the seal: the folder shows a long raw path; task-list reason lines still read "shell.exec asks for…" (PX-199's surface); the provider form opens fully expanded on first run; no branch chip, Cloud | This Mac switch, "/" button or Dismiss as on the board.
+
+## Correction (landed 2026-12-14, cogniwiss/modbit#289)
+
+- The same git poll as PX-203's, here `px-205-home.spec.ts:495`, changed as a precaution; it had not been seen failing. On Windows, git replaces `.git/config` by renaming its lock file over it, and a reader that opens it meanwhile is refused ("Permission denied"). `expect.poll` does not retry a value function that throws, so one refusal ended the wait. `gitWhileWritten` (`e2e/support/ui-harness.ts`) reads again on that refusal only, for at most 5 s; any other failure, or the same one lasting longer, still fails the test. The race is read from the failure and the code; it was not reproduced (no Windows machine).
+- Landed: squash-merged to main as 945c7ff4 from head b651df9f; hosted run 49269065465 passed all 19 jobs, `CI_COMPATIBLE summary` included. Status unchanged (COMPLETE).
+- Main's own run on 945c7ff4 (49386613448) is red on one other test, `awl.spec.ts:554` on Ubuntu (PX-194, PX-198). `px-203-pop-out`, `px-205-home` and `px-206-inbox` passed in it.

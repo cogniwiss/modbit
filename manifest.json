@@ -7,7 +7,7 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2631,
+    "root_and_tooling": 2646,
     "docs_bytes": 2506932
   },
   "sections": [
@@ -1314,6 +1314,61 @@
       "sha256": "87bc580a7d1d5ef370a49886e18fc774eb8ae26342183dff0fbc4a5acb3876c9"
     },
     {
+      "path": "evidence/dossier-gov-010/enforcement/branch-public-after.json",
+      "bytes": 3895,
+      "sha256": "5d226d464e975d16c03c3a95fa09e355e8a75e169559d94fb264af1e0e6d1d05"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/first-landing-under-enforcement-pr-279.json",
+      "bytes": 178,
+      "sha256": "e695b65040c5e8700a30397a4071a332cbc34f738d250a365c1273a7600d6240"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/first-seal-main-run-49529813639.txt",
+      "bytes": 337,
+      "sha256": "0ec0d14de6e38a55f4f4d398d143803dfa7bce49305c2602ba063540787efef3"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/first-seal-pr-290-scope-step.json",
+      "bytes": 228,
+      "sha256": "81e4604868bb5a117f9e071ea68e0fb8156aa3b7be91155315f627c8adc84a3e"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/green-commit-run-49556121306.json",
+      "bytes": 118,
+      "sha256": "8c6f2c70c6ff7bb8e047a07f688e2e5ff5c95ceb741ad9a135303519c868fd78"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-after.json",
+      "bytes": 4216,
+      "sha256": "82e2253c38a956cd0ecc16fbb62fbcfc7526b0eedd970e185fc36c04c9e8ee50"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-before.json",
+      "bytes": 3938,
+      "sha256": "dfb80eaa54787b69ff3406a837162e6ec7e772c18403650c43d9272a35fb7dfc"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/protection-stage1.json",
+      "bytes": 3937,
+      "sha256": "bb7ad5931da4cca71dfe518c90959a58ab6ee603977d65275438a7bb58a0d887"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/refusal-1-admin-enforcement.txt",
+      "bytes": 674,
+      "sha256": "9f5d1e0d6061cb97a189538f614028540194957cd41460a09a9b60f43371b51a"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/refusal-2-new-commit.txt",
+      "bytes": 752,
+      "sha256": "2ed311fdebe3550b884ac11484da1eed8c2e4bc7fc6ac303f24fed54eef57505"
+    },
+    {
+      "path": "evidence/dossier-gov-010/enforcement/refusal-3-green-commit.txt",
+      "bytes": 791,
+      "sha256": "1e6b304b1c7848d013024d88194f4b96a65eda065f1c5ee22233ecd7dec7e8d6"
+    },
+    {
       "path": "evidence/dossier-gov-010/seal-scope-replay.txt",
       "bytes": 4027,
       "sha256": "c082b042cec53b9f9672f622357beb3738fcb75631c316e54a77cae21f64f274"
@@ -2440,13 +2495,18 @@
     },
     {
       "path": "evidence/m10/PX-043/TASK_CARD.md",
-      "bytes": 3192,
-      "sha256": "b51bc1aa4c5facd83e6056b6bbf3041a39303134d12b3071f5202512dbd4750a"
+      "bytes": 3642,
+      "sha256": "ce27a36cbc28e25768ab4bfbd46f348ebb30301bcef540c837d37d17b293a745"
     },
     {
       "path": "evidence/m10/PX-043/ci-run-39873543897.json",
       "bytes": 46185,
       "sha256": "05d7134690fba0f89a3019d7a65313bb37b7d49c52b4bd5235c8c1d98760fc77"
+    },
+    {
+      "path": "evidence/m10/PX-043/ci-run-49749798188.json",
+      "bytes": 2407,
+      "sha256": "a156e70bb60d15cce1f5a64511ee5f8e345b52135174d476dfe27847bc1a1145"
     },
     {
       "path": "evidence/m10/PX-043/evidence.json",
@@ -3015,8 +3075,8 @@
     },
     {
       "path": "evidence/m10/PX-099/TASK_CARD.md",
-      "bytes": 3318,
-      "sha256": "fc926b9b157996edbd3941ae5e62a3e4b22ce5a5cdd18236042c3ceeaca33bf8"
+      "bytes": 3812,
+      "sha256": "9164ef459e68f9d141eae2714d6842d7fd71af83870849f4bd7f7fe0bcbee2b6"
     },
     {
       "path": "evidence/m10/PX-099/ci-run-39960289486.json",
@@ -3027,6 +3087,11 @@
       "path": "evidence/m10/PX-099/ci-run-42545674289.json",
       "bytes": 2064,
       "sha256": "068af47c20da75bd1cd6fcd8ccf119376e14e4cd8d60ffd885c7feb8537d00e4"
+    },
+    {
+      "path": "evidence/m10/PX-099/ci-run-49646052078.json",
+      "bytes": 2409,
+      "sha256": "06bad77b04c7f34376805e84e45d7be42713d74b149dd1f30b619538cec18f78"
     },
     {
       "path": "evidence/m10/PX-099/evidence.json",
@@ -4360,8 +4425,8 @@
     },
     {
       "path": "evidence/m10/PX-189/TASK_CARD.md",
-      "bytes": 7504,
-      "sha256": "b7d4a9b4e016e5c28c5b27564241b85097e9cacc2d3a13b93e38805d3df8c993"
+      "bytes": 11150,
+      "sha256": "723129f7bf4db9c2cca25b886455631c15aec5fa8b633f9ce50d551a6c7586d1"
     },
     {
       "path": "evidence/m10/PX-189/ci-run-40636280892.json",
@@ -4372,6 +4437,11 @@
       "path": "evidence/m10/PX-189/evidence.json",
       "bytes": 781,
       "sha256": "8426974a8e1ff2df4b610a1a52e7ddc3e891444fa1ebc388f1f18a15a6c63071"
+    },
+    {
+      "path": "evidence/m10/PX-189/flake-2026-12-12.txt",
+      "bytes": 7383,
+      "sha256": "087994e1a3f94feb2ff2aaecbc9b4bef7b9d22d4b0a6c4f1a7e24eea964fa281"
     },
     {
       "path": "evidence/m10/PX-189/mutation-check-2026-12-10.txt",
@@ -5250,8 +5320,8 @@
     },
     {
       "path": "evidence/m10/PX-203/TASK_CARD.md",
-      "bytes": 20432,
-      "sha256": "d5510d433bed8a258fd55603e2fff0ea842799e1ec4e43d3ccb7b9f12d05448f"
+      "bytes": 22043,
+      "sha256": "4995d905fe92c153c0409b7b543911965fc56cfc925ec02a9dc115a3ce4499b3"
     },
     {
       "path": "evidence/m10/PX-203/after/changes-popped-out-dark.png",
@@ -5375,8 +5445,8 @@
     },
     {
       "path": "evidence/m10/PX-205/TASK_CARD.md",
-      "bytes": 18005,
-      "sha256": "9f7d2e7235126c9b5b8ea5de112f0050a33d5fcd4b693211c6b9eebf80af85fb"
+      "bytes": 19032,
+      "sha256": "f9145cd31aafc3ebf2fe869ff1fae9647b3adc069909f0a3d453a301db18e1dd"
     },
     {
       "path": "evidence/m10/PX-205/after/home-destructive-opens-task-comfortable-dark.png",
@@ -5475,8 +5545,8 @@
     },
     {
       "path": "evidence/m10/PX-206/TASK_CARD.md",
-      "bytes": 30318,
-      "sha256": "f4b97b9870fc94bbe7bb0e74c4026cb169e7ea39cc443be44d2b83d5e8f9a9f5"
+      "bytes": 31346,
+      "sha256": "76daaffb7e3e9a80f17b4b685e42a56fb24661bdf498ffb7955eb3a4b018fb72"
     },
     {
       "path": "evidence/m10/PX-206/after/inbox-after-restart-comfortable-dark.png",
@@ -6620,8 +6690,13 @@
     },
     {
       "path": "evidence/m11/PX-223/TASK_CARD.md",
-      "bytes": 13271,
-      "sha256": "f483c50f794222bc1ac8709ce50cb4733a87c64997a959c37f7328d99a4e4a09"
+      "bytes": 14259,
+      "sha256": "2f7891793d3b13676951987ee242ceb1150fad2bf10fb262a920f9891d6f63c7"
+    },
+    {
+      "path": "evidence/m11/PX-223/ci-run-49646052078.json",
+      "bytes": 2409,
+      "sha256": "06bad77b04c7f34376805e84e45d7be42713d74b149dd1f30b619538cec18f78"
     },
     {
       "path": "evidence/m11/PX-223/mutation-check-2026-12-10.txt",
@@ -14015,13 +14090,13 @@
     },
     {
       "path": "graph/PROJECT_GRAPH.md",
-      "bytes": 49771,
-      "sha256": "e138c522d81a1c4ade3ddc978e6b2ffc8cd80dd37ec060f5ad4146f56c3353ea"
+      "bytes": 50167,
+      "sha256": "2e113a9b27fc60d7ef51a44e8828277a221958e44d446e26f9bf708db5b3f858"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2804013,
-      "sha256": "eea6c707bd3f9caac26de8ee27ac9631fedf9f9cfd7122cf7835e4be46624450"
+      "bytes": 2808915,
+      "sha256": "49475d4106dc81eae6d6dab88c4c3abec3273aa2a9bea4f61b847755d4572b46"
     },
     {
       "path": "tools/build_graph.py",
