@@ -287,6 +287,8 @@ export interface BrowserDevice {
 /** The emulation a view is under and who set it. */
 export interface BrowserEmulation extends BrowserDevice {
   by: "AGENT" | "USER";
+  /** The page has not taken it yet (it is busy, or a dialog holds it). */
+  pending?: boolean;
 }
 
 /** What the host says of one browser view (PX-073 adds the reclaim, the certificate wait and the observer's counter). */

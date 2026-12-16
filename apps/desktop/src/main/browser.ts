@@ -97,6 +97,10 @@ export interface HostedSession {
   batcher: NoticeBatcher;
   /** The DevTools bridge is attached and its domains enabled. */
   cdpReady: boolean;
+  /** The enabling of the current DevTools session: a request that needs the bridge waits for it. */
+  cdpSetup: Promise<void> | null;
+  /** Counts the DevTools sessions cut on this view: a setup begun on an earlier one stops. */
+  cdpEpoch: number;
   /** Out-of-process frames attached to the page's DevTools session. */
   children: Map<string, ChildTarget>;
   /** The frames the last snapshot covered. */
@@ -123,6 +127,8 @@ export interface HostedSession {
   emulationTurn: number;
   /** Emulation changes are applied one at a time, in the order they were asked for. */
   emulationQueue: Promise<unknown>;
+  /** A refit to the view's new size waits in that order already. */
+  emulationRefit: boolean;
   /** A main-frame load of a real page is under way (the view still shows the page before it until it commits). */
   pageLoading: boolean;
   /** A certificate error waiting for the person. */
@@ -168,8 +174,11 @@ const PAGE_GATED = new Set(["snapshot", "capture", "act", "scroll", "console", "
 /** The permissions a page may use (everything else is denied and named). */
 const PERMISSIONS_ALLOWED = new Set(["clipboard-sanitized-write"]);
 
-/** How long the host waits for the page to take an emulation back before it cuts the DevTools session, which drops it. */
-const EMULATION_REVERT_MS = 3_000;
+/**
+ * How long a change of the emulation waits for the page. One not taken back by then is dropped with its DevTools session (unless a
+ * dialog holds the page); one not taken on stays with the person as pending, and is withdrawn from the agent.
+ */
+const EMULATION_TAKE_MS = 3_000;
 
 /** What a page asked for, in the words the agent and the person read: Electron says only "media" for a camera and a microphone. */
 function permissionNames(permission: string, details: unknown): string[] {
@@ -310,6 +319,8 @@ export class BrowserHost {
       feedback,
       batcher: undefined as unknown as NoticeBatcher,
       cdpReady: false,
+      cdpSetup: null,
+      cdpEpoch: 0,
       children: new Map(),
       frames: new Map(),
       goneCount: 0,
@@ -324,6 +335,7 @@ export class BrowserHost {
       emulationScale: 1,
       emulationTurn: 0,
       emulationQueue: Promise.resolve(),
+      emulationRefit: false,
       certHold: null,
       certCallbacks: [],
       onCertHold: null,
@@ -641,15 +653,7 @@ export class BrowserHost {
     if (wc.isDestroyed() || reason === "clean-exit" || !this.sessions.has(h.browserSessionId)) return;
     h.restarting = true;
     h.attached = false;
-    h.dialogOpen = false;
-    h.cdpReady = false;
-    h.children.clear();
-    h.frames.clear();
-    try {
-      if (wc.debugger.isAttached()) wc.debugger.detach();
-    } catch {
-      // the session died with the process
-    }
+    this.dropCdp(h);
     const url = wc.getURL();
     try {
       await wc.loadURL(/^https?:\/\//i.test(url) ? url : "about:blank");
@@ -722,7 +726,14 @@ export class BrowserHost {
     h.lastBounds = { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.max(0, Math.round(bounds.width)), height: Math.max(0, Math.round(bounds.height)) };
     h.view.setBounds(h.lastBounds);
     // An emulated page is fitted to its place in the window: a new size is a new scale.
-    if (h.emulation && (was.width !== h.lastBounds.width || was.height !== h.lastBounds.height)) void this.inEmulationOrder(h, () => this.paintEmulation(h)).catch(() => {});
+    if (h.emulation && !h.emulationRefit && (was.width !== h.lastBounds.width || was.height !== h.lastBounds.height)) {
+      // One waiting refit is enough, it reads the size when it runs: a window dragged over a page that hangs must not put Reset behind a wait per step.
+      h.emulationRefit = true;
+      void this.inEmulationOrder(h, () => {
+        h.emulationRefit = false;
+        return this.paintEmulation(h);
+      }).catch(() => {});
+    }
     return true;
   }
 
@@ -788,14 +799,7 @@ export class BrowserHost {
     const wc = h.view.webContents;
     const url = wc.getURL();
     h.reclaimed = { url: /^https?:\/\//i.test(url) ? url : "about:blank", atMs: Date.now() };
-    h.cdpReady = false;
-    h.children.clear();
-    h.frames.clear();
-    try {
-      if (wc.debugger.isAttached()) wc.debugger.detach();
-    } catch {
-      // already gone
-    }
+    this.dropCdp(h);
     wc.close();
     this.log.push({ browserSessionId: h.browserSessionId, kind: "view-reclaimed", ok: true, code: "least recently used", generation: h.leaseGeneration, atMs: Date.now() });
     this.notify("browser:state", { browserSessionId: h.browserSessionId, ...this.state(h), reclaimed: true });
@@ -923,40 +927,62 @@ export class BrowserHost {
     this.notify("browser:state", { browserSessionId: h.browserSessionId, ...this.state(h), emulation: h.emulation });
   }
 
-  /** Put what `h.emulation` says over the page: the metrics, fitted to the view, or the view's own again. */
-  private async paintEmulation(h: HostedSession): Promise<void> {
+  /**
+   * Put what `h.emulation` says over the page: the metrics, fitted to the view, or the view's own again. True once that is so. A page
+   * that does not answer (hung, or held by a dialog) is waited for no longer than `EMULATION_TAKE_MS`, so nothing behind this in the
+   * order - the person's Reset, the end of the turn - waits longer either.
+   */
+  private async paintEmulation(h: HostedSession): Promise<boolean> {
     const e = h.emulation;
-    h.emulationScale = e ? fitScale(e, h.lastBounds) : 1;
+    const sent = this.sendEmulation(h);
+    const taken = await Promise.race([sent.then(() => true), sleep(EMULATION_TAKE_MS).then(() => false)]).catch((err: unknown) => {
+      if (e) throw err;
+      return false;
+    });
+    if (taken) return true;
+    if (e) {
+      // It is in the session, behind whatever the page is doing: a later change follows it there, and the last one asked for stands.
+      e.pending = true;
+      const settled = (): void => {
+        delete e.pending;
+        if (h.emulation === e) this.notify("browser:state", { browserSessionId: h.browserSessionId, ...this.state(h), emulation: e });
+      };
+      void sent.then(settled, () => {});
+      return false;
+    }
+    // A dialog holds the page, not a fault: cutting the session would lose sight of the dialog while it is the person's to answer.
+    // What was sent waits in the session and is taken as soon as the dialog closes.
+    if (h.dialogOpen) return false;
+    // A page that does not take it back otherwise is not waited for: the emulation lives in the DevTools session and goes with it. The
+    // next session is attached at once, so a dialog, a console line or a request of the page is not missed in between.
+    this.dropCdp(h);
+    void this.ensureCdp(h).catch(() => {});
+    return true;
+  }
+
+  /** Both commands go out together, in the order their changes were asked for: what the page ends at is the last of them. */
+  private async sendEmulation(h: HostedSession): Promise<void> {
+    if (!h.emulation) h.emulationScale = 1;
     if (this.gone(h)) return;
     if (!h.view.webContents.debugger.isAttached()) {
       // Nothing emulates without a DevTools session.
-      if (!e) return;
+      if (!h.emulation) return;
       await this.ensureCdp(h);
+      if (this.gone(h)) return;
     }
+    // Read after any wait: what stands now is what is sent.
+    const e = h.emulation;
+    h.emulationScale = e ? fitScale(e, h.lastBounds) : 1;
     const own = { structural: true };
-    if (e) {
-      // `dontSetVisibleSize`: the view keeps its place in the window whatever size the page is told; the page is scaled into it.
-      await this.send(h, "Emulation.setDeviceMetricsOverride", { width: e.width, height: e.height, deviceScaleFactor: e.device_scale_factor, mobile: e.mobile, scale: h.emulationScale, screenWidth: e.width, screenHeight: e.height, dontSetVisibleSize: true }, own);
-      await this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: e.mobile, maxTouchPoints: e.mobile ? 5 : 1 }, own);
-      // It was dropped or replaced while these two were on their way (a re-attach paints outside the order): what stands now wins.
-      if (h.emulation !== e) await this.paintEmulation(h);
-      return;
-    }
-    const cleared = (async () => {
-      await this.send(h, "Emulation.clearDeviceMetricsOverride", {}, own);
-      await this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: false }, own);
-      return true;
-    })().catch(() => false);
-    if (await Promise.race([cleared, sleep(EMULATION_REVERT_MS).then(() => false)])) return;
-    // A page that does not take it back (hung, dying) is not waited for: the emulation lives in the DevTools session and goes with it.
-    try {
-      h.view.webContents.debugger.detach();
-    } catch {
-      // it went on its own
-    }
-    h.cdpReady = false;
-    h.children.clear();
-    h.frames.clear();
+    await Promise.all(
+      e
+        ? [
+            // `dontSetVisibleSize`: the view keeps its place in the window whatever size the page is told; the page is scaled into it.
+            this.send(h, "Emulation.setDeviceMetricsOverride", { width: e.width, height: e.height, deviceScaleFactor: e.device_scale_factor, mobile: e.mobile, scale: h.emulationScale, screenWidth: e.width, screenHeight: e.height, dontSetVisibleSize: true }, own),
+            this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: e.mobile, maxTouchPoints: e.mobile ? 5 : 1 }, own),
+          ]
+        : [this.send(h, "Emulation.clearDeviceMetricsOverride", {}, own), this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: false }, own)],
+    );
   }
 
   /** The agent asks for a viewport, or for the view's own: refused over the person's, and once the turn it asked in is over. */
@@ -970,7 +996,16 @@ export class BrowserHost {
       const before = h.emulation;
       h.emulation = device ? { ...device, by: "AGENT" } : null;
       try {
-        await this.paintEmulation(h);
+        if (!(await this.paintEmulation(h)) && device) {
+          // The agent is told no, so the viewport may not turn up later either.
+          const blocked = h.dialogOpen;
+          h.emulation = null;
+          await this.paintEmulation(h);
+          this.noteEmulation(h, "emulation-not-taken", `AGENT ${device.width}x${device.height}`, false);
+          return blocked
+            ? { kind: "error", code: "MODAL_BLOCKING", message: "the page opened a dialog before it took the viewport; nothing is emulated, and the dialog is the person's to answer" }
+            : { kind: "error", code: "BROWSER_TIMEOUT", message: `the page did not take the viewport within ${EMULATION_TAKE_MS / 1000} s; nothing is emulated` };
+        }
       } catch (e) {
         h.emulation = null;
         await this.paintEmulation(h);
@@ -1356,11 +1391,28 @@ export class BrowserHost {
     return opts.sessionId ? d.sendCommand(method, params, opts.sessionId) : d.sendCommand(method, params);
   }
 
+  /** Let go of the DevTools session with all that was known only through it: the next `ensureCdp` starts a new one. */
+  private dropCdp(h: HostedSession): void {
+    h.cdpEpoch += 1;
+    h.cdpReady = false;
+    h.cdpSetup = null;
+    // Its closing would have been told to this session: nobody would clear it.
+    h.dialogOpen = false;
+    h.children.clear();
+    h.frames.clear();
+    try {
+      const d = h.view.webContents.debugger;
+      if (d.isAttached()) d.detach();
+    } catch {
+      // it went with the view or its process
+    }
+  }
+
   /** Attach the DevTools bridge (once) and enable what the host reads: events, the observer, out-of-process frames. */
   private async ensureCdp(h: HostedSession): Promise<void> {
     const wc = h.view.webContents;
     const d = wc.debugger;
-    if (d.isAttached() && h.cdpReady) return;
+    if (d.isAttached() && h.cdpReady) return h.cdpSetup ?? undefined;
     if (!d.isAttached()) {
       d.attach("1.3");
       if (!this.boundDebuggers.has(d)) {
@@ -1369,12 +1421,21 @@ export class BrowserHost {
       }
     }
     h.cdpReady = true;
+    const setup = this.enableCdp(h);
+    h.cdpSetup = setup;
+    await setup;
+  }
+
+  private async enableCdp(h: HostedSession): Promise<void> {
+    const epoch = h.cdpEpoch;
     const ok = (p: Promise<unknown>) => p.catch(() => {});
     // IMP-EV-0089: a JavaScript dialog is a modal the agent cannot act
     // around; the host records it open and closed.
     await ok(this.send(h, "Page.enable"));
     await this.enableObservation(h);
+    if (h.cdpEpoch !== epoch) return;
     await ok(this.send(h, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, { structural: true }));
+    if (h.cdpEpoch !== epoch) return;
     // An emulation lives in the DevTools session: a new one (a restarted or revived view) takes up what stands.
     if (h.emulation) await ok(this.paintEmulation(h));
   }
@@ -1382,14 +1443,17 @@ export class BrowserHost {
   /** The domains the host reads, and the observer script, on one DevTools session (the page's or a frame's). */
   private async enableObservation(h: HostedSession, sessionId?: string): Promise<void> {
     const opts = sessionId ? { sessionId } : {};
-    const ok = (p: Promise<unknown>) => p.catch(() => {});
-    await ok(this.send(h, "DOM.enable", {}, opts));
-    await ok(this.send(h, "Accessibility.enable", {}, opts));
-    await ok(this.send(h, "Runtime.enable", {}, opts));
-    await ok(this.send(h, "Log.enable", {}, opts));
-    await ok(this.send(h, "Network.enable", {}, opts));
-    await ok(this.send(h, "Runtime.addBinding", { name: OBSERVER_BINDING, executionContextName: OBSERVER_WORLD }, opts));
-    await ok(this.send(h, "Page.addScriptToEvaluateOnNewDocument", { source: OBSERVER_SOURCE, worldName: OBSERVER_WORLD, runImmediately: true }, opts));
+    const epoch = h.cdpEpoch;
+    const step = async (method: string, params: Record<string, unknown> = {}): Promise<void> => {
+      if (h.cdpEpoch === epoch) await this.send(h, method, params, opts).catch(() => {});
+    };
+    await step("DOM.enable");
+    await step("Accessibility.enable");
+    await step("Runtime.enable");
+    await step("Log.enable");
+    await step("Network.enable");
+    await step("Runtime.addBinding", { name: OBSERVER_BINDING, executionContextName: OBSERVER_WORLD });
+    await step("Page.addScriptToEvaluateOnNewDocument", { source: OBSERVER_SOURCE, worldName: OBSERVER_WORLD, runImmediately: true });
   }
 
   private onCdpEvent(h: HostedSession, method: string, params: Record<string, unknown>, sessionId?: string): void {

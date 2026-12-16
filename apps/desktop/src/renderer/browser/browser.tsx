@@ -204,6 +204,7 @@ export function Browser({ browsing, card, sessionId, onReopen, onClose }: { brow
             <span className="meta" role="status" data-testid="browser-emulation" data-by={emulation.by}>
               the page is laid out for {emulation.width} by {emulation.height}
               {emulation.mobile ? " (touch)" : ""}, set by {emulation.by === "USER" ? "you: the agent cannot change it" : "the agent for this turn: it ends with the turn"}
+              {emulation.pending ? "; the page is busy and has not taken it yet" : ""}
             </span>
             <button type="button" data-testid="browser-emulation-reset" onClick={() => void emulate(null)}>
               Reset viewport

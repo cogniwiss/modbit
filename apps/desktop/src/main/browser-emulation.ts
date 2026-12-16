@@ -16,6 +16,8 @@ export interface Device {
 
 export interface Emulation extends Device {
   by: "AGENT" | "USER";
+  /** The page has not taken it yet (it is busy, or a dialog holds it). */
+  pending?: boolean;
 }
 
 /** A device as a caller sent it, or null when it is not one: the host does not take the Core's or the renderer's word for the bounds. */

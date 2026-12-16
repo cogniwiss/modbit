@@ -86,6 +86,17 @@ const METHOD_PARAMS = (origin: string): Record<string, Record<string, unknown>> 
   "Emulation.setUserAgentOverride": { userAgent: "planted" },
   "Emulation.setDeviceMetricsOverride": { width: 400, height: 400, deviceScaleFactor: 1, mobile: true },
   "Emulation.setTouchEmulationEnabled": { enabled: true, maxTouchPoints: 5 },
+  "Network.setUserAgentOverride": { userAgent: "planted" },
+  "Network.setExtraHTTPHeaders": { headers: { "User-Agent": "planted" } },
+  "Network.setCookieControls": { enableThirdPartyCookieRestriction: true },
+  "Page.deleteCookie": { cookieName: "keep", url: origin },
+  "Page.setDeviceMetricsOverride": { width: 400, height: 400, deviceScaleFactor: 1, mobile: true },
+  "Page.setTouchEmulationEnabled": { enabled: true, maxTouchPoints: 5 },
+  "Emulation.setNavigatorOverrides": { platform: "planted" },
+  "Emulation.setDocumentCookieDisabled": { disabled: true },
+  "Emulation.setEmitTouchEventsForMouse": { enabled: true },
+  "Emulation.setVisibleSize": { width: 400, height: 400 },
+  "Emulation.setPageScaleFactor": { pageScaleFactor: 2 },
 });
 
 test("PX-073: every denied DevTools-protocol domain and method is refused typed at the running host, before the debugger is attached and after, and the page is untouched", async () => {
@@ -306,14 +317,17 @@ test("PX-073: a certificate nobody decides on is held for 60 seconds, then rejec
   }
 });
 
-/** The files under `dir` that hold `mark` (a file the running session keeps locked on Windows is read at the next poll). */
-function filesWith(dir: string, mark: string): string[] {
+/** The files under `dir` that hold `mark`, and those nobody could look into (Windows keeps some locked while the session runs). */
+function filesWith(dir: string, mark: string): { found: string[]; unread: string[] } {
   const found: string[] = [];
+  const unread: string[] = [];
+  const name = (p: string): string => p.slice(dir.length + 1).replaceAll("\\", "/");
   const walk = (d: string): void => {
     let names: string[] = [];
     try {
       names = readdirSync(d);
-    } catch {
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") unread.push(`${name(d)}/`);
       return;
     }
     for (const n of names) {
@@ -321,18 +335,20 @@ function filesWith(dir: string, mark: string): string[] {
       try {
         const st = statSync(p);
         if (st.isDirectory()) walk(p);
-        else if (st.isFile() && st.size < 50_000_000) {
+        else if (st.isFile()) {
           const b = readFileSync(p);
           // Chromium writes some strings as UTF-16.
-          if (b.includes(mark) || b.includes(Buffer.from(mark, "utf16le"))) found.push(p.slice(dir.length + 1).replaceAll("\\", "/"));
+          if (b.includes(mark) || b.includes(Buffer.from(mark, "utf16le"))) found.push(name(p));
         }
       } catch (e) {
-        if (!["EBUSY", "EPERM", "EACCES", "ENOENT"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+        const code = (e as NodeJS.ErrnoException).code ?? "";
+        if (["EBUSY", "EPERM", "EACCES"].includes(code)) unread.push(name(p));
+        else if (code !== "ENOENT") throw e;
       }
     }
   };
   walk(dir);
-  return found;
+  return { found, unread };
 }
 
 test("PX-073: signing out leaves nothing the site stored in the partition's files - cookie, storage, service worker, cache storage, HTTP cache - and a download the page starts is never kept", async () => {
@@ -383,7 +399,13 @@ test("PX-073: signing out leaves nothing the site stored in the partition's file
     await flush();
     // Everything the page stored is really on the disk first (a wipe of nothing proves nothing).
     for (const part of ["Cookies", "Local Storage", "IndexedDB", "Service Worker/ScriptCache", "Service Worker/CacheStorage"]) {
-      await expect.poll(() => filesWith(dir, MARK).some((f) => f.includes(part)), { timeout: 45_000, message: `${part} reached the disk: ${filesWith(dir, MARK).join(", ")}` }).toBe(true);
+      const there = async (): Promise<boolean> => {
+        const { found, unread } = filesWith(dir, MARK);
+        if (found.some((f) => f.includes(part))) return true;
+        // Chromium locks the cookie database on Windows while it runs: then its own store, just flushed to that file, is the witness.
+        return part === "Cookies" && unread.some((f) => f.includes(part)) && (await app.evaluate(async ({ session }, [p, m]) => (await session.fromPartition(p!).cookies.get({})).some((c) => c.name === m), [d.partition, MARK]));
+      };
+      await expect.poll(there, { timeout: 45_000, message: `${part} reached the disk: ${JSON.stringify(filesWith(dir, MARK))}` }).toBe(true);
     }
     expect(site.hits, "the link was followed as far as the server").toContain("/dl");
     expect([paths.downloads, paths.temp, dir].filter((p) => existsSync(join(p, `${MARK}.bin`))), "the download was not kept").toEqual([]);
@@ -391,11 +413,14 @@ test("PX-073: signing out leaves nothing the site stored in the partition's file
     const cleared = await ui.evaluate((id) => window.modbit.clearBrowserData(id), bsid);
     expect(cleared.cleared).toEqual([bsid]);
     await flush();
-    await expect.poll(() => filesWith(dir, MARK), { timeout: 45_000, message: "what the site stored is gone from the partition's files" }).toEqual([]);
+    await expect.poll(() => filesWith(dir, MARK).found, { timeout: 45_000, message: "what the site stored is gone from the partition's files" }).toEqual([]);
     // The site finds nothing either: no cookie, no storage, no worker.
     const seen = await app.evaluate(({ webContents }, id) => webContents.fromId(id)!.executeJavaScript("(async () => [document.cookie, localStorage.length, (await indexedDB.databases()).length, (await navigator.serviceWorker.getRegistrations()).length, (await caches.keys()).length])()"), d.webContentsId);
     expect(seen).toEqual(["", 0, 0, 0, 0]);
     await closeApp(app);
+    // With the app gone nothing is locked: every file that is left was read, and none holds the mark.
+    expect(existsSync(dir)).toBe(true);
+    await expect.poll(() => filesWith(dir, MARK), { timeout: 45_000, message: "every file of the partition was read and none holds what the site stored" }).toEqual({ found: [], unread: [] });
   } finally {
     model.server.close();
     site.close();

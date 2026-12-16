@@ -140,6 +140,22 @@ pub const CDP_DENIED_METHODS: &[&str] = &[
     "Emulation.setDeviceMetricsOverride",
     "Emulation.clearDeviceMetricsOverride",
     "Emulation.setTouchEmulationEnabled",
+    // The same powers under another name: the protocol keeps deprecated
+    // aliases, and headers carry cookies and the user agent.
+    "Network.setUserAgentOverride",
+    "Network.setExtraHTTPHeaders",
+    "Network.setCookieControls",
+    "Page.deleteCookie",
+    "Page.getCookies",
+    "Page.setDeviceMetricsOverride",
+    "Page.clearDeviceMetricsOverride",
+    "Page.setTouchEmulationEnabled",
+    "Emulation.setNavigatorOverrides",
+    "Emulation.setDocumentCookieDisabled",
+    "Emulation.setEmitTouchEventsForMouse",
+    "Emulation.setVisibleSize",
+    "Emulation.setPageScaleFactor",
+    "Emulation.resetPageScaleFactor",
 ];
 
 /// Whether a DevTools-protocol method is on the deny list. The check is on
@@ -196,6 +212,9 @@ mod tests {
             "Page.getNavigationHistory",
             "Emulation.setDeviceMetricsOverride",
             "Emulation.setUserAgentOverride",
+            "Network.setUserAgentOverride",
+            "Page.setDeviceMetricsOverride",
+            "Page.setTouchEmulationEnabled",
         ] {
             assert!(cdp_denied(m), "{m} must be denied");
         }
