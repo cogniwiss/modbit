@@ -2,7 +2,7 @@
 
 Requirement: REQ-PX-220 (DR-PX-2026-12-09-023 section 4.1). Qualification: QUAL-PX-220 / PX-E2E-220. Owner: core-runtime. Tier: release-critical (event schema, canonical persistence).
 
-Graph status: NOT_STARTED and left there. PX-220's prerequisite DOC-PX-021 is not COMPLETE (its pull request 272 cannot merge while GitHub Actions cannot start jobs), and `tools/graph.py` is the only status writer. The owner asked on 2026-12-10 for wave 1 to start on stacked branches regardless ("Start wave 1 anyway"). This card records the work; it claims no status.
+Graph status: REAL_TESTING (2026-12-16). `tools/graph.py` is the only status writer; this card records the work and claims no status. The work of 2026-12-10 was built on a stacked branch on the owner's instruction of that day and merged on 2026-12-11; the section "2026-12-16" below supersedes what it corrects.
 
 ## Audit at start
 
@@ -38,9 +38,49 @@ Regression: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -
 
 ## Remaining gaps
 
-- **Time is not asserted equal.** The envelope's `wall_clock_ms` is the record's as it stood when the run ended; the test asserts it is positive and not more than the record read afterwards.
-- **A SIGKILL exactly between the child's end and the node update is not exercised and cannot be by this design:** the two are one append. The restart leg kills while the child runs.
+- Closed on 2026-12-16: time is asserted equal.
+- Corrected on 2026-12-16: this card said a kill between the child's end and the node update could not happen because the envelope and the node update are one append. They were; the child's END was a separate, earlier append, and a Core that died between the two left the parent waiting for ever. See below.
+- **A log already stranded in that window by a Core from before 2026-12-16 is not repaired.** The child is ReadyForReview with no envelope; its parent has to cancel it with `agent.cancel`. Not tested.
+- **A child whose completion was accepted but whose end was lost is asked again.** Killed right before its terminal append, the child resumes from its own log and its model proposes completion a second time. It converges to one envelope; it costs one more model turn.
+- **A child that dies at an unverified end may leave more than one interim (`WAITING`) envelope**, one for each time it stopped short, as before. None of them closes its node.
 - **A node left BLOCKED by a pending review is not settled when the review later passes.** The envelope is written once, at the child's run end. The parent closes it with `plan.update`. Settling on the review verdict would be the next change under this row.
 - **`task.complete` gained one optional argument and nine words of description**, so every prompt's tool schema is a few bytes larger. PX-230's byte-identity baseline must be captured after this change.
-- No hosted CI run; Linux and Windows not run. No desktop surface shows the outcome.
+- The 2026-12-16 work has no hosted CI run: it ran on macOS arm64 only. `px_220_delegation_outcome.rs` is no longer limited to Unix (its checks are `git` commands), so the hosted Windows job will run it for the first time; that it passes there is unproven. No desktop surface shows the outcome.
 - Outcome Statistics do not read the envelope yet (PX-221).
+
+## 2026-12-16 - the crash window, time, failed and cancelled children
+
+Built and reproduced on main b8240349, rebased onto e603b16f. Branch `fix/px-220-crash-window`.
+
+### Reproduced first
+
+`reproduction-2026-12-16.txt`: the new tests on the unchanged product, five failures, each a defect.
+
+1. **Crash window: real.** With the Core killed right before `SubagentResultRecorded` committed, the child's log held its terminal events and the parent's held nothing. After the restart the child was not live, so reconciliation skipped it; the parent's `agent.wait` timed out, its completion was refused `CHILDREN_NOT_SETTLED`, and it stopped without progress. The same for a child that stopped unverified: its node stayed BACKGROUND, so the parent's resume did not bring it back.
+2. **Time: not equal** (3638 ms in the envelope, 7496 ms in the record). The record ran on to whatever was recorded about the child later: its capacity ticket, its worktree.
+3. **A child cancelled while it had no loop** (parked, or suspended by a restart) left no envelope, and its work node stayed ACTIVE.
+4. **A child whose start failed after its admission** likewise: the agent's node FAILED, the work node ACTIVE under it, no envelope.
+
+### Changed
+
+- `runtime.rs`: the child's terminal events, its accounting record, its primary agent's transition, the parent's envelope, the settled work node and the child's node on the parent's graph are one transaction (`append_parts`, over the store's existing `append_all`). No recovery pass is needed for a child its loop ended: the log holds all of it or none. If the parent's log refuses its part, the child still ends and what stands is recorded apart, as before.
+- `spawn.rs`: `result_events` builds the envelope from the record of the end being appended (`accounting::Pending`); `settle_without_loop` gives a child no loop ended the same envelope and settlement, once; `fail_node` does so for a start that failed; `resume_suspended_children` finishes a cancellation the dead Core had begun. `attempt_envelope` is `agent.wait`'s own reading, moved and shared.
+- `accounting.rs`: `wall_clock_ms` ends with the request's last run (a reviewer's included) instead of with the last event about it; the terminal events, the record and the envelope carry one time. This is a change of rule, so `ACCOUNTING_VERSION` is `request-accounting/2`. For a request a person accepts later, the wait for the person is no longer in it. `docs/34` states the new rule.
+- `MODBIT_FAULT_SPAWN=START`: one more stage of the existing admission fault point; unset in production. The kills use the store's existing `MODBIT_FAULT_KILL_BEFORE_EVENT` / `_AFTER_EVENT`, which abort the process; they are not an external SIGKILL.
+
+### Proof (local, macOS arm64; same real boundaries as above)
+
+`px_220_delegation_outcome.rs`, 7 of 7:
+
+- `..._a_core_killed_between_the_childs_end_and_the_node_update_converges`: killed right before the envelope's append and right after the child's terminal one. One envelope, one DONE settlement carrying it, the parent reads it and completes, a second restart adds nothing.
+- `..._a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node`: the same two points for a child whose check fails.
+- `..._a_cancelled_child_leaves_its_envelope_and_a_blocked_node`: running, parked, a Core dead before the child's end was recorded, a Core dead between a parked child's cancellation and its envelope.
+- `..._a_failed_child_fails_the_node_it_owned_and_never_closes_it`.
+- The first test now asserts cost, time and verdict equal field by field (also on every envelope above), and the result object's `expected_artifacts` and `expected_verification`.
+- `modbit-domain`: `an_envelope_from_before_the_outcome_replays_unchanged`.
+
+In the first test the failing child now overwrites a tracked file instead of creating one, so that the check can be a `git` command on every system; what is asserted about it is unchanged.
+
+Mutations: `mutation-check-2026-12-16.txt`, 12 of 12 killed, the one QUAL-PX-220 names (the verdict taken from the child's summary text) among them. It is killed by the child under review; the child whose check fails cannot tell, because a refused completion leaves no summary.
+
+Regression: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `tools/lint_policy.sh` and `python3 tools/example_runner.py` exit 0. `cargo test --locked --workspace --no-fail-fast` on main c553ea17 plus this change: 2050 passed, 1 failed, 49 ignored. The one failure, `surface_protocol::qual_px_027_language_tier_suites_run_on_real_fixtures_and_a_tier_is_only_a_recorded_pass` (its TypeScript build leg), failed again alone while this worktree's `node_modules` was a symlink into another worktree, and passed after `pnpm install --offline --frozen-lockfile` gave it its own. The branch was then rebased onto e603b16f, which changes no Rust; `px_220_delegation_outcome.rs` passed 7 of 7 there, and the mutation QUAL-PX-220 names was run again there and killed. The other 11 mutations were not repeated after the rebase.

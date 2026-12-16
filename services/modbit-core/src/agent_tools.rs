@@ -468,9 +468,6 @@ fn result_of(core: &Core, task: &Task, agent_id: AgentId) -> Result<serde_json::
     // Called on a blocking thread (`spawn_blocking`), where a blocking lock
     // on the store is the right one.
     let store = core.store.blocking_lock();
-    let events = store
-        .read_session(&task.session_id, 0, usize::MAX)
-        .unwrap_or_default();
     // The envelope that stands is the latest one — unless it says the child
     // stopped short (PARKED / WAITING) and the child has since been brought
     // back: then there is no result yet, only a status (REQ-EV-0049).
@@ -480,47 +477,14 @@ fn result_of(core: &Core, task: &Task, agent_id: AgentId) -> Result<serde_json::
         .into_iter()
         .find(|n| n.agent_id == agent_id)
         .map(|n| n.status);
-    // An envelope recorded before the child's latest (re)admission belongs
-    // to an earlier attempt (REQ-EV-0050): the current attempt has none
-    // until it ends.
-    let admitted_at = events
-        .iter()
-        .filter(|e| e.envelope.task_id == Some(task.task_id))
-        .filter_map(|e| {
-            let p = store.payload(&e.envelope).ok()?;
-            let mine = match e.envelope.event_type.as_str() {
-                "AgentNodeCreated" => p["node"]["agent_id"].as_str() == Some(&agent_id.to_string()),
-                "AgentNodeTransitioned" => {
-                    p["agent_id"].as_str() == Some(&agent_id.to_string())
-                        && p["to"].as_str() == Some("ADMITTED")
-                }
-                _ => false,
-            };
-            mine.then_some(e.offset)
-        })
-        .max()
-        .unwrap_or(0);
-    let recorded = events
-        .iter()
-        .rev()
-        .filter(|e| e.offset > admitted_at)
-        .find_map(|e| {
-            if e.envelope.task_id != Some(task.task_id)
-                || e.envelope.event_type != "SubagentResultRecorded"
-            {
-                return None;
-            }
-            let p = store.payload(&e.envelope).ok()?;
-            (p["agent_id"].as_str() == Some(&agent_id.to_string())).then_some(p)
-        })
-        .filter(|p| {
-            let interim = matches!(p["status"].as_str(), Some("PARKED") | Some("WAITING"));
-            !interim
-                || matches!(
-                    node_status.as_deref(),
-                    Some("PARKED") | Some("WAITING") | None
-                )
-        });
+    let recorded = crate::spawn::attempt_envelope(&store, task, agent_id).filter(|p| {
+        let interim = matches!(p["status"].as_str(), Some("PARKED") | Some("WAITING"));
+        !interim
+            || matches!(
+                node_status.as_deref(),
+                Some("PARKED") | Some("WAITING") | None
+            )
+    });
     match recorded {
         Some(p) => {
             let r = p["result_ref"]
@@ -734,25 +698,35 @@ pub(crate) async fn handle_cancel(
         {
             eprintln!("modbit-core: agent.cancel of idle child task {child}: {e}");
         }
-        let _ = append(
-            &mut store,
-            core,
-            lt,
-            AggregateType::Task,
-            *task.task_id.as_bytes(),
-            vec![typed(
-                "AgentNodeTransitioned",
-                &TaskEvent::AgentNodeTransitioned {
-                    agent_id,
-                    from: serde_json::from_value(serde_json::Value::String(node.status.clone()))
+        // Its envelope and its node go together, as when a loop ends it
+        // (REQ-PX-220); with a loop, the loop records the envelope.
+        let settled = !was_running
+            && crate::spawn::settle_without_loop(
+                &mut store, core, task, agent_id, &child, &reason, actor,
+            );
+        if !settled {
+            let _ = append(
+                &mut store,
+                core,
+                lt,
+                AggregateType::Task,
+                *task.task_id.as_bytes(),
+                vec![typed(
+                    "AgentNodeTransitioned",
+                    &TaskEvent::AgentNodeTransitioned {
+                        agent_id,
+                        from: serde_json::from_value(serde_json::Value::String(
+                            node.status.clone(),
+                        ))
                         .unwrap_or(AgentStatus::Running),
-                    to: AgentStatus::Cancelled,
-                    run_id: node.run_id,
-                    reason: reason.clone(),
-                },
-                actor.clone(),
-            )],
-        );
+                        to: AgentStatus::Cancelled,
+                        run_id: node.run_id,
+                        reason: reason.clone(),
+                    },
+                    actor.clone(),
+                )],
+            );
+        }
     }
     Handled {
         entry: entry(

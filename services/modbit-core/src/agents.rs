@@ -152,20 +152,31 @@ pub(crate) fn primary_transition(
     to: AgentStatus,
     reason: &str,
 ) {
-    let Some(row) = primary(store, task) else {
-        return;
-    };
-    let from = status_of(&row.status);
-    if from == to || !from.can_transition(to) {
-        return;
+    if let Some(e) = primary_moves(store, task, actor, to, reason) {
+        let _ = append(
+            store,
+            core,
+            lt,
+            AggregateType::Task,
+            *task.task_id.as_bytes(),
+            vec![e],
+        );
     }
-    let _ = append(
-        store,
-        core,
-        lt,
-        AggregateType::Task,
-        *task.task_id.as_bytes(),
-        vec![typed(
+}
+
+/// The event that moves the primary agent of `task` to `to`, for an append
+/// that holds more than it; `None` when it is there or cannot go there.
+pub(crate) fn primary_moves(
+    store: &EventStore,
+    task: &Task,
+    actor: &Actor,
+    to: AgentStatus,
+    reason: &str,
+) -> Option<modbit_event_store::NewEvent> {
+    let row = primary(store, task)?;
+    let from = status_of(&row.status);
+    (from != to && from.can_transition(to)).then(|| {
+        typed(
             "AgentNodeTransitioned",
             &TaskEvent::AgentNodeTransitioned {
                 agent_id: row.agent_id,
@@ -175,8 +186,8 @@ pub(crate) fn primary_transition(
                 reason: reason.to_owned(),
             },
             actor.clone(),
-        )],
-    );
+        )
+    })
 }
 
 /// The primary agent runs on another binding from here (REQ-EV-0256): a

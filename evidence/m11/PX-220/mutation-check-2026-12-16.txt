@@ -1,0 +1,226 @@
+PX-220 mutation check, 2026-12-16, macOS arm64, real modbit-core process (services/modbit-core/tests/px_220_delegation_outcome.rs)
+12 mutations, all killed. Each was applied alone, the suite run, the source restored and touched. Messages are cut at 300 characters.
+
+=== BASELINE (no mutation)
+exit=0 
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.83s
+
+=== MUTATION verdict-from-the-summary-text (the one QUAL-PX-220 names): a child whose summary says `verified` is verified
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... FAILED
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned' (1267838) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:721:5:
+assertion `left == right` failed: its candidate is under review: {"agent_id":"01a27df9-6ec3-7ca1-8269-b7f13160da1a","artifacts":["src/auth/login.py","db/migrations/002_add.sql"],"branch":"modbit/agent-01a27df9-6f09-7c83-a8e4-da699df8287d","child_task_id":"01a27df9-6f09-7c83-a8e4-da699df8287d","event
+  left: Bool(false)
+ right: true
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.67s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION verdict-from-status: any COMPLETED child closes its node
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... FAILED
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned' (1304585) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:734:5:
+assertion `left == right` failed: an unverified child does not close its node: Object {
+  left: String("DONE")
+ right: "BLOCKED"
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.15s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION a failed child closes its node
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... FAILED
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it' (1352075) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1475:5:
+assertion `left == right` failed: Object {
+  left: String("DONE")
+ right: "FAILED"
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.48s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION cost-not-from-total: the envelope's cost is not the record's
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (1398240) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:138:5:
+assertion `left == right` failed: wa: cost
+  left: Number(0)
+ right: Number(238)
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.90s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION no-dependency-gate: a spawn is admitted onto a node whose dependency is open
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (1444193) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:340:5:
+assertion `left == right` failed: [
+  left: {"wa", "wb", "wc"}
+ right: {"wa", "wb", "wd"}
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.91s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION the wall clock runs on to the last event recorded about the child
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... FAILED
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges' (1497140) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wa: time
+  left: Number(4106)
+ right: Number(4557)
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (1497141) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wa: time
+  left: Number(2914)
+ right: Number(6857)
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.62s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION the envelope is appended after the child's end, apart from it (the defect)
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... FAILED
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges' (1538819) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1200:9:
+assertion `left == right` failed: ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"): the child ended true, and the parent's record says otherwise: [
+  left: true
+ right: false
+thread 'qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node' (1538818) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1288:9:
+assertion `left == right` failed: ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"): the node follows the child: [
+  left: "BACKGROUND"
+ right: "WAITING"
+test result: FAILED. 5 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.59s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION a Core that died cancelling a child does not finish the cancellation when its parent resumes
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (1705007) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1332:5:
+assertion `left == right` failed: a child whose Core died before it ended: [
+  left: 0
+ right: 1
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 30.14s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION a child cancelled with no loop leaves no envelope
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (1754456) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1332:5:
+assertion `left == right` failed: a parked child: [
+  left: 0
+ right: 1
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 40.15s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION a child whose start failed fails its agent node only
+exit=101 KILLED
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... FAILED
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it' (1888029) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1468:5:
+assertion `left == right` failed: [
+  left: 0
+ right: 1
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.75s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION the terminal events carry their own times, not the run's end
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... FAILED
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... FAILED
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (1973924) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: a running child: time
+  left: Number(1198)
+ right: Number(1252)
+thread 'qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges' (1973928) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wa: time
+  left: Number(4062)
+ right: Number(4084)
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (1973929) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wa: time
+  left: Number(3421)
+ right: Number(3455)
+thread 'qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node' (1973927) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wb: time
+  left: Number(1423)
+ right: Number(1446)
+test result: FAILED. 3 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.08s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+
+=== MUTATION what the parent expected is not kept
+exit=101 KILLED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... ok
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... ok
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... ok
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... ok
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (2002520) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:405:5:
+assertion `left == right` failed: {"agent_id":"01a27e04-9711-72a2-90d3-b3bb88f84207","artifacts":["src/a/a.txt"],"branch":"modbit/agent-01a27e04-975c-7723-b703-a6a41df8e17b","candidate_revision":2,"child_task_id":"01a27e04-975c-7723-b703-a6a41df8e17b","evidence_refs":["verification:BASELINE:vr-6fa00
+  left: Null
+ right: Array [String("src/a/a.txt")]
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.51s
+error: test failed, to rerun pass `-p modbit-core --test px_220_delegation_outcome`
+

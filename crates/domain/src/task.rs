@@ -3973,6 +3973,37 @@ mod tests {
         assert_eq!(t.completed_at, Some(Timestamp(9)));
     }
 
+    /// REQ-PX-220: an envelope recorded before it carried an outcome reads
+    /// back, says it has none, and is written as it was.
+    #[test]
+    fn an_envelope_from_before_the_outcome_replays_unchanged() {
+        let old = serde_json::json!({
+            "event_type": "SubagentResultRecorded",
+            "agent_id": crate::AgentId::new(),
+            "child_task_id": crate::TaskId::new(),
+            "status": "COMPLETED",
+            "result_ref": "ab",
+            "summary": "done",
+            "artifacts": ["src/a.txt"],
+            "evidence_refs": ["attempt:1"],
+            "unresolved_risks": [],
+            "branch": "modbit/agent-1",
+        });
+        let event: TaskEvent = serde_json::from_value(old.clone()).unwrap();
+        let TaskEvent::SubagentResultRecorded {
+            outcome,
+            proposed_follow_ups,
+            work_node,
+            ..
+        } = &event
+        else {
+            panic!("{event:?}");
+        };
+        assert_eq!(*outcome, None);
+        assert!(proposed_follow_ups.is_empty() && work_node.is_empty());
+        assert_eq!(serde_json::to_value(&event).unwrap(), old);
+    }
+
     #[test]
     fn illegal_transitions_are_rejected_and_leave_state_untouched() {
         let mut t = created();
