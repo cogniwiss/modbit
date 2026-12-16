@@ -36198,7 +36198,11 @@
     "commit:213f649c",
     "run:39873543897",
     "commit:fc0db107",
-    "artifact:evidence/m10/PX-043/evidence.json"
+    "artifact:evidence/m10/PX-043/evidence.json",
+    "commit:c553ea17",
+    "run:49749798188",
+    "artifact:evidence/m10/PX-043/ci-run-49749798188.json",
+    "test:services/modbit-core/tests/terminal_stream.rs::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command"
    ],
    "notes": [
     {
@@ -36212,10 +36216,16 @@
      "from": "COMPLETE",
      "to": "COMPLETE",
      "note": "Audit 2026-11-07, contradicted, kept COMPLETE pending the owner: 'A client writing to an agent-owned terminal is rejected by the Core' and AFW-I03 are false. terminal_stream.rs:954 checks only the lease, and apps-panel.spec.ts:146 asserts typing works. The seal read this as the PX-099 lease, but PX-099's text and no Decision Record say so. Moving it back fails G4 (PX-099, PX-132 COMPLETE). Needs a Decision Record or a Core refusal."
+    },
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-16 (PR 278, c553ea17): a listing waiting on a silent broker holds no other command. The 2026-11-07 finding on typing into agent terminals stands and is PX-048's build"
     }
    ],
    "owner_agent": "graph-integrator",
-   "status_changed_on": "2026-11-07T08:07:31Z"
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-044",
@@ -38296,7 +38306,11 @@
     "artifact:evidence/m10/PX-099/rust-tests-2026-11-08.txt",
     "run:42545674289",
     "artifact:evidence/m10/PX-099/ci-run-42545674289.json",
-    "commit:ef06f6f12932156a4b9658a09328e8d174b47fc4"
+    "commit:ef06f6f12932156a4b9658a09328e8d174b47fc4",
+    "commit:2cb8b9d1",
+    "run:49646052078",
+    "artifact:evidence/m10/PX-099/ci-run-49646052078.json",
+    "artifact:evidence/m10/PX-099/windows-framing-2026-12-12.txt"
    ],
    "notes": [
     {
@@ -38310,10 +38324,16 @@
      "from": "COMPLETE",
      "to": "COMPLETE",
      "note": "2026-11-09 input-cursor fix landed (#190)"
+    },
+    {
+     "at": "2026-12-16T12:19:29Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-16 (PR 281, 2cb8b9d1): a cancelled ExecClient::next keeps the frame it was reading"
     }
    ],
    "owner_agent": "claude",
-   "status_changed_on": "2026-11-09T03:15:06Z"
+   "status_changed_on": "2026-12-16T12:19:29Z"
   },
   {
    "id": "PX-100",
@@ -41285,7 +41305,9 @@
     "artifact:evidence/m10/PX-189/evidence.json",
     "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided",
     "test:services/modbit-core/tests/px_189_trace_outcome.rs::px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was",
-    "artifact:evidence/m10/PX-189/mutation-check-2026-12-10.txt"
+    "artifact:evidence/m10/PX-189/mutation-check-2026-12-10.txt",
+    "artifact:evidence/m10/PX-189/flake-2026-12-12.txt",
+    "commit:ab5b1db1"
    ],
    "notes": [
     {
@@ -41293,10 +41315,16 @@
      "from": "COMPLETE",
      "to": "COMPLETE",
      "note": "Correction 2026-12-10 (found reconciling for the proposed DR-PX-2026-12-09-023): the producer held its own definition of a verified run and sealed a candidate VERIFIED while its independent review was pending, leaving it so after a BLOCK. The trace's outcome and verification status now come from accounting::derive; a completed run whose request is open for review is held and sealed when the record settles. Real-Core tests and mutation check in evidence/m10/PX-189 (TASK_CARD correction section). Open: task_class, repository_revision and environment_revision are still unfilled; a held trace is lost on a Core restart; CI run and merge commit to be recorded at the seal."
+    },
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction 2026-12-12 (landed in #277 as ab5b1db1): accounting::derive counted a reviewer's report as the review's conclusion, so a BLOCKed request could be sealed VERIFIED between the report and its decision (main run 48757224265). It stays pending until a decision on the current revision. Real-Core proof with a 1.5 s injected delay, and its mutation, in flake-2026-12-12.txt. Open: a Core stop between report and decision leaves the request open until a person decides."
     }
    ],
    "owner_agent": "claude",
-   "status_changed_on": "2026-12-09T21:12:49Z"
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-192",
@@ -41750,9 +41778,19 @@
    "evidence": [
     "run:43709635767",
     "commit:7ec3f2b8",
-    "artifact:evidence/m10/PX-203/evidence.json"
+    "artifact:evidence/m10/PX-203/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-15T13:16:24Z"
+   "notes": [
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, squash-merged as 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement. Still open: the macOS stall at px-203-pop-out.spec.ts:459 (runs 49215407977, 49229521048) was not reproduced and has no known cause; it is instrumented, not fixed."
+    }
+   ],
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-204",
@@ -41809,9 +41847,19 @@
    "evidence": [
     "run:43821013355",
     "commit:1a8298f5",
-    "artifact:evidence/m10/PX-205/evidence.json"
+    "artifact:evidence/m10/PX-205/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-16T13:11:41Z"
+   "notes": [
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement."
+    }
+   ],
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-206",
@@ -41840,9 +41888,19 @@
    "evidence": [
     "run:44107179468",
     "commit:094d83f4",
-    "artifact:evidence/m10/PX-206/evidence.json"
+    "artifact:evidence/m10/PX-206/evidence.json",
+    "commit:945c7ff4",
+    "run:49269065465"
    ],
-   "status_changed_on": "2026-11-18T06:04:18Z"
+   "notes": [
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "COMPLETE",
+     "to": "COMPLETE",
+     "note": "Correction landed 2026-12-14 (PR 289, 945c7ff4; hosted run 49269065465 passed all 19 jobs): the spec's git poll survives Windows' .git/config replacement."
+    }
+   ],
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-207",
@@ -42463,8 +42521,15 @@
    "related_requirements": [],
    "task_card": "docs/62_PRODUCT_EXTENSION_REQUIREMENTS_TASKS_AND_QUALIFICATIONS.md#px-223",
    "audit_at_adoption": "DOCUMENTED-ONLY; no product caller present",
-   "status": "REAL_TESTING",
-   "evidence": [],
+   "status": "COMPLETE",
+   "evidence": [
+    "run:49646052078",
+    "commit:c1ba1403",
+    "artifact:evidence/m11/PX-223/ci-run-49646052078.json",
+    "test:services/modbit-core/tests/surface_protocol.rs::qual_px_223_a_memory_item_follows_its_subject_and_a_prediction_is_never_a_retrieval",
+    "test:services/modbit-core/tests/memory_graph_index.rs::qual_px_223_a_store_from_before_the_migration_keeps_every_item_as_it_was",
+    "artifact:evidence/m11/PX-223/mutation-check-2026-12-10.txt"
+   ],
    "notes": [
     {
      "at": "2026-12-11T09:38:37Z",
@@ -42489,9 +42554,22 @@
      "from": "WIRED",
      "to": "REAL_TESTING",
      "note": "local macOS arm64 only (2026-12-11): QUAL passes with failure injection and a mutation check; hosted CI did not run (Actions budget), no Linux/Windows run; merged on the owner's instruction; merged as c1ba1403"
+    },
+    {
+     "at": "2026-12-16T12:19:27Z",
+     "from": "REAL_TESTING",
+     "to": "E2E_PROVEN",
+     "note": "Hosted run 49646052078 (head 01809b93, contains c1ba1403) passed all 19 jobs; both qual_px_223 tests ok on Linux, macOS and Windows"
+    },
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "E2E_PROVEN",
+     "to": "COMPLETE",
+     "note": "Every acceptance and QUAL clause audited against the text and not refuted by a second reader. Reading stated: the no-longer-on-HEAD-move rule applies to items with a subject; unbound items still go stale with the revision (docs/19). Open outside the clauses: no subject binding through ProposeMemory, nothing in the desktop, a copy shared to a broader scope drops its subjects"
     }
    ],
-   "status_changed_on": "2026-12-11T09:38:37Z"
+   "owner_agent": "claude",
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "PX-224",
@@ -48351,13 +48429,19 @@
    "subsystem": "governance",
    "source": "docs/97_DOSSIER_MAINTENANCE_LOG.md",
    "acceptance": "DR-GOV-2026-12-14-010 accepted with the owner's instruction recorded; docs 70, 72, 74 and 77 and SKILLS.md state the pull-request landing rule and the break-glass procedure; tools/seal_scope.py holds a seal/ pull request to seal files and runs in the dossier integrity job; this task's own seal is generated, opened as a seal/ pull request, passes every required check, merges and leaves main's integrity job green; administrator enforcement and a required pull request are then on and a direct push to main by the administrator account is refused, with the record retained; no requirement row, owner, gate, pinned count or product code changes; full integrity gate passes; no product proof",
-   "status": "E2E_PROVEN",
+   "status": "COMPLETE",
    "evidence": [
     "run:gha-49218902708",
     "commit:41f076287bf85ec0aa2b9a2d627ac01d60b0b54f",
     "artifact:evidence/dossier-gov-010/validation.json",
     "artifact:evidence/dossier-gov-010/tests.log",
-    "artifact:evidence/dossier-gov-010/seal-scope-replay.txt"
+    "artifact:evidence/dossier-gov-010/seal-scope-replay.txt",
+    "run:gha-49529813639",
+    "artifact:evidence/dossier-gov-010/enforcement/first-seal-main-run-49529813639.txt",
+    "artifact:evidence/dossier-gov-010/enforcement/refusal-1-admin-enforcement.txt",
+    "artifact:evidence/dossier-gov-010/enforcement/refusal-2-new-commit.txt",
+    "artifact:evidence/dossier-gov-010/enforcement/refusal-3-green-commit.txt",
+    "artifact:evidence/dossier-gov-010/enforcement/protection-after.json"
    ],
    "notes": [
     {
@@ -48389,9 +48473,16 @@
      "from": "REAL_TESTING",
      "to": "E2E_PROVEN",
      "note": "Change pull request #288 green on hosted CI (run 49218902708, 19 required checks) and landed on main as 41f07628"
+    },
+    {
+     "at": "2026-12-16T12:19:28Z",
+     "from": "E2E_PROVEN",
+     "to": "COMPLETE",
+     "note": "First seal landed by pull request #290 and left main's dossier integrity job green (run 49529813639; that run's one failure is a Windows desktop test, outside the dossier). Administrator enforcement and a required pull request are on; three direct pushes by the administrator account were refused, one of them a commit with all 19 checks green"
     }
    ],
-   "status_changed_on": "2026-12-14T20:40:07Z"
+   "owner_agent": "claude",
+   "status_changed_on": "2026-12-16T12:19:28Z"
   },
   {
    "id": "ALPHA",
