@@ -2,7 +2,7 @@
 
 Requirement: REQ-PX-223 (DR-PX-2026-12-09-023 section 4.2, the engineering-domain projection). Qualification: QUAL-PX-223 / PX-E2E-223. Owner: memory. Tier: release-critical (schema, persistence, what enters a prompt).
 
-Graph status: NOT_STARTED and left there. Its prerequisites are not sealed: DOC-PX-021 (pull request 272) and the PX-188 correction (pull request 271) cannot merge while GitHub Actions cannot start jobs. This branch is `feat/px-236-learning-scopes` (pull request 274) plus this change, because both change the memory schema: PX-236 took migration 20, this takes 21. The card records the work; it claims no status.
+Graph status: COMPLETE, sealed 2026-12-16 (see "Closed 2026-12-16" at the end). Landed on main as c1ba1403 (cogniwiss/modbit#275, merged 2026-12-11). Schema migrations: PX-236 took 20, this takes 21.
 
 ## Audit at start
 
@@ -74,9 +74,13 @@ Regression:
 - **A subject does not travel with a shared item**: sharing to a broader scope keeps the status and evidence and drops the subjects.
 - **Tool schemas changed** (`memory.propose`, `memory.query`), so the tool-definition part of every prompt changed. PX-230's byte-identity baseline must be taken after this.
 - **docs/19 is not edited** (as with PX-236); the as-built paragraph there still describes schema V16.
-- Not run: hosted CI, Linux, Windows, the desktop. Local macOS arm64 only.
+- Not run when this card was written: hosted CI, Linux, Windows. They have run since ("Closed 2026-12-16"). The mutation checks ran on macOS arm64 only.
 - The PX-236 gaps on this branch stand.
 
-## Next safe action
+## Closed 2026-12-16
 
-When Actions can run: merge 270, 271, 272 and 274 in order, rebase this on main, let CI run, then walk PX-223 forward with `tools/graph.py` and the run id.
+- Hosted run 49646052078 (head 01809b93, which contains c1ba1403; all 19 jobs passed, `ci-run-49646052078.json`). `qual_px_223_a_memory_item_follows_its_subject_and_a_prediction_is_never_a_retrieval`, `qual_px_223_a_store_from_before_the_migration_keeps_every_item_as_it_was` and the unit tests named above report `ok` in the Rust jobs of Linux (152975564905), macOS (152975670905) and Windows (152975565833). The Core code this row touches was unchanged between that head and the main it merged into (2cb8b9d1).
+- Every acceptance and QUAL clause was checked against the text by an audit and by a second reader set to refute it; neither found an open clause. The model is scripted; the row asks for no live provider.
+- Reading stated with the seal: "no longer on any HEAD move" applies to an item that has a subject. An item with none still goes stale with the revision (docs/19).
+- Left open, outside the clauses: a person cannot bind a subject or give evidence through `ProposeMemory`; the desktop shows none of the new fields; a copy shared to a broader scope drops its subjects, so once promoted it could outlive a change to them (read from the code, not reproduced).
+- Build digest: none is recorded. The test jobs build from the head revision above and publish no binary.

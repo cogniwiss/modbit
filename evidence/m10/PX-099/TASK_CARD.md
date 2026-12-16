@@ -46,3 +46,12 @@ original diagnosis and mutation check. Hosted Windows run:49515425630
 at revision:dab0e9ac, job 152443012759, passed both cancellation tests
 and an_acknowledged_writes_cursor_is_where_the_input_landed. The Windows
 desktop job failed separately on terminal keyboard focus (PX-048).
+
+## Correction landed 2026-12-16 (cogniwiss/modbit#281)
+
+A cancelled `ExecClient::next` keeps the frame it was reading. Squash-merged to
+main as 2cb8b9d1 from head 01809b93; hosted run 49646052078 passed every job
+(`ci-run-49646052078.json`). Main's own run 49748448090 on that commit is red on
+one other test, `qual_px_119_an_external_sigkill_while_git_holds_a_conflicted_merge_resumes_it_whole`
+on Linux: the test looked for MERGE_HEAD before Git had written it. Status
+unchanged (COMPLETE).

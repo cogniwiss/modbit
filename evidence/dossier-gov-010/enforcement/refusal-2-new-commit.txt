@@ -1,0 +1,14 @@
+# stage 2: enforce_admins on and a pull request required
+2026-12-15T11:35:41Z
+main before: f0cc269e64ed896a1b2341842789de8ced0f05a0	refs/heads/main
+$ git push origin 5e99a1a5a98d3a12e949c8c6a9959378149de34b:refs/heads/main
+remote: error: GH006: Protected branch update failed for refs/heads/main.        
+remote: 
+remote: - Changes must be made through a pull request.        
+remote: 
+remote: - 19 of 19 required status checks are expected.        
+To https://github.com/cogniwiss/modbit.git
+ ! [remote rejected]   5e99a1a5a98d3a12e949c8c6a9959378149de34b -> main (protected branch hook declined)
+error: failed to push some refs to 'https://github.com/cogniwiss/modbit.git'
+exit=1
+main after:  f0cc269e64ed896a1b2341842789de8ced0f05a0	refs/heads/main
