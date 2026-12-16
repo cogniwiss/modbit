@@ -400,6 +400,8 @@ export interface ModbitBridge {
   taskEconomics(taskId: string): Promise<TaskEconomicsSummary>;
   // REQ-PX-048: the apps panel's Terminal, Files and Evidence apps. Cursors are decimal strings (64-bit on the wire).
   terminalList(taskId?: string): Promise<{ terminals: TerminalViewJson[]; nowMs: number; defaultWindowBytes: string; stallMs: string }>;
+  /** Open a terminal of the person's own in the task's workspace. The Core picks the program; policy decides. */
+  terminalOpen(sessionId: string, taskId: string, rows: number, cols: number): Promise<TerminalViewJson>;
   terminalAttach(sessionId: string, taskId: string, terminalId: string, afterCursor: string, opts?: { windowBytes?: number; takeInputLease?: boolean; stealInputLease?: boolean }): Promise<{ attachId: string; terminal: TerminalViewJson; afterCursor: string; windowBytes: string; inputLeaseHeld: boolean }>;
   /** The renderer has consumed the output up to `cursor`; the Core may send that much more. */
   terminalAck(attachId: string, cursor: string): Promise<string>;
@@ -688,6 +690,7 @@ const bridge: ModbitBridge = {
   contextInspector: (taskId: string) => ipcRenderer.invoke("context:inspector", taskId),
   taskEconomics: (taskId: string) => ipcRenderer.invoke("task:economics", taskId),
   terminalList: (taskId) => ipcRenderer.invoke("terminal:list", taskId ?? ""),
+  terminalOpen: (sessionId, taskId, rows, cols) => ipcRenderer.invoke("terminal:open", sessionId, taskId, rows, cols),
   terminalAttach: (sessionId, taskId, terminalId, afterCursor, opts) => ipcRenderer.invoke("terminal:attach", sessionId, taskId, terminalId, afterCursor, opts ?? {}),
   terminalAck: (attachId, cursor) => ipcRenderer.invoke("terminal:ack", attachId, cursor),
   terminalDetach: (attachId) => ipcRenderer.invoke("terminal:detach", attachId),

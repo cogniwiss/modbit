@@ -1,0 +1,145 @@
+macOS arm64, local. The fixes of the review of 175ad1f7.
+
+# Failing first: the new tests on the service sources of 175ad1f7 (services/modbit-core/src and services/modbit-execd/src of that commit)
+# The two tests of a Core that dies before the record are left out: the fault point they use is not in those sources. M16 (mutations.log) is their failing run.
+$ cargo test --locked -p modbit-execd --test broker px_048   exit 101
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... FAILED
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+thread 'px_048_a_command_that_cannot_start_leaves_no_session_behind' (38487992) panicked at services/modbit-execd/tests/broker.rs:817:13:
+pty true, attempt 0: [SessionInfo { session_id: "29752d4592f72bb3", request_id: "absent-true", argv: ["/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpUmVfxs/absent"], running: true, bytes_so_far: 0, exit_code: None, status: "RUNNING", replay_generation:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 2.44s
+$ cargo test --locked -p modbit-core --test px_048_terminal_ownership -- --skip died_before --skip already_ended   exit 101
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... FAILED
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... FAILED
+test px_048_parallel_opens_never_pass_the_bound ... FAILED
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+thread 'px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms' (38490455) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:959:33:
+thread 'px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place' (38490453) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:913:9:
+attempt 0
+thread 'px_048_parallel_opens_never_pass_the_bound' (38490459) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1035:5:
+  left: (14, 0)
+ right: (7, 7)
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 2 filtered out; finished in 3.87s
+
+# After the fixes
+build exit 0
+fmt exit 0
+clippy exit 0
+lint exit 0
+typecheck exit 0
+unit exit 0
+examples exit 0
+execd exit 0
+core exit 0
+
+modbit-core, whole suite: 59 test binaries ok, 0 failed
+test px_048_a_revert_command_id_replays_without_writing_twice ... ok
+test px_048_no_remote_and_a_detached_head_are_refused_before_anything_is_asked ... ok
+test px_048_reverting_a_new_file_leaves_no_trace_in_the_index ... ok
+test px_048_stage_and_unstage_act_on_the_real_index ... ok
+test px_048_reading_the_change_set_leaves_the_index_alone_and_git_clean_removes_new_files ... ok
+test px_048_the_actions_work_in_a_task_worktree_and_the_checkout_never_changes ... ok
+test px_048_a_changed_stage_after_the_approval_runs_nothing_and_a_rejected_push_keeps_the_commit ... ok
+test px_048_a_core_killed_mid_push_leaves_the_effect_in_doubt_and_a_retry_converges ... ok
+test px_048_revert_by_hunk_and_file_goes_through_the_change_transaction_with_a_checkpoint ... ok
+test px_048_commit_and_push_is_one_protected_effect_bound_to_its_exact_intent ... ok
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+modbit-execd:
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... ok
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.76s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+
+# Unpackaged app
+  ✓   1 e2e/apps-browser.spec.ts:18:1 › Browser tab: the lease badge follows the Core, Take control moves the lease and blocks the agent's input, Return control lets the agent act (10.7s)
+  ✓   2 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (17.4s)
+  ✓   3 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (3.7s)
+  ✓   4 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (1.5s)
+  ✓   5 e2e/apps-panel.spec.ts:165:1 › the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back (1.5s)
+  ✓   6 e2e/apps-panel.spec.ts:186:1 › the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either (876ms)
+  ✓   7 e2e/apps-panel.spec.ts:220:1 › replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact) (1.1s)
+  ✓   8 e2e/apps-panel.spec.ts:263:1 › resize: the viewer's size reaches the PTY and the child prints it (169ms)
+  ✓   9 e2e/apps-panel.spec.ts:288:1 › slow consumer at the IPC level: the Core sends no more than the window beyond the last acknowledgement (2.1s)
+  ✓  10 e2e/apps-panel.spec.ts:350:1 › a stopped terminal: Stop warns that a running process ends, and the list shows it stopped (395ms)
+  ✓  11 e2e/apps-panel.spec.ts:362:1 › Files: the workspace is browsable read-only; binary, oversized, protected and outside paths are refused in the Core's terms (559ms)
+  ✓  12 e2e/apps-panel.spec.ts:413:1 › Evidence: the task's receipts, checks and context accounting are shown read-only (1.5s)
+  ✓  13 e2e/apps-panel.spec.ts:451:1 › the apps are keyboard reachable: panes by their toggles, Shift+Escape leaves the terminal, and the terminal keeps the keys it is typed into (913ms)
+  ✓  14 e2e/apps-panel.spec.ts:477:1 › invalid arguments to the new calls are rejected by main (9ms)
+  ✓  15 e2e/changes-app.spec.ts:98:1 › the Changes tab shows the finished task's change set with its index, branch and remote (6.7s)
+  ✓  16 e2e/changes-app.spec.ts:121:1 › reverting one hunk goes through the Core, leaves the other, and a checkpoint undoes it (2.2s)
+  ✓  17 e2e/changes-app.spec.ts:139:1 › a revert of a file edited since the view was read is refused as stale and writes nothing (2.4s)
+  ✓  18 e2e/changes-app.spec.ts:156:1 › staging moves the real git index; a staged path cannot be reverted under it (5.1s)
+  ✓  19 e2e/changes-app.spec.ts:176:1 › Commit and push asks for an approval that shows the exact intent, and runs only after it (3.8s)
+  ✓  20 e2e/changes-app.spec.ts:223:1 › a denied approval commits and pushes nothing (4.7s)
+  ✓  21 e2e/changes-app.spec.ts:239:1 › a protected path is refused by the Core, not hidden by the app (632ms)
+  ✓  22 e2e/changes-app.spec.ts:263:1 › the Core killed in the middle of a push: the effect is shown as in doubt after the restart, and the retry converges (8.4s)
+  ✓  23 e2e/px-200-task-view.spec.ts:69:1 › PX-200: the plan card follows the Core's work graph, the composer is one line with its controls under it, the approval card decides by keys and by mouse with one menu and o
+  ✓  24 e2e/px-200-task-view.spec.ts:368:1 › PX-200: a plan that names no steps keeps its plan line and draws no card; a denied command is never told as run (3.0s)
+  ✓  25 e2e/px-202-pane-dock.spec.ts:185:1 › PX-202: panes open together and tile; the set and the sizes are the task's and survive a reload; a minimized terminal keeps its session; Activity lists what was delivered
+  ✓  26 e2e/px-202-pane-dock.spec.ts:812:1 › PX-202: the Pull request pane opens a request through the docked approval card and shows the checks and comments the Core read; a state that was not read is never shown (8
+  ✓  27 e2e/px-203-pop-out.spec.ts:161:1 › PX-203: Terminal and Changes pop out and keep working; the guard holds for pane windows; a pane is in one place; no approval is decided from a pane window; the quit question
+  ✓  28 e2e/terminal-history.spec.ts:126:1 › a real build streams live into the Terminal tab: output arrives while the compiler runs, on one attachment, and the exit is shown when it ends (20.3s)
+  ✓  29 e2e/terminal-history.spec.ts:168:1 › scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view (5.8s)
+  ✓  30 e2e/terminal-history.spec.ts:292:1 › a build that is still running has no sealed output: the Core refuses a history read, and the view offers none (87ms)
+  ✓  31 e2e/terminal-history.spec.ts:325:1 › a terminal watched while it printed more lines than the view holds: once it ends, the lines that fell off the top are read as ranges (842ms)
+  ✓  32 e2e/terminal-history.spec.ts:352:1 › input policy: a finished terminal takes no keystroke; a write to an agent's terminal is refused by the Core, and to the person's own without the lease or where policy forb
+  ✓  33 e2e/terminal-renderer-restart.spec.ts:28:1 › a background terminal survives a crashed renderer: same handle, same Core, replayed screen, live input (6.5s)
+  ✓  34 e2e/workers.spec.ts:163:1 › renderer compromise (REQ-EV-0075): the app's renderer holds no secret, no Node, no socket; the bridge is typed requests only; the Core refuses what the renderer cannot vouch for; a
+  ✓  35 e2e/workers.spec.ts:267:1 › renderer killed (REQ-EV-0076): the renderer's process dies mid-session; main keeps the Core, the lease and the stream; the renderer comes back from the Core's snapshot and cursor w
+  ✓  36 e2e/workers.spec.ts:386:1 › browser view killed (REQ-EV-0081): the view's process dies under the agent's session; the host restarts the view at its page and attaches it again to the same session; the Core, it
+  36 passed (3.8m)
+
+# Packaged app: cargo build --release, package:dir and e2e:packaged of this tree with no local edit, MODBIT_E2E_MOCK_KEYCHAIN=1, UNSIGNED
+  ✓   1 e2e/approvals.spec.ts:52:1 › PX-058: a pending effect docks a card with the exact intent and the Core's reason; a stale hash is refused; it survives a reload and a Core kill; Run executes it once (6.1s)
+  ✓   2 e2e/approvals.spec.ts:114:1 › PX-058: three pending approvals form a deck, oldest first, each decided on its own; a bare key never decides another agent's card; Skip is a typed user decision (8.7s)
+  ✓   3 e2e/approvals.spec.ts:211:1 › PX-058: an effect that cannot be undone asks twice, and a key typed into a text field never decides; Always is not offered for it; the file is only deleted after the second confi
+  ✓   4 e2e/approvals.spec.ts:256:1 › PX-057/058: Allowlist plus Always on a card makes a durable rule through the Core; the same kind of command then runs silently and its receipt names the rule; the rule can be rev
+  ✓   5 e2e/approvals.spec.ts:335:1 › PX-057: the widest preset needs its warning and still asks for the always-ask classes; everything else in the envelope runs without asking (2.9s)
+  ✓   6 e2e/approvals.spec.ts:385:1 › PX-057/058: the main process rejects invalid arguments before the Core sees them (1.0s)
+  ✓   7 e2e/apps-browser.spec.ts:18:1 › Browser tab: the lease badge follows the Core, Take control moves the lease and blocks the agent's input, Return control lets the agent act (5.8s)
+  ✓   8 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (26.9s)
+  ✓   9 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (4.0s)
+  ✓  10 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (1.7s)
+  ✓  11 e2e/apps-panel.spec.ts:165:1 › the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back (853ms)
+  ✓  12 e2e/apps-panel.spec.ts:186:1 › the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either (732ms)
+  ✓  13 e2e/apps-panel.spec.ts:220:1 › replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact) (847ms)
+  ✓  14 e2e/apps-panel.spec.ts:263:1 › resize: the viewer's size reaches the PTY and the child prints it (166ms)
+  ✓  15 e2e/apps-panel.spec.ts:288:1 › slow consumer at the IPC level: the Core sends no more than the window beyond the last acknowledgement (2.1s)
+  ✓  16 e2e/apps-panel.spec.ts:350:1 › a stopped terminal: Stop warns that a running process ends, and the list shows it stopped (405ms)
+  ✓  17 e2e/apps-panel.spec.ts:362:1 › Files: the workspace is browsable read-only; binary, oversized, protected and outside paths are refused in the Core's terms (587ms)
+  ✓  18 e2e/apps-panel.spec.ts:413:1 › Evidence: the task's receipts, checks and context accounting are shown read-only (1.5s)
+  ✓  19 e2e/apps-panel.spec.ts:451:1 › the apps are keyboard reachable: panes by their toggles, Shift+Escape leaves the terminal, and the terminal keeps the keys it is typed into (407ms)
+  ✓  20 e2e/apps-panel.spec.ts:477:1 › invalid arguments to the new calls are rejected by main (7ms)
+  ✓  21 e2e/changes-app.spec.ts:98:1 › the Changes tab shows the finished task's change set with its index, branch and remote (6.8s)
+  ✓  22 e2e/changes-app.spec.ts:121:1 › reverting one hunk goes through the Core, leaves the other, and a checkpoint undoes it (3.3s)
+  ✓  23 e2e/changes-app.spec.ts:139:1 › a revert of a file edited since the view was read is refused as stale and writes nothing (4.0s)
+  ✓  24 e2e/changes-app.spec.ts:156:1 › staging moves the real git index; a staged path cannot be reverted under it (9.7s)
+  ✓  25 e2e/changes-app.spec.ts:176:1 › Commit and push asks for an approval that shows the exact intent, and runs only after it (8.0s)
+  ✓  26 e2e/changes-app.spec.ts:223:1 › a denied approval commits and pushes nothing (6.4s)
+  ✓  27 e2e/changes-app.spec.ts:239:1 › a protected path is refused by the Core, not hidden by the app (19ms)
+  ✓  28 e2e/changes-app.spec.ts:263:1 › the Core killed in the middle of a push: the effect is shown as in doubt after the restart, and the retry converges (7.8s)
+  ✓  29 e2e/terminal-history.spec.ts:126:1 › a real build streams live into the Terminal tab: output arrives while the compiler runs, on one attachment, and the exit is shown when it ends (19.8s)
+  ✓  30 e2e/terminal-history.spec.ts:168:1 › scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view (5.5s)
+  ✓  31 e2e/terminal-history.spec.ts:292:1 › a build that is still running has no sealed output: the Core refuses a history read, and the view offers none (134ms)
+  ✓  32 e2e/terminal-history.spec.ts:325:1 › a terminal watched while it printed more lines than the view holds: once it ends, the lines that fell off the top are read as ranges (816ms)
+  ✓  33 e2e/terminal-history.spec.ts:352:1 › input policy: a finished terminal takes no keystroke; a write to an agent's terminal is refused by the Core, and to the person's own without the lease or where policy forb
+  ✓  34 e2e/terminal-renderer-restart.spec.ts:28:1 › a background terminal survives a crashed renderer: same handle, same Core, replayed screen, live input (5.1s)
+  34 passed (2.6m)

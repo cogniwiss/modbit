@@ -2,8 +2,9 @@
  * The Terminal app's session logic (REQ-PX-048, AFW-I03), DOM-free so the node
  * tests drive it against a fake bridge: attach by cursor, write what arrives to
  * a sink, acknowledge only what the sink has finished consuming, reattach from
- * the consumed cursor when the stream ends without the process ending, take the
- * person's input lease on the first keystroke and give it back on blur.
+ * the consumed cursor when the stream ends without the process ending. In the
+ * person's own terminal the first keystroke takes the input lease and blur gives
+ * it back; an agent's terminal refuses typing in the Core, and the view shows it.
  *
  * The renderer holds no authority and no terminal state: the cursor here is a
  * position in the Core's output, and every byte on screen came from a frame.
@@ -36,6 +37,8 @@ export interface TerminalViewState {
   bytes: bigint;
   /** The cursor of the first byte this view shows: output before it is older than the replay window (read as OutputRef ranges). */
   origin: bigint;
+  /** The Core refused typing here because the terminal is the agent's. */
+  readOnly: boolean;
 }
 
 export interface TerminalTarget {
@@ -47,9 +50,12 @@ export interface TerminalTarget {
 /** Reasons a stream ends without the process ending, after which the view attaches again from its cursor. */
 const REATTACH = new Set(["SLOW_CONSUMER", "STALE_GENERATION", "BROKER_LOST", "BROKER_ERROR", "CORE_RESTARTED"]);
 const MAX_QUEUED_FRAMES = 4096;
+/** What xterm sends by itself: cursor-position, device-attribute and status reports, focus events, and OSC or DCS answers. */
+// eslint-disable-next-line no-control-regex
+const TERMINAL_REPORT = /^\x1b(?:\[[?>=]?[\d;]*\$?[Rcny]|\[[IO]|[\]P])/;
 
 export class TerminalController {
-  private state: TerminalViewState = { phase: "idle", cursor: 0n, leaseHeld: false, exit: null, reason: null, bytes: 0n, origin: 0n };
+  private state: TerminalViewState = { phase: "idle", cursor: 0n, leaseHeld: false, exit: null, reason: null, bytes: 0n, origin: 0n, readOnly: false };
   private attachId: string | null = null;
   private queued: TerminalFrameJson[] = [];
   private off: (() => void) | null = null;
@@ -67,6 +73,8 @@ export class TerminalController {
   private wantLease = false;
   /** The Core listed the process as running when this view attached; an ended process takes no resize or keystroke. */
   private running = true;
+  /** The terminal is the person's own: only there does typing take the input lease. */
+  private own = false;
   private resizeRetries = 0;
   private reattachTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -131,6 +139,7 @@ export class TerminalController {
       }
       this.attachId = a.attachId;
       this.running = a.terminal.state === "RUNNING";
+      this.own = a.terminal.owner === "user";
       this.historyEnd = BigInt(a.terminal.bytesSoFar);
       // A terminal that already ended replays its output and then its exit frame; until that frame the view is live.
       this.set({ phase: "live", leaseHeld: a.inputLeaseHeld });
@@ -241,17 +250,24 @@ export class TerminalController {
     }
   }
 
-  /** Keystrokes: the first one takes the input lease (the agent's input is refused while it is held), then writes in order. */
+  /**
+   * Keystrokes, written in order. In the person's own terminal the first one takes the input lease. In the agent's, the Core is
+   * asked once and its refusal is shown; nothing more is sent, and no lease is taken (it would keep the agent from its own
+   * terminal for nothing).
+   */
   input(data: string | Uint8Array): Promise<void> {
     // A terminal answers some sequences by itself (a cursor-position or device report). Replayed output holds the questions the
     // process asked when it started (a Windows pseudo-console asks for the cursor position); answering them again types into the
     // live process: on Windows a cursor report reads as F3 and recalls the previous line. Reports while a replay is parsed are dropped.
     if (this.historyParsing > 0 && (typeof data === "string" ? data.charCodeAt(0) === 0x1b : data[0] === 0x1b)) return this.chain as Promise<void>;
+    const text = typeof data === "string" ? data : "";
     const run = async () => {
       const id = this.attachId;
-      if (!id || !this.running || this.state.phase === "exited") return;
-      this.wantLease = true;
-      if (!this.state.leaseHeld) {
+      if (!id || !this.running || this.state.phase === "exited" || this.state.readOnly) return;
+      // The emulator's own answer to a question of the agent's process is not typing: it is neither sent nor shown as refused.
+      if (!this.own && TERMINAL_REPORT.test(text)) return;
+      if (this.own) this.wantLease = true;
+      if (this.own && !this.state.leaseHeld) {
         try {
           const r = await this.bridge.terminalInput(id, true);
           this.set({ leaseHeld: r.held });
@@ -264,6 +280,7 @@ export class TerminalController {
       try {
         await this.bridge.terminalWrite(id, data);
       } catch (e) {
+        if (/AGENT_TERMINAL_READ_ONLY/.test((e as Error).message)) this.set({ readOnly: true });
         this.sink.notice(`input refused: ${(e as Error).message}`);
       }
     };
@@ -346,8 +363,9 @@ export function terminalLabel(t: TerminalViewJson): string {
 
 /** Who owns it, in words: agent-owned terminals say so, and say what typing does. */
 export function ownerNote(t: TerminalViewJson): string {
-  if (t.owner === "agent") return "Agent terminal. Typing here takes the input lease: the agent's own input to this terminal is refused while you hold it, until you leave the view.";
-  return "Terminal started from this window.";
+  if (t.owner === "agent") return "Agent terminal, read-only: the agent types here and you watch. Open a terminal of your own to type.";
+  if (t.owner === "user") return "Your terminal, in this task's workspace. The agent cannot read it or type into it.";
+  return "Terminal started by the app.";
 }
 
 export function isRunning(t: TerminalViewJson): boolean {

@@ -50,6 +50,9 @@ test("PX-203: a pane window asks only about its own task and session, and only w
   assert.match(paneRefusal(changes, "changes:commitPush", ["2".repeat(32), TID, {}]) ?? "", /its own session/);
   assert.equal(paneRefusal(terminal, "terminal:attach", [SID, TID, "t1", "0", {}]), null);
   assert.match(paneRefusal(terminal, "terminal:attach", [SID, OTHER, "t1", "0", {}]) ?? "", /its own task/);
+  assert.equal(paneRefusal(terminal, "terminal:open", [SID, TID, 24, 80]), null);
+  assert.match(paneRefusal(terminal, "terminal:open", [SID, OTHER, 24, 80]) ?? "", /its own task/);
+  assert.match(paneRefusal(changes, "terminal:open", [SID, TID, 24, 80]) ?? "", /does not ask this/);
   assert.match(paneRefusal(terminal, "terminal:list", [""]) ?? "", /its own task/, "the whole list of terminals is not a pane's");
   // A Terminal window does not ask the Changes channels, nor the other way round.
   assert.match(paneRefusal(terminal, "changes:state", [TID]) ?? "", /does not ask this/);

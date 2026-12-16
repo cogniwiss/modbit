@@ -505,7 +505,7 @@ export function Shell({ app }: { app: AppState }) {
   const panelRefreshKey = useThrottled(`${panelTask?.state ?? ""}:${panelTask?.lastOffset ?? ""}`, 1200);
   // MWS-05: one toggle per pane the task in the centre can show, each with its state. A page that is not a task, and a task that has not started, have none.
   const shownTaskId = settingsOpen || customizeOpen || inboxOpen || automationsOpen || dashboardOpen ? null : (reviewing ?? browsing?.taskId ?? (projectPage || worktreesOpen || reviewPageOpen ? null : (conversation?.taskId ?? null)));
-  const panes = useMemo<PaneToggle[]>(() => (shownTaskId !== null && shownTaskId === panelTaskId ? available.map((kind) => ({ kind, open: paneStateOf(panelState, kind, popped) === "open", state: paneStateOf(panelState, kind, popped) })) : []), [shownTaskId, panelTaskId, available, panelState, popped]);
+  const panes = useMemo<PaneToggle[]>(() => (shownTaskId !== null && shownTaskId === panelTaskId ? available.map((kind) => ({ kind, open: paneStateOf(panelState, kind, popped) === "open", state: paneStateOf(panelState, kind, popped), empty: kind === "terminal" && !artifacts.includes(kind) })) : []), [shownTaskId, panelTaskId, available, artifacts, panelState, popped]);
   const onPane = (kind: AppKind) => {
     if (!panelTaskId) return;
     // A pane in a window of its own: its toggle brings the window forward.
@@ -513,7 +513,7 @@ export function Shell({ app }: { app: AppState }) {
     else setPanelState(panelTaskId, (s) => togglePane(s, kind));
   };
   // Where the title bar has no toggles for the dock's task (the centre shows home or another task's page), the dock carries them itself.
-  const dockToggles = useMemo<PaneToggle[]>(() => (panes.length === 0 && panelTaskId !== null ? available.map((kind) => ({ kind, open: paneStateOf(panelState, kind, popped) === "open", state: paneStateOf(panelState, kind, popped) })) : []), [panes.length, panelTaskId, available, panelState, popped]);
+  const dockToggles = useMemo<PaneToggle[]>(() => (panes.length === 0 && panelTaskId !== null ? available.map((kind) => ({ kind, open: paneStateOf(panelState, kind, popped) === "open", state: paneStateOf(panelState, kind, popped), empty: kind === "terminal" && !artifacts.includes(kind) })) : []), [panes.length, panelTaskId, available, artifacts, panelState, popped]);
   /** REQ-PX-203: Pop out. The pane leaves the grid for a window of its own, showing what it showed here. */
   const popOut = (taskId: string, title: string, kind: PaneWindowKind, size: { width: number; height: number } | undefined) => {
     const sid = model.sessionId;
@@ -642,7 +642,8 @@ export function Shell({ app }: { app: AppState }) {
   const togglesOf = (id: string): PaneToggle[] => {
     const st = prefs.panelByTask[id] ?? EMPTY_DOCK;
     const pop = new Set<AppKind>(paneWindows.filter((w) => w.taskId === id).map((w) => w.kind));
-    return panesOf(artifactsOf(model.tasks.get(id), artifactCtx)).map((kind) => ({ kind, open: paneStateOf(st, kind, pop) === "open", state: paneStateOf(st, kind, pop) }));
+    const made = artifactsOf(model.tasks.get(id), artifactCtx);
+    return panesOf(made).map((kind) => ({ kind, empty: kind === "terminal" && !made.includes(kind), open: paneStateOf(st, kind, pop) === "open", state: paneStateOf(st, kind, pop) }));
   };
   const onColumnPane = (column: 0 | 1, id: string, kind: AppKind) => {
     focusColumn(column);

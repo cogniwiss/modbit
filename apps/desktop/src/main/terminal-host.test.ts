@@ -36,6 +36,10 @@ function fake() {
       calls.push(`resize:${a}:${rows}x${cols}`);
       return { rows, cols, offset: 1n };
     },
+    async openTerminal(s: string, t: string, rows: number, cols: number) {
+      calls.push(`open:${s}:${t}:${rows}x${cols}`);
+      return { terminal: { sessionId: "own1", taskId: { value: new Uint8Array(16).fill(0xaa) }, owner: "user", argv: [], title: "sh -l", state: "RUNNING", startedAtMs: 0n, elapsedMs: 0n, bytesSoFar: 0n, oldestCursor: 0n, replayWindowBytes: 0n, pty: true, rows, cols, inputLeaseHolder: "", outputRef: "", cwd: "/w", timedOut: false }, decision: "allow: x", offset: 1n };
+    },
     async writeTerminal(_s: string, a: string, d: Uint8Array) {
       calls.push(`write:${a}:${d.length}`);
       return { bytes: BigInt(d.length), cursor: 0n, offset: 1n };
@@ -167,4 +171,12 @@ test("PX-203: an attachment is its window's: its frames go to that window only, 
   to.length = 0;
   host.connectionLost();
   assert.deepEqual(sent.map((f, i) => `${f.kind}:${f.attachId}>${to[i]}`), ["ended:att2>7"]);
+});
+
+test("PX-048: opening a terminal of the person's own asks the Core once, naming the task and a size and no program; nothing is attached by it", async () => {
+  const { host, calls } = fake();
+  const t = await host.openOwn(SID, TID, 24, 80);
+  assert.deepEqual(calls, [`open:${SID}:${TID}:24x80`]);
+  assert.deepEqual([t.terminalId, t.owner, t.state, t.taskId], ["own1", "user", "RUNNING", "aa".repeat(16)]);
+  assert.deepEqual(host.open(), []);
 });

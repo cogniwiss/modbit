@@ -1,0 +1,12 @@
+macOS arm64, local, this branch. Commands and results.
+
+cargo test --locked -p modbit-core --no-fail-fast            exit 0, every test binary passed (includes px_048_terminal_ownership 4, terminal_stream 16, px_048_changes, px_132_services)
+cargo test --locked -p modbit-execd                          all passed (broker 18, with px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive)
+cargo clippy --locked --workspace --all-targets -- -D warnings   clean
+tools/lint_policy.sh, cargo fmt --all --check, pnpm typecheck    clean
+pnpm test                                                    0 failed (desktop 499 passed)
+python3 tools/example_runner.py                              first run, beside the Core suite: 1 finding, its text was not kept; run again alone: OK, 11 blocks, 40 commands
+
+qual_px_132_three_dev_servers_are_reported_ready_and_the_agent_is_told_without_asking is intermittent on this machine, with and without this change. px_132_services, 8 runs each:
+  this branch           7 passed, 1 failed
+  origin/main e603b16f  5 passed, 3 failed

@@ -2765,6 +2765,53 @@ pub enum TaskEvent {
         cols: u32,
         /// The input's length, for `INPUT_WRITTEN`.
         bytes: u64,
+        /// Whose terminal it is: `agent` | `user` (empty on records older
+        /// than PX-048's user terminals, which were all the agent's).
+        #[serde(default)]
+        owner: String,
+    },
+    /// `UserTerminalOpened` (REQ-PX-048, docs/65 AFW-I03): the person opened a
+    /// terminal of their own in the task's workspace. It is not one of the
+    /// agent's handles: the agent is neither given it nor told when it ends.
+    /// Lands in any task state. No state change.
+    UserTerminalOpened {
+        /// Handle (the broker's session id).
+        handle_id: String,
+        /// The person it belongs to.
+        user_id: String,
+        /// The shell the Core started.
+        argv: Vec<String>,
+        /// Where it started.
+        cwd: String,
+        /// The Capability Kernel's decision it was opened under.
+        decision: String,
+    },
+    /// `UserTerminalEnded` (REQ-PX-048): the person's terminal ended, how,
+    /// and who ended it. Never a wake-up of the agent. Lands in any task
+    /// state. No state change.
+    UserTerminalEnded {
+        /// Handle.
+        handle_id: String,
+        /// `EXITED` | `KILLED` | `LOST`.
+        how: String,
+        /// Exit code, when known.
+        exit_code: Option<i32>,
+        /// Signal, when known.
+        signal: Option<i32>,
+        /// Content-addressed output, once sealed.
+        output_ref: String,
+        /// Total output bytes.
+        total_bytes: u64,
+        /// Whether the broker's deadline ended it.
+        timed_out: bool,
+        /// `user:<id>` for a `KillTerminal`; empty when it ended by itself.
+        ended_by: String,
+        /// The stated reason of a `KillTerminal`.
+        reason: String,
+        /// `KILL_COMMAND` | `WATCHER`.
+        source: String,
+        /// What the end was decided under.
+        decision: String,
     },
     /// `BackgroundProcessEnded` (REQ-PX-043, docs/65 AFW-E08): a background
     /// terminal of this task ended — it ran out, or a client killed it
@@ -3543,6 +3590,8 @@ impl TaskEvent {
             Self::TerminalOutputAdvanced { .. } => "TerminalOutputAdvanced",
             Self::ProcessExited { .. } => "ProcessExited",
             Self::TerminalControlRecorded { .. } => "TerminalControlRecorded",
+            Self::UserTerminalOpened { .. } => "UserTerminalOpened",
+            Self::UserTerminalEnded { .. } => "UserTerminalEnded",
             Self::BackgroundProcessEnded { .. } => "BackgroundProcessEnded",
             Self::BackgroundWakeDelivered { .. } => "BackgroundWakeDelivered",
             Self::PausedCapacityReleased { .. } => "PausedCapacityReleased",
@@ -3758,7 +3807,6 @@ impl Task {
             | TaskEvent::TerminalCreated { .. }
             | TaskEvent::TerminalOutputAdvanced { .. }
             | TaskEvent::ProcessExited { .. }
-            | TaskEvent::TerminalControlRecorded { .. }
             | TaskEvent::ProtocolStateResumed { .. }
             | TaskEvent::ToolCallReconciled { .. }
             | TaskEvent::PolicyGenerationChanged { .. }
@@ -3783,7 +3831,11 @@ impl Task {
             | TaskEvent::CheckpointCollected { .. }
             | TaskEvent::CheckpointGcCompleted { .. }
             // A background process ends, and a paused task's held capacity
-            // lapses, whatever state the task is in by then.
+            // lapses, whatever state the task is in by then. A terminal
+            // outlives its task, so what a person does to one does too.
+            | TaskEvent::TerminalControlRecorded { .. }
+            | TaskEvent::UserTerminalOpened { .. }
+            | TaskEvent::UserTerminalEnded { .. }
             | TaskEvent::BackgroundProcessEnded { .. }
             | TaskEvent::BackgroundWakeDelivered { .. }
             | TaskEvent::PausedCapacityReleased { .. } => None,

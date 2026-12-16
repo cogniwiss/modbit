@@ -18,6 +18,9 @@ import {
   AttachTerminalSchema,
   DetachTerminalSchema,
   ListTerminalsSchema,
+  OpenTerminalSchema,
+  TerminalOpenedSchema,
+  type TerminalOpened,
   KillTerminalSchema,
   ListSkillsSchema,
   SkillListSchema,
@@ -1358,7 +1361,22 @@ export class CoreClient {
     return fromBinary(TerminalResizeDoneSchema, ack.result);
   }
 
-  /** A person's keystrokes (at most 64 KiB), accepted only while the attachment holds the input lease (LEASE_REQUIRED otherwise). Requires the session lease. */
+  /**
+   * Open a terminal of the person's own in the task's workspace (PX-048): the Core picks the shell, has the Capability Kernel
+   * decide it, and starts it on a PTY in the broker. The same `commandId` opens one terminal. Typed refusals: NO_WORKSPACE,
+   * PROFILE_UNSUPPORTED, TOO_MANY_TERMINALS, STALE_LEASE, and the kernel's own code (MODE_POSTURE, EMERGENCY_STOP, ...).
+   */
+  async openTerminal(sessionId: string, taskId: string, rows: number, cols: number, commandId?: Uint8Array): Promise<TerminalOpened> {
+    const payload = toBinary(OpenTerminalSchema, create(OpenTerminalSchema, { taskId: { value: unhex(taskId) }, rows, cols }));
+    const ack = await this.command("OpenTerminal", payload, commandId, this.leases.get(sessionId), sessionId);
+    return fromBinary(TerminalOpenedSchema, ack.result);
+  }
+
+  /**
+   * A person's keystrokes (at most 64 KiB) into a terminal of their own: the kernel decides each write, and the attachment must
+   * hold the input lease (LEASE_REQUIRED otherwise). An agent's terminal refuses them, AGENT_TERMINAL_READ_ONLY, whoever holds
+   * its lease (DR-PX-2026-10-03-007). Requires the session lease.
+   */
   async writeTerminal(sessionId: string, attachId: string, data: Uint8Array): Promise<TerminalWritten> {
     const ack = await this.command("WriteTerminal", toBinary(WriteTerminalSchema, create(WriteTerminalSchema, { attachId, data })), undefined, this.leases.get(sessionId), sessionId);
     return fromBinary(TerminalWrittenSchema, ack.result);

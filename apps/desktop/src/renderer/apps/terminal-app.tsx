@@ -16,6 +16,10 @@ export interface TerminalAppProps {
   announce: (text: string) => void;
 }
 
+/** The size a new terminal starts at; its view sends the real one as soon as it is laid out. */
+const OPEN_ROWS = 24;
+const OPEN_COLS = 80;
+
 const stateLabel = (t: TerminalViewJson): string => {
   if (t.state === "RUNNING") return "running";
   if (t.state === "EXITED") return t.exitCode === null ? "exited" : `exited ${t.exitCode}`;
@@ -36,6 +40,10 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
   const [killing, setKilling] = useState<TerminalViewJson | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reachedTop, setReachedTop] = useState(0);
+  const [opening, setOpening] = useState(false);
+  // The terminal whose running view filled its scrollback: once sealed, it is shown again as an ended one is (its tail, and the
+  // rest as ranges above it), or the lines that fell off the top could not be scrolled to.
+  const [overflowed, setOverflowed] = useState<string | null>(null);
   const leave = useRef<HTMLButtonElement>(null);
   // The mounted view's "give the input lease back": Leave terminal releases it explicitly, not only by moving focus.
   const release = useRef<(() => Promise<void>) | null>(null);
@@ -45,6 +53,21 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
     setNotice("");
     setReachedTop(0);
   }, [selected?.terminalId]);
+
+  const open = async () => {
+    setOpening(true);
+    setError(null);
+    try {
+      const t = await window.modbit.terminalOpen(sessionId, taskId, OPEN_ROWS, OPEN_COLS);
+      announce("Opened a terminal of your own.");
+      onSelect(t.terminalId);
+      onChanged();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setOpening(false);
+    }
+  };
 
   const kill = async (t: TerminalViewJson) => {
     setKilling(null);
@@ -58,11 +81,27 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
     }
   };
 
+  const opener = (
+    <div className="terminal-toolbar">
+      <Button size="sm" data-testid="terminal-open" disabled={opening || !sessionId} onClick={() => void open()}>
+        New terminal
+      </Button>
+    </div>
+  );
+  const failure = error && (
+    <p className="meta" role="alert" data-testid="terminal-error">
+      {error}
+    </p>
+  );
   if (terminals.length === 0) {
     return (
-      <p className="meta" data-testid="app-terminal-empty">
-        This task has no terminal. A terminal appears here when the agent starts a command that keeps running.
-      </p>
+      <div className="terminal-app">
+        <p className="meta" data-testid="app-terminal-empty">
+          This task has no terminal. One appears here when the agent starts a command that keeps running, or when you open your own.
+        </p>
+        {opener}
+        {failure}
+      </div>
     );
   }
   const exit = view?.exit;
@@ -70,11 +109,11 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
     <div className="terminal-app" data-testid="app-terminal">
       <ul className="terminal-list" aria-label="Terminals of this task" data-testid="terminal-list">
         {terminals.map((t) => (
-          <li key={t.terminalId} className="terminal-row" data-testid="terminal-row" data-terminal-id={t.terminalId} data-state={t.state} data-selected={t.terminalId === selected?.terminalId ? "true" : "false"}>
+          <li key={t.terminalId} className="terminal-row" data-testid="terminal-row" data-terminal-id={t.terminalId} data-owner={t.owner} data-state={t.state} data-selected={t.terminalId === selected?.terminalId ? "true" : "false"}>
             <button type="button" className="terminal-pick" data-testid="terminal-pick" aria-pressed={t.terminalId === selected?.terminalId} onClick={() => onSelect(t.terminalId)}>
               <span className="terminal-title">{terminalLabel(t)}</span>
             </button>
-            <Badge tone={t.state === "RUNNING" ? "ok" : "neutral"}>{t.owner === "agent" ? "agent" : t.owner}</Badge>
+            <Badge tone={t.state === "RUNNING" ? "ok" : "neutral"}>{t.owner === "user" ? "you" : t.owner}</Badge>
             <span className="meta" data-testid="terminal-state">
               {stateLabel(t)}
               {isRunning(t) ? ` · ${elapsedLabel(t.elapsedMs)}` : ""}
@@ -87,11 +126,8 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
           </li>
         ))}
       </ul>
-      {error && (
-        <p className="meta" role="alert" data-testid="terminal-error">
-          {error}
-        </p>
-      )}
+      {opener}
+      {failure}
       {selected && (
         <>
           <p className="meta terminal-note" data-testid="terminal-owner-note">
@@ -110,11 +146,11 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
               Leave terminal
             </Button>
             <span className="meta" role="status" data-testid="terminal-status" data-lease={view?.leaseHeld ? "held" : "free"}>
-              {view?.phase === "attaching" ? "Attaching…" : view?.phase === "lost" || view?.phase === "refused" ? `Disconnected: ${view.reason ?? ""}` : view?.leaseHeld ? "You hold the input; the agent's input to this terminal is refused." : "Click the terminal to type."}
+              {view?.phase === "attaching" ? "Attaching…" : view?.phase === "lost" || view?.phase === "refused" ? `Disconnected: ${view.reason ?? ""}` : selected.owner !== "user" ? "Read-only: this terminal is the agent's." : view?.leaseHeld ? "You are typing in this terminal." : "Click the terminal to type."}
             </span>
           </div>
           <TerminalHistory taskId={taskId} terminalId={selected.terminalId} origin={view && view.phase !== "idle" ? view.origin : null} available={selected.hasOutputRef} retainedFrom={BigInt(selected.oldestCursor)} reachedTop={reachedTop} />
-          <XtermView key={selected.terminalId} sessionId={sessionId} terminal={selected} onLeave={() => leave.current?.focus()} onState={setView} onNotice={setNotice} onReachTop={() => setReachedTop((n) => n + 1)} releaser={release} />
+          <XtermView key={`${selected.terminalId}:${overflowed === selected.terminalId && selected.hasOutputRef ? "sealed" : "live"}`} sessionId={sessionId} terminal={selected} onLeave={() => leave.current?.focus()} onState={setView} onNotice={setNotice} onReachTop={() => setReachedTop((n) => n + 1)} releaser={release} onOverflow={() => setOverflowed(selected.terminalId)} />
           {exit && (
             <p className="meta" role="status" data-testid="terminal-exit">
               {exit.timedOut ? "Timed out" : exit.cancelled ? "Stopped" : exit.signal !== null ? `Ended by signal ${exit.signal}` : `Exited with code ${exit.exitCode ?? "unknown"}`}. The output above is its full replay.
@@ -128,7 +164,7 @@ export function TerminalApp({ sessionId, taskId, terminals, selectedId, onSelect
         </>
       )}
       <Dialog open={killing !== null} title="Stop this terminal?" role="alertdialog" onClose={() => setKilling(null)} testId="terminal-kill-dialog">
-        <p>{killing ? `"${terminalLabel(killing)}" is still running. Stopping it ends the process; the agent is told it was stopped.` : ""}</p>
+        <p>{killing ? `"${terminalLabel(killing)}" is still running. Stopping it ends the process${killing.owner === "agent" ? "; the agent is told it was stopped" : ""}.` : ""}</p>
         <div className="dialog-actions">
           <Button onClick={() => setKilling(null)} data-testid="terminal-kill-cancel">
             Keep running

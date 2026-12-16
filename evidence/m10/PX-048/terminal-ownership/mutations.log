@@ -1,0 +1,290 @@
+## M1 an agent terminal takes the person's input (the owner check in WriteTerminal removed)
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... FAILED
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+thread 'px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease' (22930683) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:453:5:
+  left: "LEASE_REQUIRED"
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.92s
+
+## M2 a write to the person's terminal is not decided by the kernel
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... FAILED
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+thread 'px_048_a_user_terminal_opens_and_types_only_where_policy_allows' (22939649) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:288:18:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.10s
+
+## M3 opening the person's terminal is not decided by the kernel
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... FAILED
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+thread 'px_048_a_user_terminal_opens_and_types_only_where_policy_allows' (22955306) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:288:18:
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.49s
+
+## M4 the person's terminal belongs to the task's principal, as the agent's do
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... FAILED
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... FAILED
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+thread 'px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded' (22992456) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:793:40:
+thread 'px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents' (22992458) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:552:5:
+  left: ("agent", "RUNNING")
+thread 'px_048_a_user_terminal_opens_and_types_only_where_policy_allows' (22992457) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:726:40:
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.35s
+
+## M5 a revert against an older file revision is not refused
+file: services/modbit-core/src/changes.rs
+command: cargo test --locked -p modbit-core --test px_048_changes
+exit: 101 (KILLED)
+test px_048_a_revert_command_id_replays_without_writing_twice ... ok
+test px_048_no_remote_and_a_detached_head_are_refused_before_anything_is_asked ... ok
+test px_048_reverting_a_new_file_leaves_no_trace_in_the_index ... ok
+test px_048_stage_and_unstage_act_on_the_real_index ... ok
+test px_048_revert_by_hunk_and_file_goes_through_the_change_transaction_with_a_checkpoint ... FAILED
+test px_048_reading_the_change_set_leaves_the_index_alone_and_git_clean_removes_new_files ... ok
+test px_048_the_actions_work_in_a_task_worktree_and_the_checkout_never_changes ... ok
+test px_048_a_changed_stage_after_the_approval_runs_nothing_and_a_rejected_push_keeps_the_commit ... ok
+test px_048_a_core_killed_mid_push_leaves_the_effect_in_doubt_and_a_retry_converges ... ok
+test px_048_commit_and_push_is_one_protected_effect_bound_to_its_exact_intent ... ok
+thread 'px_048_revert_by_hunk_and_file_goes_through_the_change_transaction_with_a_checkpoint' (23002001) panicked at services/modbit-core/tests/px_048_changes.rs:442:22:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.70s
+
+## M6 Commit and push needs no approval (the tool classed as a reversible write)
+file: crates/tools/src/gitstate.rs
+command: cargo test --locked -p modbit-core --test px_048_changes
+exit: 101 (KILLED)
+test px_048_a_revert_command_id_replays_without_writing_twice ... ok
+test px_048_reverting_a_new_file_leaves_no_trace_in_the_index ... ok
+test px_048_stage_and_unstage_act_on_the_real_index ... ok
+test px_048_no_remote_and_a_detached_head_are_refused_before_anything_is_asked ... ok
+test px_048_reading_the_change_set_leaves_the_index_alone_and_git_clean_removes_new_files ... ok
+test px_048_commit_and_push_is_one_protected_effect_bound_to_its_exact_intent ... FAILED
+test px_048_the_actions_work_in_a_task_worktree_and_the_checkout_never_changes ... FAILED
+test px_048_a_changed_stage_after_the_approval_runs_nothing_and_a_rejected_push_keeps_the_commit ... FAILED
+test px_048_revert_by_hunk_and_file_goes_through_the_change_transaction_with_a_checkpoint ... ok
+
+## M7 the view hides the Core's refusal
+file: apps/desktop/src/renderer/apps/terminal-controller.ts
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts apps-panel.spec
+exit: 1 (KILLED)
+  ✓   1 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (3.4s)
+  ✘   2 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (16.3s)
+    Error: expect(locator).toContainText(expected) failed
+    Expected substring: "input refused"
+    Error: element(s) not found
+  1 failed
+  1 passed (20.9s)
+
+## M8 Stop ends a running terminal without the warning
+file: apps/desktop/src/renderer/apps/terminal-app.tsx
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts apps-panel.spec
+exit: 1 (KILLED)
+  ✓   1 e2e/apps-panel.spec.ts:94:1 › the panel is absent until the task runs; then Changes shows the live diff while the task is still Running (9.0s)
+  ✓   2 e2e/apps-panel.spec.ts:115:1 › Terminal: owners and states are listed, an exited terminal shows its code, and an agent's terminal refuses typing in the Core, visibly (1.8s)
+  ✓   3 e2e/apps-panel.spec.ts:165:1 › the person's own terminal: New terminal opens their shell in the workspace; typing holds the input lease and reaches it; leaving gives the lease back (1.9s)
+  ✓   4 e2e/apps-panel.spec.ts:186:1 › the person's input lease on an agent's terminal: the agent's shell.input is refused while it is held, and the holder cannot type either (750ms)
+  ✓   5 e2e/apps-panel.spec.ts:220:1 › replay: a reload shows the same bytes; two attaches from the start read identical bytes (byte-exact) (851ms)
+  ✓   6 e2e/apps-panel.spec.ts:263:1 › resize: the viewer's size reaches the PTY and the child prints it (76ms)
+  ✓   7 e2e/apps-panel.spec.ts:288:1 › slow consumer at the IPC level: the Core sends no more than the window beyond the last acknowledgement (2.1s)
+  ✘   8 e2e/apps-panel.spec.ts:350:1 › a stopped terminal: Stop warns that a running process ends, and the list shows it stopped (15.0s)
+    Error: expect(locator).toContainText(expected) failed
+    Expected substring: "still running"
+    Error: element(s) not found
+  1 failed
+  7 passed (35.2s)
+
+## M9 a task with no stored tab takes one stored under another id
+file: apps/desktop/src/renderer/shell/shell.tsx
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts apps-panel-state.spec
+exit: 1 (KILLED)
+  ✘  1 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (21.2s)
+    Error: task B starts with its own panes, not task A's
+    Expected: 0
+    Received: 1
+  1 failed
+
+## M10 the view after a renderer crash starts late in the log
+file: apps/desktop/src/renderer/apps/terminal-controller.ts
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts terminal-renderer-restart.spec
+exit: 1 (KILLED)
+  ✘  1 e2e/terminal-renderer-restart.spec.ts:28:1 › a background terminal survives a crashed renderer: same handle, same Core, replayed screen, live input (5.1s)
+    Error: expect(received).toBe(expected) // Object.is equality
+    Expected: 1
+    Received: 26
+  1 failed
+
+## M11 a view that overflowed while the process ran is not shown again as a sealed one
+file: apps/desktop/src/renderer/apps/terminal-app.tsx
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts terminal-history.spec
+exit: 1 (KILLED)
+  ✓  1 e2e/terminal-history.spec.ts:126:1 › a real build streams live into the Terminal tab: output arrives while the compiler runs, on one attachment, and the exit is shown when it ends (18.4s)
+  ✓  2 e2e/terminal-history.spec.ts:157:1 › scrolling above the view reads the older output as OutputRef ranges: in order, once, from the Core's retained start to the view (5.5s)
+  ✓  3 e2e/terminal-history.spec.ts:281:1 › a build that is still running has no sealed output: the Core refuses a history read, and the view offers none (91ms)
+  ✘  4 e2e/terminal-history.spec.ts:314:1 › a terminal watched while it printed more lines than the view holds: once it ends, the lines that fell off the top are read as ranges (30.1s)
+    Error: expect(locator).toHaveCount(expected) failed
+    Expected: 1
+    Received: 0
+  1 failed
+  3 passed (56.5s)
+
+## M12 the broker waits for a silent session's forwarder after its connection closed (the code before this change)
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-execd --test broker px_048
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... FAILED
+thread 'px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive' (25348192) panicked at services/modbit-execd/tests/broker.rs:774:13:
+the orphaned broker did not exit while a silent terminal was open
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 20.31s
+
+## M9b a task with no stored tab takes one whose id no task has
+file: apps/desktop/src/renderer/shell/shell.tsx
+command: sh -c node build.mjs >/dev/null && npx playwright test -c e2e/playwright.config.ts apps-panel-state.spec
+exit: 1 (KILLED)
+  ✘  1 e2e/apps-panel-state.spec.ts:36:1 › the panel keeps its own tab for each task, by the task's id, across selection and a restart of the app (31.9s)
+    Error: task A restores no tab of another id
+    Expected: 0
+    Received: 1
+  1 failed
+
+## M13 a command that failed to start stays registered as a running session (the broker before this fix)
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-execd --test broker px_048
+exit: 101 (KILLED)
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... FAILED
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+thread 'px_048_a_command_that_cannot_start_leaves_no_session_behind' (35812809) panicked at services/modbit-execd/tests/broker.rs:817:13:
+pty true, attempt 0: [SessionInfo { session_id: "14b88fc3d46c893d", request_id: "absent-true", argv: ["/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpD9COGP/absent"], running: true, bytes_so_far: 0, exit_code: None, status: "RUNNING", replay_generation: 
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 2.33s
+
+## M13c the same mutation, seen from the Core
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... FAILED
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+thread 'px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place' (35830890) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:912:9:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.72s
+
+## M14 opens are counted and started with no lock across them
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_parallel_opens_never_pass_the_bound ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_parallel_opens_never_pass_the_bound' (35840768) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1034:5:
+  left: (14, 0)
+ right: (7, 7)
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.11s
+
+## M15 a shell that is not executable is taken
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... FAILED
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms' (35847436) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:958:33:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.98s
+
+## M16 a shell whose Core died before its record is never recorded
+file: services/modbit-core/src/background_process.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... FAILED
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... FAILED
+thread 'px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next' (35955753) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1081:9:
+no UserTerminalOpened after the restart: [("TaskCreated", Object {"base_revision": Null, "event_type": String("TaskCreated"), "execution_profile": String("local_trusted"), "goal_text": String("x"), "origin": String("cli"), "policy_profile_id": Null, "session_i
+thread 'px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end' (35955760) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1081:9:
+no UserTerminalEnded after the restart: [("TaskCreated", Object {"base_revision": Null, "event_type": String("TaskCreated"), "execution_profile": String("local_trusted"), "goal_text": String("x"), "origin": String("cli"), "policy_profile_id": Null, "session_id
+test result: FAILED. 8 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.03s
+
+## M17 a command sent again does not look for the record the next Core wrote
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next' (36008311) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:1119:5:
+  left: Accepted
+ right: Replayed
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.35s
+
+## M18 two requests with one id may start at the same time
+file: services/modbit-execd/src/broker.rs
+command: cargo test --locked -p modbit-execd --test broker px_048
+exit: 101 (KILLED)
+test px_048_a_command_that_cannot_start_leaves_no_session_behind ... FAILED
+test px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive ... ok
+thread 'px_048_a_command_that_cannot_start_leaves_no_session_behind' (36043138) panicked at services/modbit-execd/tests/broker.rs:839:9:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 17 filtered out; finished in 2.51s
+
+## M1b an agent terminal refuses only a client that does not hold its input lease
+file: services/modbit-core/src/terminal_stream.rs
+command: cargo test --locked -p modbit-core --test px_048_terminal_ownership
+exit: 101 (KILLED)
+test px_048_a_shell_that_is_not_executable_falls_back_to_the_platforms ... ok
+test px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease ... FAILED
+test px_048_a_user_terminal_opens_and_types_only_where_policy_allows ... ok
+test px_048_parallel_opens_never_pass_the_bound ... ok
+test px_048_a_finished_tasks_user_terminal_is_still_journaled_and_they_are_bounded ... ok
+test px_048_a_user_terminal_takes_the_persons_input_and_is_not_the_agents ... ok
+test px_048_a_shell_that_dies_at_once_is_a_terminal_that_ended ... ok
+test px_048_an_unrecorded_shell_that_already_ended_gets_its_start_and_its_end ... ok
+test px_048_a_shell_started_by_a_core_that_died_before_its_record_is_recorded_by_the_next ... ok
+test px_048_a_shell_that_cannot_start_leaves_no_terminal_no_record_and_no_lost_place ... ok
+thread 'px_048_an_agent_terminal_refuses_the_persons_input_whoever_holds_its_lease' (36091319) panicked at services/modbit-core/tests/px_048_terminal_ownership.rs:500:9:
+expected a typed rejection, got Ok(TerminalWritten { bytes: 14, cursor: 8, offset: 13 })
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.40s
+

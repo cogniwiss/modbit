@@ -17,6 +17,9 @@ import type { KeyScope } from "@modbit/ui/logic";
 import type { TerminalViewJson } from "../../preload/preload.ts";
 import { replayStart, TerminalController, type TerminalViewState } from "./terminal-controller.ts";
 
+/** Lines the view keeps above the screen. */
+const SCROLLBACK = 10000;
+
 const css = (name: string, fallback: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
 function themeFromTokens() {
@@ -49,15 +52,17 @@ export interface XtermViewProps {
   onNotice: (text: string) => void;
   /** The person scrolled the view past its first line: output older than the replay window is what comes next. */
   onReachTop?: () => void;
+  /** The running process has printed more lines than the view holds: the first ones fell off its top. */
+  onOverflow?: () => void;
   /** Filled with this view's "give the input lease back" while it is mounted (the Leave terminal button calls it). */
   releaser?: { current: (() => Promise<void>) | null };
 }
 
-export function XtermView({ sessionId, terminal, onLeave, onState, onNotice, onReachTop, releaser }: XtermViewProps) {
+export function XtermView({ sessionId, terminal, onLeave, onState, onNotice, onReachTop, onOverflow, releaser }: XtermViewProps) {
   const host = useRef<HTMLDivElement>(null);
   // The callbacks change every render; the terminal is created once per session and reads the latest.
-  const cb = useRef({ onLeave, onState, onNotice, onReachTop });
-  cb.current = { onLeave, onState, onNotice, onReachTop };
+  const cb = useRef({ onLeave, onState, onNotice, onReachTop, onOverflow });
+  cb.current = { onLeave, onState, onNotice, onReachTop, onOverflow };
   const [focused, setFocused] = useState(false);
   const [state, setState] = useState<TerminalViewState | null>(null);
   // The terminal owns the keyboard while it has focus: the shell's chords and single-letter commands stand down.
@@ -67,17 +72,25 @@ export function XtermView({ sessionId, terminal, onLeave, onState, onNotice, onR
   useEffect(() => {
     const el = host.current;
     if (!el) return;
-    const term = new Terminal({ cursorBlink: true, scrollback: 10000, fontFamily: css("--mb-font-mono", "monospace"), fontSize: 13, theme: themeFromTokens(), allowProposedApi: false, ariaLabel: "Terminal" } as ConstructorParameters<typeof Terminal>[0]);
+    const term = new Terminal({ cursorBlink: true, scrollback: SCROLLBACK, fontFamily: css("--mb-font-mono", "monospace"), fontSize: 13, theme: themeFromTokens(), allowProposedApi: false, ariaLabel: "Terminal" } as ConstructorParameters<typeof Terminal>[0]);
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
     // What the view holds, scrollback included (the rendered rows are only the last screenful): read by the E2E, which must
     // see a line that scrolled up as still held. Not enumerable and gone with the view.
     Object.defineProperty(el, BUFFER_TEXT, { configurable: true, enumerable: false, value: () => bufferText(term) });
+    let overflowed = false;
     const controller = new TerminalController(
       window.modbit,
       {
-        write: (data, done) => term.write(data, done),
+        write: (data, done) =>
+          term.write(data, () => {
+            if (!overflowed && !terminal.hasOutputRef && term.buffer.normal.baseY >= SCROLLBACK) {
+              overflowed = true;
+              cb.current.onOverflow?.();
+            }
+            done();
+          }),
         reset: () => term.reset(),
         notice: (t) => cb.current.onNotice(t),
       },

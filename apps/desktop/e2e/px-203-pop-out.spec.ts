@@ -21,7 +21,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gate } from "./support/stream-model.ts";
-import { nodeTerminal, terminalBuffer } from "./support/apps-harness.ts";
+import { nodeTerminal, openOwnTerminal, runNodeInOwnTerminal, terminalBuffer } from "./support/apps-harness.ts";
 import { routedModel, sessionOf, type ModelPart } from "./support/conversation-harness.ts";
 import { expectTaskState, openTask, runTask, showPane } from "./support/new-task.ts";
 import { accessible, appDir, closeApp, git, gitWhileWritten, launch, makeRepo, setContentSize } from "./support/ui-harness.ts";
@@ -191,7 +191,7 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     const sessionId = await sessionOf(page);
     await expect(page.getByTestId("conversation")).toHaveAttribute("data-loaded", "true");
     await expect.poll(() => page.evaluate((t) => window.modbit.terminalList(t).then((l) => l.terminals.length), taskId), { timeout: 90_000 }).toBe(1);
-    const ticker = (await page.evaluate((t) => window.modbit.terminalList(t).then((l) => l.terminals[0]!), taskId)) as unknown as CoreTerminal;
+    const agents = await page.evaluate((t) => window.modbit.terminalList(t).then((l) => l.terminals[0]!.terminalId), taskId);
     await expectTaskState(page, taskId, "Running");
 
     // ---- The dock first: Changes, Terminal and Evidence open; the second file is chosen and the list scrolled; a line is typed.
@@ -213,9 +213,12 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(300);
     const scrolledTo = await scroller.evaluate((el) => el.scrollTop);
     const term = page.getByTestId("pane-terminal");
-    await expect(term.getByTestId("terminal-view")).toHaveAttribute("data-terminal-id", ticker.terminalId);
+    await expect(term.getByTestId("terminal-view")).toHaveAttribute("data-terminal-id", agents);
     await expectHeld(term.getByTestId("terminal-screen"), "READY");
-    await term.getByTestId("terminal-screen").click();
+    // The agent's terminal is read-only to the person (PX-048), so what is typed goes into one of their own, running the same program.
+    const ticker = { terminalId: await openOwnTerminal(page, taskId, term) };
+    await runNodeInOwnTerminal(page, term.getByTestId("terminal-screen"), TICKER);
+    await expectHeld(term.getByTestId("terminal-screen"), "READY");
     await page.keyboard.type("in-the-dock");
     await page.keyboard.press("Enter");
     await expectHeld(term.getByTestId("terminal-screen"), "got:in-the-dock");
@@ -325,7 +328,7 @@ test("PX-203: Terminal and Changes pop out and keep working; the guard holds for
     await app.evaluate(({ app: a }) => a.quit());
     await expect.poll(async () => ((await asked(app)) ?? []).length).toBe(1);
     const q = (await asked(app))[0]!;
-    expect(q.message, "the running task and terminal are counted where they are shown").toBe("1 task is running (shown in a pane window) and 1 background terminal is running (shown in a pane window). Quit anyway?");
+    expect(q.message, "the running task and both terminals (the agent's, and the person's one shown) are counted where they are shown").toBe("1 task is running (shown in a pane window) and 2 background terminals are running (1 shown in a pane window). Quit anyway?");
     expect(q.detail).toContain("The 2 pane windows close with Modbit; their panes are back in the dock when you open Modbit again.");
     expect(q.buttons).toEqual(["Keep Modbit open", "Quit and resume on reopen", "Quit and leave suspended"]);
     expect(await windowCount(app), "keeping Modbit open keeps the pane windows").toBe(3);

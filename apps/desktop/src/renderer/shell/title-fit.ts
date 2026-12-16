@@ -11,8 +11,16 @@ import type { PaneState } from "./dock.ts";
 export const TITLE_FLOOR = 200;
 /** One toggle's width in the bar and the gap after it (control-md 28, gap 2). */
 export const TOGGLE_STEP = 30;
-/** The panes that stand in the bar whatever their state, as on the boards. */
+/** The panes that stand in the bar whatever their state, as on the boards: Terminal only once the Core lists one (`empty` until then). */
 export const ALWAYS_SHOWN: readonly AppKind[] = ["changes", "terminal"];
+
+export interface BarPane {
+  kind: AppKind;
+  state: PaneState;
+  /** The pane has nothing to show yet: closed, it stands in the Panes menu only. */
+  empty?: boolean | undefined;
+}
+const inBar = (p: BarPane): boolean => (ALWAYS_SHOWN.includes(p.kind) && p.empty !== true) || p.state !== "closed";
 
 /** How many toggles fit in `room` px (a group of n is n steps less one gap, plus the group's 8 px margin). */
 export function fitCount(room: number, wanted: number): number {
@@ -25,12 +33,12 @@ export function fitCount(room: number, wanted: number): number {
  * minimized, as many as `fit` allows; when not all fit, the open and minimized ones go before Changes and Terminal (they say
  * what is on screen), and among those the earlier pane goes first.
  */
-export function shownToggles(panes: readonly { kind: AppKind; state: PaneState }[], fit: number): AppKind[] {
-  const candidates = panes.filter((p) => ALWAYS_SHOWN.includes(p.kind) || p.state !== "closed");
+export function shownToggles(panes: readonly BarPane[], fit: number): AppKind[] {
+  const candidates = panes.filter(inBar);
   const rank = (p: { kind: AppKind; state: PaneState }) => (p.state === "open" ? 0 : p.state === "minimized" || p.state === "popped" ? 1 : 2) * 100 + APP_KINDS.indexOf(p.kind);
   const kept = new Set([...candidates].sort((a, b) => rank(a) - rank(b)).slice(0, Math.max(0, fit)).map((p) => p.kind));
   return APP_KINDS.filter((k) => kept.has(k));
 }
 
 /** How many toggles the bar wants before any is moved to the menu. */
-export const wantedToggles = (panes: readonly { kind: AppKind; state: PaneState }[]): number => panes.filter((p) => ALWAYS_SHOWN.includes(p.kind) || p.state !== "closed").length;
+export const wantedToggles = (panes: readonly BarPane[]): number => panes.filter(inBar).length;

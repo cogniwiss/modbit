@@ -1,0 +1,8 @@
+{
+  "expected": {
+    "cols": 120,
+    "rows": 40,
+    "taskId": "77777777777777777777777777777777"
+  },
+  "type": "modbit.v1.OpenTerminal"
+}

@@ -1171,6 +1171,7 @@ registerAutomationHandlers(conversationRegistrar);
 // client; the renderer gets views, never a socket, a path outside the
 // workspace or a buffer it owns.
 handle("terminal:list", (_e: IpcMainInvokeEvent, taskId: unknown) => terminalHost.list(taskId === undefined || taskId === null || taskId === "" ? undefined : requireTaskId(taskId)));
+handle("terminal:open", (_e: IpcMainInvokeEvent, sessionId: unknown, taskId: unknown, rows: unknown, cols: unknown) => terminalHost.openOwn(requireSessionId(sessionId), requireTaskId(taskId), requireDimension(rows, "rows"), requireDimension(cols, "cols")));
 handle("terminal:attach", (_e: IpcMainInvokeEvent, sessionId: unknown, taskId: unknown, terminalId: unknown, afterCursor: unknown, opts: unknown) => {
   const o = (opts ?? {}) as { windowBytes?: unknown; takeInputLease?: unknown; stealInputLease?: unknown };
   return terminalHost.attach(requireSessionId(sessionId), requireTaskId(taskId), requireHandle(terminalId, "terminal id"), requireCursor(afterCursor), {

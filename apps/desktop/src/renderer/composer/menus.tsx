@@ -65,8 +65,9 @@ export function useMentionSources(args: { taskId: string; sessionId: string | nu
         out.push({ id: "files-unavailable", group: "Files and folders", label: "Files are unavailable", detail: "The task has no workspace yet", mention: null, disabledReason: "The task has not started, so it has no workspace to browse." });
       }
       try {
+        // The agent's terminals only: it cannot read one of the person's own.
         const t = await window.modbit.terminalList(taskId);
-        for (const x of t.terminals.filter((y) => y.taskId === taskId && (q === "" || y.title.toLowerCase().includes(q) || "terminal".includes(q)))) {
+        for (const x of t.terminals.filter((y) => y.taskId === taskId && y.owner === "agent" && (q === "" || y.title.toLowerCase().includes(q) || "terminal".includes(q)))) {
           out.push({ id: `term:${x.terminalId}`, group: "Terminals", label: x.title || "terminal", detail: x.state, mention: { kind: "terminal", value: `terminal:${x.terminalId}`, label: x.title || "terminal" }, disabledReason: null });
         }
       } catch {
