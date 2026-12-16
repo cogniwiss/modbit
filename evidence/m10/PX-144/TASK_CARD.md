@@ -28,14 +28,30 @@ Now, in crates/tools/src/shell_class.rs:
 
 Proof: two tables in shell_class.rs; `qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling` in px_144_run_modes.rs (real Core and broker; every redirected form raises an `ALWAYS_ASK:NETWORK` card and nothing runs; the plain npm, pnpm, yarn and bun installs run without one).
 
-More asks than before, on purpose: `npm ci 2>&1 | tail`, `timeout 300 npm ci`, `cd web && npm ci` (the call's `cwd` does that without a card), `npm run build && npm ci`, and any flag not listed.
+More asks than before, on purpose: `npm ci 2>&1 | tail`, `timeout 300 npm ci`, `cd web && npm ci` (the call's `cwd` does that without a card), `npm run build && npm ci`, and any flag not listed (the list was extended the same day, next section).
 
 Other readers of the fact (`CallFacts`, `PolicyRequest`, `RunPolicy::decide`, the receipt) only carry the classifier's answer. Allow rules do not read it: each command of a script needs its own rule, and a script the rules cannot split is covered by none. A rule is a literal argv prefix, so a rule `npm ci` a person made with "covers always-ask" also covers `npm ci --registry=<url>`; that is the rule's documented meaning and is unchanged.
 
+## Corrected again 2026-12-16: commands the classifier did not see
+
+The fix above held for the install command itself, but an attack on it found commands the classifier misread. On the real Core in AUTONOMOUS the forms of the Core test ran without a card (listed in mutation-check.txt), several with the receipt `run_mode:AUTONOMOUS:dependency_install` behind a leading `npm ci`. The reported forms were reproduced first by failing tests, on the Core or by classifier call; all were real, and all are fixed but the command word built at run time (Not proven, below). Now:
+
+- Shell options are read as the shells read them (checked against bash, zsh, dash and ksh here): `bash -euo pipefail -c S`, `-ceuo pipefail S`, `-c -- S`, `-c -x S`, zsh's and ksh's `-oname`, `zsh --emulate sh`, `bash -s arg` and `/dev/stdin` fed on standard input, `busybox sh -c S`, `fish --command`/`-C`.
+- `command -v` is a lookup only among `command`'s own options; `env -S` is classified as the command it is, `env -P`, `env -` and option clusters (`xargs -0n 1`) are skipped correctly; `cmd /c`, `powershell -Command` and `corepack` are launchers, `npm.cmd` and `pip3.12` are npm and pip.
+- `time -p`, `for i do`, `for i {`, `function f {`, `coproc N {`, zsh's `repeat`, `noglob`, `if [[ … ]] {` and `always {` no longer hide what follows them.
+- npm: any sub-command but a known local one is a network reach, so every abbreviation is. Added: `pnpm fetch`, `it`, `install-test` and others, `yarn set`, `yarn workspaces focus`, `bun a`, `python -mpip`, abbreviated Composer, RubyGems and Bundler verbs, bare `bundle`, `go run pkg@version`.
+- `npm config set` (`npm c set`, `npm set`), `pnpm`/`yarn`/`pip config set`, `go env -w`, `bundle`/`composer`/`poetry config KEY VALUE` and `gem sources --add` write the tool's configuration and ask as PROTECTED_PATH. This closes the two-call gap recorded here before: the first call asks.
+- A script keeps the flag only if every command in it is an install or known project work (`is_project_work`): the project's scripts, builds, tests and files, or a tool nobody classified that is not handed a program, a remover or a URL. An unknown tool is not refused outright because run_control.rs requires `npm ci && mytool build` to run without a card.
+
+Proof: five tables in shell_class.rs; `qual_px_144_autonomous_asks_for_a_hidden_install_fetch_or_deletion` in px_144_run_modes.rs (real Core and broker, compiled `npm`, `pnpm`, `curl`, `go`). Mutations in mutation-check.txt.
+
+Overblocks. Now without a card, because they are documented forms of an ordinary install: npm `--only=production`, `--omit=peer`, `--include=optional`, `--no-optional`, `--no-save`, `--no-package-lock`, `--package-lock-only`, `--strict-peer-deps`, `--foreground-scripts`, `--audit=false`, `--fund=false`, `--progress=false`, `--loglevel=error`; pnpm `-r`, `-P`, `-D`, `--dev`, `--lockfile-only`, `--reporter=append-only`; yarn `--pure-lockfile`, `--check-files`, `--ignore-engines`, `--inline-builds`, `--mode=skip-build`; bun `-p`, `--no-save`; `cargo fetch --target <triple>`, `cargo +1.80.0 fetch`; `go mod download all`; `/bin/sh -c`, `/bin/bash -c`, `/bin/zsh -c`. Still one card, on purpose: `--force`, a flag with a separate value (`--omit dev`), redirections and pipes (`npm ci 2>&1 | tail`), quotes and comments, any command in front of the install (`set -e`, `cd web`), `CI=1 npm ci`, `timeout`/`time`/`nice npm ci`, `npm.exe`.
+
 ## Not proven
 
-- Two calls, not one: `npm config set registry <url>` (it writes the user's `~/.npmrc`) and `go env -w GOPROXY=<url>` are still classed as plain workspace writes, so in AUTONOMOUS one can run without a card and a later, separate `npm ci` then follows it. A `.npmrc` written in the repository has the same effect but is in the diff. The classifier judges one call; not fixed here.
-
+- The classifier is a tripwire, not a sandbox. A command word built at run time (`$(echo npm) ci`, `$X`, `{curl,URL}`) is unclassified, and AUTONOMOUS runs an unclassified command without a card by design (QUAL-PX-144, "an unknown project tool"); it never carries the dependency_install receipt. The same holds for a program nobody listed that wraps another, run alone, and for runners that start a program by name (`bundle exec curl`, `poetry run curl`, `uv run curl`).
+- A `.npmrc` (or `.yarnrc`, `.cargo/config.toml`) written in the repository redirects a later, separate install without a card; it is in the diff. The classifier judges one call.
+- yarn, bun, fish, busybox, Composer, PowerShell and `cmd` are not on the machine used: their forms are classified from their documentation, by argv only. The Core test covers npm, pnpm, curl, go and the shells.
 - The new platform-neutral tests have run on macOS only until a hosted run executes them on Linux and Windows. `npm` there is a compiled stand-in, not the real `npm.cmd`.
 - A larger repository, other models, a cost-capped run.
 
