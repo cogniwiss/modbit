@@ -20,7 +20,8 @@ use std::sync::Arc;
 
 use modbit_protocol::client::Client;
 use modbit_protocol::v1::{
-    ActivateModelRegistry, GetRequestOutcome, Id, ModelRegistryView, RequestOutcomeView,
+    ActivateModelRegistry, CancelTask, GetRequestOutcome, Id, ModelRegistryView,
+    RequestOutcomeView, TaskCancelRequested,
 };
 use prost::Message;
 use px_common::*;
@@ -93,10 +94,16 @@ fn registry(key: &ed25519_dalek::SigningKey) -> String {
     .unwrap()
 }
 
-async fn outcome(c: &mut Client, task: &str) -> Value {
-    let id = Id {
+fn id_of(task: &str) -> Id {
+    Id {
         value: hex::decode(task.replace('-', "")).unwrap(),
-    };
+    }
+}
+
+/// The child's accounting record: as derived from the log now, and as the
+/// last one written with its end.
+async fn outcomes(c: &mut Client, task: &str) -> (Value, Value) {
+    let id = id_of(task);
     let ack = c
         .command(envelope(
             rand_id(),
@@ -106,7 +113,32 @@ async fn outcome(c: &mut Client, task: &str) -> Value {
         .await
         .unwrap();
     let v: RequestOutcomeView = Client::result(&ack).unwrap();
-    serde_json::from_str(&v.record_json).unwrap()
+    (
+        serde_json::from_str(&v.record_json).unwrap(),
+        serde_json::from_str(&v.recorded_json).unwrap_or_default(),
+    )
+}
+
+async fn outcome(c: &mut Client, task: &str) -> Value {
+    outcomes(c, task).await.0
+}
+
+/// A client's own `CancelTask`; whether a loop was alive to take it.
+async fn cancel_task(c: &mut Client, task: &str, g: Option<u64>) -> bool {
+    let payload = CancelTask {
+        task_id: Some(id_of(task)),
+    };
+    let ack = c
+        .command(envelope_fenced(
+            rand_id(),
+            "CancelTask",
+            payload.encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let r: TaskCancelRequested = Client::result(&ack).unwrap();
+    r.was_running
 }
 
 fn child(dir: &str, file: &str, follow_ups: &[&str]) -> Vec<Value> {
@@ -155,9 +187,13 @@ fn assert_equals_record(node: &str, o: &Value, record: &Value) {
     );
     assert_eq!(o["first_pass"], req["first_pass_success"], "{node}");
     assert_eq!(o["final_outcome"], req["final_outcome"], "{node}");
+    assert_eq!(o["review_pending"], req["review_pending"], "{node}");
+    assert_eq!(o["review_unmet"], req["review_unmet"], "{node}");
     assert_eq!(
         o["verified"].as_bool().unwrap(),
-        req["verified_success"].as_bool().unwrap() && req["final_outcome"] == "pass",
+        req["verified_success"].as_bool().unwrap()
+            && req["final_outcome"] == "pass"
+            && req["review_unmet"] == false,
         "{node}"
     );
     assert_eq!(
@@ -468,6 +504,22 @@ async fn qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_n
         t.contains("cost_minor") && t.contains("first_pass")
     });
     assert!(read, "agent.wait returns the outcome to the parent");
+
+    // 6. A child that has its result keeps it: cancelling its task later,
+    //    and again, records no second envelope and reopens no node.
+    for _ in 0..2 {
+        assert!(!cancel_task(&mut c, &admitted["wa"], g).await);
+    }
+    let events = replay(&core, &session).await;
+    let of_wa: Vec<Value> = envelopes(&events)
+        .into_iter()
+        .filter(|e| e["work_node"] == "wa")
+        .collect();
+    assert_eq!(of_wa.len(), 1, "{of_wa:#?}");
+    assert_eq!(of_wa[0]["status"], "COMPLETED");
+    assert_eq!(work_nodes(&events, &parent_id)["wa"], nodes["wa"]);
+    let agent = of_wa[0]["agent_id"].as_str().unwrap();
+    assert_eq!(agent_status(&events, agent), "COMPLETED");
 }
 
 const LOGIN: &str = "def login(u, p):\n    return u == 'a'\n";
@@ -542,17 +594,31 @@ fn reviewed_registry(key: &ed25519_dalek::SigningKey) -> String {
     .unwrap()
 }
 
-/// A child can end `COMPLETED` with its completion check passed and still
-/// not be verified: its change is risky, so an independent review of its
-/// candidate is under way. Its status and its summary say done; its
-/// accounting record does not say verified. The node it owned is not closed.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// A child whose change is risky has ended and left its envelope; the
+/// reviewer its change requires, where this host can run one, is held.
+struct Risky {
+    _repo: tempfile::TempDir,
+    _dir: tempfile::TempDir,
+    _hold: tempfile::TempDir,
+    _approver: tokio::task::JoinHandle<()>,
+    _core: CoreProcess,
+    c: Client,
+    events: Vec<Value>,
+    /// The parent's task.
+    parent: String,
+    /// The child's envelope.
+    result: Value,
+    release: std::path::PathBuf,
+    seen: Seen,
+}
+
+/// Run one such child on a Core with `extra` in its environment.
 #[allow(clippy::too_many_lines)]
-async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned() {
+async fn risky_child(extra: &[(&str, &str)]) -> Risky {
     use sha2::Digest;
     let key = ed25519_dalek::SigningKey::from_bytes(&[221u8; 32]);
     let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
-    let (_repo, root) = plain_repo(&[
+    let (repo, root) = plain_repo(&[
         ("src/auth/login.py", LOGIN),
         ("db/migrations/001_init.sql", "create table t (id int);\n"),
         (
@@ -610,7 +676,8 @@ async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_o
     let mut env = model_env(&base);
     env.push(("MODBIT_CAPACITY".into(), "model=4,provider=8".into()));
     env.push(("MODBIT_REGISTRY_KEYS".into(), keys));
-    let refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    refs.extend_from_slice(extra);
     let core = CoreProcess::spawn_with_env(dir.path(), &refs);
     let mut c = core.client().await;
     let ack = c
@@ -628,7 +695,7 @@ async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_o
     let view: ModelRegistryView = Client::result(&ack).unwrap();
     assert!(view.active, "{view:?}");
     let (session, g) = session_with_lease(&mut c, 0x51).await;
-    let _approver = spawn_approver(&core, &session, g).await;
+    let approver = spawn_approver(&core, &session, g).await;
     let task = create_task(
         &mut c,
         &session,
@@ -682,72 +749,168 @@ async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_o
         );
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     };
-    let r = events
-        .iter()
-        .find(|e| e["event_type"] == "SubagentResultRecorded")
-        .map(|e| &e["payload"]["payload"])
-        .unwrap();
-    assert!(!release.exists(), "the reviewer has not been let go");
-    let child_trail: Vec<String> = seen
-        .lock()
-        .unwrap()
-        .iter()
-        .rfind(|b| {
-            b["messages"]
-                .to_string()
-                .contains("Task goal: harden the login")
-        })
-        .map(|b| {
-            b["messages"]
-                .as_array()
+    let result = envelopes(&events).remove(0);
+    Risky {
+        _repo: repo,
+        _dir: dir,
+        _hold: hold,
+        _approver: approver,
+        _core: core,
+        c,
+        events,
+        parent: hex_id(&task),
+        result,
+        release,
+        seen,
+    }
+}
+
+impl Risky {
+    /// What holds whether or not a reviewer could be started: the child
+    /// called itself done and its check passed, and that closes nothing.
+    fn assert_unverified_and_blocked(&self) -> Value {
+        let r = &self.result;
+        let child_trail: Vec<String> = self
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|b| {
+                b["messages"]
+                    .to_string()
+                    .contains("Task goal: harden the login")
+            })
+            .map(|b| {
+                b["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|m| m["role"] == "tool")
+                    .map(|m| {
+                        let t = m["content"].to_string();
+                        t[..t.len().min(300)].to_owned()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert_eq!(
+            r["status"], "COMPLETED",
+            "the child called itself done: {r}\n{child_trail:#?}"
+        );
+        assert_eq!(
+            r["outcome"]["verification"], "PASSED",
+            "its completion check passed: {r}"
+        );
+        assert_eq!(r["outcome"]["verified"], false, "{r}");
+        let wa = work_nodes(&self.events, &self.parent)["wa"].clone();
+        assert_eq!(
+            wa["status"], "BLOCKED",
+            "an unverified child does not close its node: {wa:#?}"
+        );
+        assert!(
+            wa["blockers"][0]
+                .as_str()
                 .unwrap()
+                .contains("without a verified outcome"),
+            "{wa:#?}"
+        );
+        assert_eq!(
+            wa["evidence_refs"],
+            json!([format!("result:{}", r["result_ref"].as_str().unwrap())]),
+            "the envelope is the node's evidence: {wa:#?}"
+        );
+        wa
+    }
+
+    /// The host has no review sandbox: the obligation stands, no reviewer
+    /// was started, and the envelope, the record written with the child's
+    /// end and the record derived now all say exactly that.
+    async fn assert_review_unmet(&mut self) {
+        let wa = self.assert_unverified_and_blocked();
+        assert!(
+            wa["blockers"][0]
+                .as_str()
+                .unwrap()
+                .contains("independent review"),
+            "the parent is told what is missing: {wa:#?}"
+        );
+        let stays: Vec<&Value> = self
+            .events
+            .iter()
+            .filter(|e| e["event_type"] == "RouteReevaluated")
+            .map(|e| &e["payload"]["payload"])
+            .filter(|p| p["boundary"] == "REVIEW")
+            .collect();
+        assert_eq!(stays.len(), 1, "{stays:#?}");
+        assert_eq!(stays[0]["decision"], "STAY", "{stays:#?}");
+        assert!(
+            stays[0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("SANDBOX_UNAVAILABLE"),
+            "{stays:#?}"
+        );
+        assert!(
+            !self
+                .events
                 .iter()
-                .filter(|m| m["role"] == "tool")
-                .map(|m| {
-                    let t = m["content"].to_string();
-                    t[..t.len().min(300)].to_owned()
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    assert_eq!(
-        r["status"], "COMPLETED",
-        "the child called itself done: {r}\n{child_trail:#?}"
-    );
-    assert_eq!(
-        r["outcome"]["verification"], "PASSED",
-        "its completion check passed: {r}"
-    );
+                .any(|e| e["event_type"] == "ReviewLegActivated"),
+            "no reviewer was started"
+        );
+        let o = self.result["outcome"].clone();
+        assert_eq!(o["review_pending"], false, "no review is under way: {o}");
+        assert_eq!(o["review_unmet"], true, "the obligation stands: {o}");
+        let child = self.result["child_task_id"].as_str().unwrap().to_owned();
+        let (derived, recorded) = outcomes(&mut self.c, &child).await;
+        assert_equals_record("derived", &o, &derived);
+        assert_equals_record("recorded", &o, &recorded);
+        assert_eq!(derived["request"], recorded["request"]);
+    }
+}
+
+/// A child can end `COMPLETED` with its completion check passed and still
+/// not be verified: its change is risky, so an independent review of its
+/// candidate is under way. Its status and its summary say done; its
+/// accounting record does not say verified. The node it owned is not closed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned() {
+    let mut risky = risky_child(&[]).await;
+    if cfg!(windows) {
+        // No review sandbox on this host: no review is ever under way.
+        risky.assert_review_unmet().await;
+        return;
+    }
+    assert!(!risky.release.exists(), "the reviewer has not been let go");
+    risky.assert_unverified_and_blocked();
+    let r = risky.result.clone();
     assert_eq!(
         r["outcome"]["review_pending"], true,
         "its candidate is under review: {r}"
     );
-    assert_eq!(r["outcome"]["verified"], false, "{r}");
-    let record = outcome(&mut c, r["child_task_id"].as_str().unwrap()).await;
+    assert_eq!(r["outcome"]["review_unmet"], false, "{r}");
+    let record = outcome(&mut risky.c, r["child_task_id"].as_str().unwrap()).await;
     assert_eq!(
         record["request"]["review_pending"], true,
         "{}",
         record["request"]
     );
-    let nodes = work_nodes(&events, &hex_id(&task));
-    let wa = &nodes["wa"];
     assert_eq!(
-        wa["status"], "BLOCKED",
-        "an unverified child does not close its node: {wa:#?}"
+        record["request"]["review_unmet"], false,
+        "{}",
+        record["request"]
     );
-    assert!(
-        wa["blockers"][0]
-            .as_str()
-            .unwrap()
-            .contains("without a verified outcome"),
-        "{wa:#?}"
-    );
-    assert_eq!(
-        wa["evidence_refs"],
-        json!([format!("result:{}", r["result_ref"].as_str().unwrap())]),
-        "the envelope is the node's evidence: {wa:#?}"
-    );
-    std::fs::write(&release, b"go").unwrap();
+    std::fs::write(&risky.release, b"go").unwrap();
+}
+
+/// The same child where the host has no review sandbox (always so on
+/// Windows; switched off here elsewhere): the review its change requires
+/// cannot run. Nothing is pending, and nothing is verified either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node() {
+    risky_child(&[("MODBIT_REVIEW_SANDBOX_DISABLE", "1")])
+        .await
+        .assert_review_unmet()
+        .await;
 }
 
 /// A committed repository with no verification command at all.
@@ -1028,6 +1191,23 @@ impl Rig {
 
     async fn events(&self) -> Vec<Value> {
         replay(&self.core, &self.session).await
+    }
+
+    /// The log once the parked child has left its interim envelope.
+    async fn until_parked(&self) -> Vec<Value> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let events = self.events().await;
+            if envelopes(&events).iter().any(|e| e["status"] == "PARKED") {
+                return events;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the child never parked: {:#?}",
+                brief(&events)
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
     }
 
     /// The parent's run over, and the log as it then stands.
@@ -1353,8 +1533,9 @@ fn assert_cancelled(events: &[Value], parent: &str, agent: &str, why: &str) -> V
 
 /// A cancelled child is a terminal child: it leaves one envelope equal to its
 /// record and a node that is blocked, not done and not still active - when
-/// its loop ends it, when it had no loop because it was parked, and when the
-/// Core died before the loop could end it.
+/// its loop ends it, when it had no loop because it was parked, when the Core
+/// died before the loop could end it, and when a client cancelled the parked
+/// child's own task instead of its parent doing it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() {
     let cancel = json!({"calls": [{"name": "agent.cancel", "args": {"idempotency_key": "k1", "reason": "no longer needed"}}]});
@@ -1362,7 +1543,17 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
     let spawn = || spawn_step("wa", "create src/a/a.txt", "src/a/");
     let collect = json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 15000}}]});
     let none: &[(&str, &str)] = &[];
-    for (why, parent, fault) in [
+    // The parent's next answer comes only once a client has cancelled.
+    let hold = tempfile::tempdir().unwrap();
+    let held = |name: &str| {
+        let path = hold.path().join(name);
+        let mut step = collect.clone();
+        step["wait_file"] = json!(path.to_string_lossy());
+        (Some(path), step)
+    };
+    let (live, live_step) = held("live");
+    let (dead, dead_step) = held("dead");
+    for (why, parent, fault, client) in [
         (
             "a running child",
             vec![
@@ -1373,6 +1564,7 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
                 complete_step(),
             ],
             none,
+            None,
         ),
         (
             "a parked child",
@@ -1386,6 +1578,7 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
                 complete_step(),
             ],
             none,
+            None,
         ),
         (
             "a child whose Core died before it ended",
@@ -1397,19 +1590,47 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
                 complete_step(),
             ],
             &[("MODBIT_FAULT_KILL_BEFORE_EVENT", "RunCancelled:1")][..],
+            None,
         ),
         (
             "a parked child whose Core died as it was cancelled",
             vec![
                 plan_step(),
                 spawn(),
-                park,
+                park.clone(),
                 collect.clone(),
                 cancel,
-                collect,
+                collect.clone(),
                 complete_step(),
             ],
             &[("MODBIT_FAULT_KILL_AFTER_EVENT", "TaskCancelled:1")][..],
+            None,
+        ),
+        (
+            "a parked child a client cancelled",
+            vec![
+                plan_step(),
+                spawn(),
+                park.clone(),
+                collect.clone(),
+                live_step,
+                complete_step(),
+            ],
+            none,
+            live,
+        ),
+        (
+            "a parked child whose Core died as a client cancelled it",
+            vec![
+                plan_step(),
+                spawn(),
+                park,
+                collect.clone(),
+                dead_step,
+                complete_step(),
+            ],
+            &[("MODBIT_FAULT_KILL_AFTER_EVENT", "TaskCancelled:1")][..],
+            dead,
         ),
     ] {
         // The child's second answer never comes: it is running, and has
@@ -1419,7 +1640,44 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
         let mut script = child("src/a", "a.txt", &[]);
         script[1]["wait_file"] = json!(never);
         let mut rig = rig(parent, vec![("create src/a/a.txt", script)], fault).await;
-        if !fault.is_empty() {
+        if let Some(release) = &client {
+            let parked = rig.until_parked().await;
+            let (_, child_task) = admitted(&parked, "wa");
+            if fault.is_empty() {
+                assert!(!cancel_task(&mut rig.c, &child_task, rig.g).await);
+            } else {
+                // The Core goes down with the command; the parent is not
+                // running when the client says it again.
+                let payload = CancelTask {
+                    task_id: Some(id_of(&child_task)),
+                };
+                let sent = envelope_fenced(rand_id(), "CancelTask", payload.encode_to_vec(), rig.g);
+                assert!(rig.c.command(sent).await.is_err(), "{why}");
+                rig.wait_for_death().await;
+                rig.restart().await;
+                let events = rig.events().await;
+                assert!(
+                    envelopes(&events).iter().all(|e| e["status"] == "PARKED"),
+                    "{why}: the premise: cancelled and not settled: {:#?}",
+                    brief(&events)
+                );
+                assert!(!cancel_task(&mut rig.c, &child_task, rig.g).await);
+            }
+            // Settled at once, with nobody's loop to do it; again, nothing.
+            let parent = hex_id(&rig.task);
+            let (agent, _) = admitted(&parked, "wa");
+            let r = assert_cancelled(&rig.events().await, &parent, &agent, why);
+            assert!(!cancel_task(&mut rig.c, &child_task, rig.g).await);
+            assert_eq!(
+                assert_cancelled(&rig.events().await, &parent, &agent, why),
+                r,
+                "{why}: a repeated cancel adds nothing"
+            );
+            std::fs::write(release, b"go").unwrap();
+            if !fault.is_empty() {
+                rig.resume().await;
+            }
+        } else if !fault.is_empty() {
             rig.wait_for_death().await;
             rig.restart().await;
             rig.resume().await;
@@ -1428,8 +1686,18 @@ async fn qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node() 
         let parent = hex_id(&rig.task);
         let (agent, child_task) = admitted(&events, "wa");
         let r = assert_cancelled(&events, &parent, &agent, why);
-        let record = outcome(&mut rig.c, &child_task).await;
-        assert_equals_record(why, &r["outcome"], &record);
+        // The record written with the child's end, the one derived from the
+        // log now and the envelope state one outcome and one duration.
+        let (derived, recorded) = outcomes(&mut rig.c, &child_task).await;
+        assert_equals_record(why, &r["outcome"], &derived);
+        assert_equals_record(&format!("{why}, recorded"), &r["outcome"], &recorded);
+        assert!(
+            rig.tool_results()
+                .iter()
+                .any(|t| t.contains("status: SUCCESS") && t.contains("CANCELLED")),
+            "{why}: agent.wait says the child was cancelled: {:#?}",
+            rig.tool_results()
+        );
         rig.restart().await;
         assert_eq!(
             assert_cancelled(&rig.events().await, &parent, &agent, why),

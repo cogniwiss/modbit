@@ -1526,7 +1526,8 @@ fn trace_of_run(
                 task_state: "Running",
                 stop: String::new(),
                 review_pending: false,
-                at: modbit_domain::Timestamp::now(),
+                // That run is over: its end is on the log.
+                at: None,
             }),
             at,
         ),

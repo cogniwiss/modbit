@@ -45,7 +45,7 @@ Regression: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -
 - **A child that dies at an unverified end may leave more than one interim (`WAITING`) envelope**, one for each time it stopped short, as before. None of them closes its node.
 - **A node left BLOCKED by a pending review is not settled when the review later passes.** The envelope is written once, at the child's run end. The parent closes it with `plan.update`. Settling on the review verdict would be the next change under this row.
 - **`task.complete` gained one optional argument and nine words of description**, so every prompt's tool schema is a few bytes larger. PX-230's byte-identity baseline must be captured after this change.
-- The 2026-12-16 work has no hosted CI run: it ran on macOS arm64 only. `px_220_delegation_outcome.rs` is no longer limited to Unix (its checks are `git` commands), so the hosted Windows job will run it for the first time; that it passes there is unproven. No desktop surface shows the outcome.
+- The 2026-12-16 work has no hosted CI run: it ran on macOS arm64 only. `px_220_delegation_outcome.rs` is no longer limited to Unix (its checks are `git` commands), so the hosted Windows job will run it for the first time; that it passes there is unproven. A review before CI found that one of its tests could not have passed there; see "Corrections before CI" below. No desktop surface shows the outcome.
 - Outcome Statistics do not read the envelope yet (PX-221).
 
 ## 2026-12-16 - the crash window, time, failed and cancelled children
@@ -84,3 +84,22 @@ In the first test the failing child now overwrites a tracked file instead of cre
 Mutations: `mutation-check-2026-12-16.txt`, 12 of 12 killed, the one QUAL-PX-220 names (the verdict taken from the child's summary text) among them. It is killed by the child under review; the child whose check fails cannot tell, because a refused completion leaves no summary.
 
 Regression: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings`, `tools/lint_policy.sh` and `python3 tools/example_runner.py` exit 0. `cargo test --locked --workspace --no-fail-fast` on main c553ea17 plus this change: 2050 passed, 1 failed, 49 ignored. The one failure, `surface_protocol::qual_px_027_language_tier_suites_run_on_real_fixtures_and_a_tier_is_only_a_recorded_pass` (its TypeScript build leg), failed again alone while this worktree's `node_modules` was a symlink into another worktree, and passed after `pnpm install --offline --frozen-lockfile` gave it its own. The branch was then rebased onto e603b16f, which changes no Rust; `px_220_delegation_outcome.rs` passed 7 of 7 there, and the mutation QUAL-PX-220 names was run again there and killed. The other 11 mutations were not repeated after the rebase.
+
+## 2026-12-16 - corrections before CI
+
+A review of the merged branch at 781af1aa found four defects. Each was first shown by a failing test.
+
+| Defect | Shown by | Now |
+|---|---|---|
+| When the reviewer a risky change requires could not be started (no sandbox: always on Windows; also no reviewer slot), the child's envelope said a review was pending; its record said none was, and that the child passed | `..._a_child_whose_required_review_cannot_run_does_not_close_its_node` | `review_pending` holds only when `ReviewLegActivated` is in the batch. `accounting::derive` states `review_unmet` from the gate on the log, so the record written with the end, the record derived later and the envelope agree. The envelope is not verified and the node is BLOCKED, naming the missing review |
+| `..._a_completed_child_under_review_...` needs a running reviewer and could not pass on Windows | the same run with `MODBIT_REVIEW_SANDBOX_DISABLE=1`: `review_pending` false, expected true | On Windows it asserts the unmet outcome, as `surface_protocol.rs` does for its reviewer tests. The new test asserts that outcome on every system |
+| The record of a suspended run that is cancelled stated the time to its suspension (1170 ms recorded, 1446 ms in the envelope) | `the_record_of_a_cancelled_suspended_run_ends_at_the_cancel` and the parked child in `..._a_cancelled_child_...` | `Pending::at` is when a run that ends now ends, and it wins. A reader of a run already over (`skills.rs`) passes `None` and reads the end from the log |
+| A client's `CancelTask` on a parked child left no CANCELLED envelope; its nodes stayed PARKED and ACTIVE | two new cases in `..._a_cancelled_child_...` | The handler settles the child through `settle_without_loop`. Proven with the parent running, and with a Core killed between the cancel and the envelope: the repeated command settles it while the parent is not running. A child that has its result keeps it |
+
+Unchanged on purpose: `verified_success` and `final_outcome` of a request still speak of its checks. `px_136_paired.rs` asserts on Windows that a top-level request whose review could not run is a verified success. `review_unmet` stands beside them, and a person's ACCEPT at that revision, or a reviewer's decision, clears it. The specification does not say what an unmet review means for a delegation; the stricter reading was taken.
+
+Mutations: `mutation-check-2026-12-16-pre-ci.txt`, 9 of 9 killed.
+
+Regression: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `tools/lint_policy.sh` exit 0. `cargo test --locked -p modbit-core -p modbit-domain --no-fail-fast`: 884 passed, 3 failed, 31 ignored. The three need the language servers in `node_modules`, which this worktree did not have; after `pnpm install --offline --frozen-lockfile` they pass. `docs/34` states the two review fields.
+
+Remaining: macOS arm64 only, so the Windows branch has not run on Windows. The refusals other than a missing sandbox (no slot, slot not admitted, brief or start failed) reach the same statement from the gate and were not each run. A child COMPLETED with its envelope and cancelled afterwards keeps its COMPLETED envelope and its node.

@@ -7962,12 +7962,31 @@ pub(crate) async fn handle_command_as(
                 return ack;
             }
             let was_running = core.runtime.cancel(&task_id).await;
-            if !was_running && !task.state.is_terminal() {
-                // No loop alive: cancel durably here.
+            if !was_running {
                 let mut store = core.store.lock().await;
-                if let Err(e) = crate::runtime::cancel_without_loop(&mut store, core, &task, &actor)
+                // No loop alive: cancel durably here.
+                if !task.state.is_terminal()
+                    && let Err(e) =
+                        crate::runtime::cancel_without_loop(&mut store, core, &task, &actor)
                 {
                     return reject(cid, error_code(&e), e.to_string());
+                }
+                // A child's end is its parent's to know, though no loop of
+                // either says it (REQ-PX-220). Also for a child cancelled
+                // before, whose Core stopped here; one with a result keeps it.
+                if task.state != modbit_domain::task::TaskState::Failed
+                    && let Some((parent, agent)) = crate::spawn::bound_parent(&store, &task)
+                    && let Ok(Some(parent)) = store.task(&parent)
+                {
+                    crate::spawn::settle_without_loop(
+                        &mut store,
+                        core,
+                        &parent,
+                        agent,
+                        &task.task_id,
+                        "a client cancelled its task",
+                        &actor,
+                    );
                 }
                 // A paused task's ticket goes back with the task (REQ-PX-101).
                 core.capacity.drop_hold(

@@ -494,6 +494,13 @@ pub(crate) struct RequestOutcome {
     /// An independent review is under way, or has reported and is not yet
     /// decided.
     pub review_pending: bool,
+    /// The Acceptance Gate requires an independent review of the standing
+    /// candidate, none has decided it and none is under way: it could not be
+    /// started, or ended without a report. The obligation stands for a
+    /// person. `verified_success` speaks of the checks and is not changed by
+    /// it; a delegation is not verified while it stands (REQ-PX-220).
+    #[serde(default)]
+    pub review_unmet: bool,
 }
 
 /// Leg-level observations (docs/27 §11.3).
@@ -731,8 +738,10 @@ pub(crate) struct Pending {
     pub stop: String,
     /// A reviewer leg activates in the same batch.
     pub review_pending: bool,
-    /// When the run ends: the time its terminal events are recorded with.
-    pub at: modbit_domain::Timestamp,
+    /// When the run ends: the time its terminal events are recorded with,
+    /// also for a run that was suspended before. `None` when the run is
+    /// already over and the log says when.
+    pub at: Option<modbit_domain::Timestamp>,
 }
 
 // ---- Derivation ----
@@ -1385,11 +1394,8 @@ pub(crate) fn derive_until(
         revision.or_else(|| gates.last().map(|(_, g)| u(&g["candidate_revision"])));
     let at_revision =
         |g: &Value| Some(u(&g["candidate_revision"])) == rec.request.candidate_revision;
-    let gate_rejects = gates
-        .iter()
-        .rev()
-        .find(|(_, g)| at_revision(g))
-        .is_some_and(|(_, g)| g["verdict"] == "REJECT");
+    let gate = gates.iter().rev().map(|(_, g)| g).find(|g| at_revision(g));
+    let gate_rejects = gate.is_some_and(|g| g["verdict"] == "REJECT");
     let reviewer_returned = reviewer_decisions
         .iter()
         .rev()
@@ -1436,6 +1442,16 @@ pub(crate) fn derive_until(
                         .any(|o| o > reported_at)
                 }));
     let candidate_stands = matches!(task_state, "ReadyForReview" | "Completed");
+    // Read from the gate, whatever kept the review from running. A person's
+    // ACCEPT at the revision discharges it, as does the reviewer's decision.
+    rec.request.review_unmet = candidate_stands
+        && !rec.request.review_pending
+        && gate
+            .is_some_and(|g| g["independent_review_required"] == true && g["verdict"] != "ACCEPT")
+        && !reviewer_decisions.iter().any(|(_, d)| at_revision(d))
+        && !decisions_by_person
+            .iter()
+            .any(|(_, _, d)| at_revision(d) && d["decision"] == "ACCEPT");
     rec.request.verified_success =
         candidate_stands && verification == "PASSED" && !gate_rejects && !reviewer_returned;
     rec.request.first_pass_success = rec.request.verified_success
@@ -1863,11 +1879,12 @@ pub(crate) fn derive_until(
     rec.cost.complete = rec.cost.held_unknown_minor == 0 && rec.cost.unpriced_attempts == 0;
     rec.cost.verification.basis = "LOCAL_PROCESS_UNPRICED".into();
     if last_at >= first_at && first_at != i64::MAX {
-        let end = match (run_end_at.filter(|_| open_runs.is_empty()), pending) {
-            (Some(at), _) => at,
-            (None, Some(p)) => p.at.0,
-            (None, None) => last_at,
-        };
+        // A run that ends now ends now, though it was suspended before.
+        let end = pending
+            .and_then(|p| p.at)
+            .map(|at| at.0)
+            .or(run_end_at.filter(|_| open_runs.is_empty()))
+            .unwrap_or(last_at);
         rec.cost.wall_clock_ms = u64::try_from(end - first_at).unwrap_or(0);
     }
     rec.reservations.activated_minor = activations
@@ -2675,6 +2692,33 @@ mod tests {
         assert_eq!(recorded.cost.wall_clock_ms, derived.cost.wall_clock_ms);
     }
 
+    /// A parked run is cancelled later: the record written with the cancel
+    /// states the time to the cancel, as any later derivation does, and not
+    /// the time to the suspension.
+    #[test]
+    fn the_record_of_a_cancelled_suspended_run_ends_at_the_cancel() {
+        let mut f = fixture();
+        let core = Actor::Core("test".into());
+        let (tenant, parked) = (f.tenant, Timestamp::now());
+        let mut events = vec![
+            ev("RunStarted", &RunEvent::RunStarted, core.clone()),
+            ev("RunSuspended", &RunEvent::RunSuspended, core.clone()),
+        ];
+        for e in &mut events {
+            e.occurred_at = Some(parked);
+        }
+        f.append(tenant, AggregateType::Run, true, events).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let task = f.store.task(&f.task).unwrap().unwrap();
+        let parts = crate::runtime::cancel_parts(&f.store, f.tenant, &task, &core);
+        f.store.append_all(parts, None).unwrap();
+        let (_, recorded) = latest_recorded(&f.store, f.task).unwrap();
+        let recorded: OutcomeRecord = serde_json::from_str(&recorded).unwrap();
+        let derived = f.derive();
+        assert!(derived.cost.wall_clock_ms >= 60, "the premise");
+        assert_eq!(recorded.cost.wall_clock_ms, derived.cost.wall_clock_ms);
+    }
+
     #[test]
     fn each_subset_of_the_input_is_charged_at_its_own_price() {
         let e = modbit_providers::registry::Economics {
@@ -2714,7 +2758,7 @@ mod tests {
             task_state: "ReadyForReview",
             stop: String::new(),
             review_pending: false,
-            at: Timestamp::now(),
+            at: Some(Timestamp::now()),
         };
         for (verdict, decision, provenance, settled) in [
             ("BLOCK", "RETURN", "independent_reviewer", "partial"),
@@ -2823,6 +2867,151 @@ mod tests {
             assert!(!r.review_pending, "{verdict}: {r:?}");
             assert_eq!(r.final_outcome, settled, "{verdict}: {r:?}");
         }
+    }
+
+    /// A review the gate requires and nothing decided is stated as unmet,
+    /// not as pending, until a person accepts the candidate or a reviewer
+    /// decides at its revision. What the checks showed is left as it is.
+    #[test]
+    fn a_required_review_nobody_decided_is_unmet_until_someone_does() {
+        let core = Actor::Core("test".into());
+        let ready = Pending {
+            task_state: "ReadyForReview",
+            stop: String::new(),
+            review_pending: false,
+            at: None,
+        };
+        let gate = |required: bool, verdict: &str, revision: u64| {
+            let event = RunEvent::AcceptanceGateEvaluated {
+                verification_run_id: "v-1".into(),
+                gate_ref: String::new(),
+                gate_version: String::new(),
+                candidate_revision: revision,
+                verdict: verdict.into(),
+                required_assurance: String::new(),
+                independent_review_required: required,
+                human_required: false,
+                missing_evidence: vec![],
+                reject_reasons: vec![],
+                realized_risk_ref: String::new(),
+                trigger: "COMPLETION_RUN".into(),
+            };
+            ev("AcceptanceGateEvaluated", &event, core.clone())
+        };
+        let verified = || {
+            let event = RunEvent::VerificationRunRecorded {
+                verification_run_id: "v-1".into(),
+                stage: "COMPLETION".into(),
+                plan_ref: String::new(),
+                candidate_revision: "3".into(),
+                environment_digest: String::new(),
+                status: "PASSED".into(),
+                report_refs: vec![],
+                checks: vec![modbit_domain::run::CheckSummary {
+                    check_id: "gate".into(),
+                    kind: "tests".into(),
+                    status: "PASS".into(),
+                    duration_ms: 1,
+                    error_class: None,
+                    message_fingerprint: None,
+                    path: None,
+                }],
+            };
+            ev("VerificationRunRecorded", &event, core.clone())
+        };
+        let request =
+            |f: &Fixture, p: &Pending| derive(&f.store, f.tenant, f.task, Some(p)).unwrap().request;
+        for (why, gates, unmet) in [
+            ("required", vec![(true, "INCONCLUSIVE", 3)], true),
+            ("not required", vec![(false, "ACCEPT", 3)], false),
+            ("met at the gate", vec![(true, "ACCEPT", 3)], false),
+            (
+                "an old revision's",
+                vec![(true, "INCONCLUSIVE", 2), (false, "ACCEPT", 3)],
+                false,
+            ),
+        ] {
+            let mut f = fixture();
+            let mut events = vec![verified()];
+            events.extend(gates.into_iter().map(|(r, v, n)| gate(r, v, n)));
+            f.append(f.tenant, AggregateType::Run, true, events)
+                .unwrap();
+            let r = request(&f, &ready);
+            assert_eq!(r.review_unmet, unmet, "{why}: {r:?}");
+            assert!(!r.review_pending && r.verified_success, "{why}: {r:?}");
+            // A reviewer that starts with the run's end is under way.
+            let started = Pending {
+                review_pending: true,
+                ..ready.clone()
+            };
+            assert!(!request(&f, &started).review_unmet, "{why}");
+            let gone = Pending {
+                task_state: "Cancelled",
+                ..ready.clone()
+            };
+            assert!(!request(&f, &gone).review_unmet, "{why}: nothing stands");
+        }
+        for (decision, provenance, revision, unmet) in [
+            ("ACCEPT", "user_review", 3, false),
+            ("ACCEPT", "user_review", 2, true),
+            ("RETURN", "user_review", 3, true),
+            ("ACCEPT", "independent_reviewer", 3, false),
+            ("RETURN", "independent_reviewer", 3, false),
+        ] {
+            let mut f = fixture();
+            let events = vec![verified(), gate(true, "INCONCLUSIVE", 3)];
+            f.append(f.tenant, AggregateType::Run, true, events)
+                .unwrap();
+            let event = TaskEvent::ReviewDecisionRecorded {
+                decision: decision.into(),
+                candidate_revision: revision,
+                accepted: vec![],
+                rejected: vec![],
+                commit: None,
+                note: String::new(),
+                provenance: provenance.into(),
+            };
+            let event = ev("ReviewDecisionRecorded", &event, core.clone());
+            f.append(f.tenant, AggregateType::Task, false, vec![event])
+                .unwrap();
+            assert_eq!(
+                request(&f, &ready).review_unmet,
+                unmet,
+                "{decision} by {provenance} at {revision}"
+            );
+        }
+    }
+
+    /// A record of a run that is over ends when the log says the run did,
+    /// however late it is read.
+    #[test]
+    fn a_record_read_for_a_run_already_over_ends_with_the_run() {
+        let mut f = fixture();
+        let core = Actor::Core("test".into());
+        let over = Timestamp(Timestamp::now().0 + 5_000);
+        let mut events = vec![
+            ev("RunStarted", &RunEvent::RunStarted, core.clone()),
+            ev("RunSuspended", &RunEvent::RunSuspended, core),
+        ];
+        events[1].occurred_at = Some(over);
+        f.append(f.tenant, AggregateType::Run, true, events)
+            .unwrap();
+        let wall = |at: Option<Timestamp>| {
+            let p = Pending {
+                task_state: "Running",
+                stop: String::new(),
+                review_pending: false,
+                at,
+            };
+            let r = derive(&f.store, f.tenant, f.task, Some(&p)).unwrap();
+            r.cost.wall_clock_ms
+        };
+        assert_eq!(wall(None), f.derive().cost.wall_clock_ms);
+        assert_eq!(
+            wall(Some(Timestamp(over.0 + 700))),
+            wall(None) + 700,
+            "a run that ends now ends now"
+        );
     }
 
     #[test]

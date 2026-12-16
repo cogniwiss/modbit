@@ -1,0 +1,90 @@
+PX-220 mutation check of the corrections before CI, 2026-12-16, macOS arm64, real modbit-core process.
+Each mutation was applied alone, the binaries rebuilt, `px_220_delegation_outcome.rs` and the accounting unit tests run, the source restored and touched. Messages are cut at 300 characters.
+
+=== MUTATION item 1: any event of the review step counts as a review under way (as before)
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.46s
+test qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.06s
+thread 'qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node' (42074706) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:830:9:
+the parent is told what is missing: Object {
+
+=== MUTATION item 1: the unmet review is never stated
+exit=101 KILLED
+test accounting::tests::a_required_review_nobody_decided_is_unmet_until_someone_does ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.31s
+test qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 41.55s
+thread 'accounting::tests::a_required_review_nobody_decided_is_unmet_until_someone_does' (42142211) panicked at services/modbit-core/src/accounting.rs:2940:13:
+assertion `left == right` failed: required: RequestOutcome { task_state: "ReadyForReview", terminal: false, stop: "", final_outcome: "pass", verified_success: true, first_pass_success: true, candidate_revision: Some(3), verification: "PASSED", repair_turns: 0, escalations: 0, revisions: 0, human_int
+thread 'qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node' (42142238) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:804:9:
+assertion `left == right` failed: {"agent_id":"01a27fee-33ed-7b93-aebb-ab49bad7fc24","artifacts":["src/auth/login.py","db/migrations/002_add.sql"],"branch":"modbit/agent-01a27fee-347a-7dc2-934a-19616fd9e440","child_task_id":"01a27fee-347a-7dc2-934a-19616fd9e440","event_type":"SubagentResultRecorded"
+
+=== MUTATION item 1: the envelope calls the child verified although the review is unmet
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.43s
+test qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 31.47s
+thread 'qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node' (42257945) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:804:9:
+assertion `left == right` failed: {"agent_id":"01a27fef-6dfc-7360-8e5c-a30ee5c8832f","artifacts":["src/auth/login.py","db/migrations/002_add.sql"],"branch":"modbit/agent-01a27fef-6e53-71e1-a812-9161bb5a2e4e","child_task_id":"01a27fef-6e53-71e1-a812-9161bb5a2e4e","event_type":"SubagentResultRecorded"
+
+=== MUTATION item 1: an unmet review closes the node
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.35s
+test qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.72s
+thread 'qual_px_220_a_child_whose_required_review_cannot_run_does_not_close_its_node' (42331923) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:804:9:
+assertion `left == right` failed: {"agent_id":"01a27ff0-c55f-72e3-a150-c5d10a096dbd","artifacts":["src/auth/login.py","db/migrations/002_add.sql"],"branch":"modbit/agent-01a27ff0-c5b2-7e41-b6ef-3fd083b2181b","child_task_id":"01a27ff0-c5b2-7e41-b6ef-3fd083b2181b","event_type":"SubagentResultRecorded"
+
+=== MUTATION item 3: a suspended run keeps the time of its suspension (as before)
+exit=101 KILLED
+test accounting::tests::a_record_read_for_a_run_already_over_ends_with_the_run ... FAILED
+test accounting::tests::the_record_of_a_cancelled_suspended_run_ends_at_the_cancel ... FAILED
+test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.41s
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.69s
+thread 'accounting::tests::a_record_read_for_a_run_already_over_ends_with_the_run' (42391430) panicked at services/modbit-core/src/accounting.rs:3009:9:
+assertion `left == right` failed: a run that ends now ends now
+thread 'accounting::tests::the_record_of_a_cancelled_suspended_run_ends_at_the_cancel' (42391438) panicked at services/modbit-core/src/accounting.rs:2718:9:
+assertion `left == right` failed
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (42391489) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:180:5:
+assertion `left == right` failed: a parked child, recorded: time
+
+=== MUTATION item 3: a run already over does not end when the log says
+exit=101 KILLED
+test accounting::tests::a_record_read_for_a_run_already_over_ends_with_the_run ... FAILED
+test result: FAILED. 8 passed; 1 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.36s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 36.28s
+thread 'accounting::tests::a_record_read_for_a_run_already_over_ends_with_the_run' (42428508) panicked at services/modbit-core/src/accounting.rs:3010:9:
+assertion `left == right` failed
+
+=== MUTATION item 4: CancelTask does not settle the child (as before)
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 1.82s
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.23s
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (42512150) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1512:5:
+assertion `left == right` failed: a parked child a client cancelled: [
+
+=== MUTATION item 4: only the first CancelTask settles
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.80s
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 33.52s
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (42555747) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1512:5:
+assertion `left == right` failed: a parked child whose Core died as a client cancelled it: [
+
+=== MUTATION item 4: a child with its result is settled again
+exit=101 KILLED
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.35s
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.83s
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (42601147) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:518:5:
+assertion `left == right` failed: [
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (42601141) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1512:5:
+assertion `left == right` failed: a parked child whose Core died as it was cancelled: [
+
+=== BASELINE restored exit=0
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 124 filtered out; finished in 0.32s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 39.71s
