@@ -1803,6 +1803,32 @@ impl EventStore {
         self.counted(rows.map(|r| r.map_err(Error::from)).collect())
     }
 
+    /// Whether `tenant` recorded anything for a task at an offset in
+    /// `(after, until]` (REQ-PX-139: what may be exported is decided by when,
+    /// and by whom, a request's events were recorded).
+    pub fn task_recorded_in(
+        &self,
+        session_id: &SessionId,
+        task_id: &TaskId,
+        tenant: &TenantId,
+        (after, until): (u64, u64),
+    ) -> Result<bool> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?1 AND offset > ?2 AND offset <= ?3 AND task_id = ?4 AND tenant_id = ?5)",
+        )?;
+        let clamp = |o: u64| i64::try_from(o).unwrap_or(i64::MAX);
+        Ok(stmt.query_row(
+            params![
+                session_id.as_bytes().as_slice(),
+                clamp(after),
+                clamp(until),
+                task_id.as_bytes().as_slice(),
+                tenant.as_bytes().as_slice(),
+            ],
+            |r| r.get(0),
+        )?)
+    }
+
     /// Every task of a session, oldest first, from the task projection.
     pub fn session_tasks(&self, session_id: &SessionId) -> Result<Vec<modbit_domain::task::Task>> {
         let mut stmt = self.conn.prepare_cached(

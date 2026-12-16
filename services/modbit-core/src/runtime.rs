@@ -700,51 +700,66 @@ impl Runtime {
 }
 
 /// Cancel, durably, a task that has no live loop: its non-terminal runs end
-/// `RunCancelled`, then the task `TaskCancelled`. The same record a loop
-/// writes when it ends cancelled, for a task nothing is running (a parked or
-/// suspended one). The caller has already decided the task is not running.
+/// `RunCancelled` with the request's accounting record, then the task
+/// `TaskCancelled`, in one transaction. The same record a loop writes when it
+/// ends cancelled, for a task nothing is running (a parked or suspended one). The caller has already decided the task is not running.
 pub(crate) fn cancel_without_loop(
     store: &mut EventStore,
     core: &Core,
     task: &Task,
     actor: &Actor,
 ) -> std::result::Result<(), modbit_event_store::Error> {
-    if let Ok(runs) = store.runs_for_task(&task.task_id) {
-        for r in runs.into_iter().filter(|r| !r.state.is_terminal()) {
-            let _ = store.append(AppendRequest {
-                tenant_id: core.tenant_id,
-                session_id: task.session_id,
-                task_id: Some(task.task_id),
-                run_id: Some(r.run_id),
-                turn_id: None,
-                step_id: None,
-                aggregate_type: AggregateType::Run,
-                aggregate_id: *r.run_id.as_bytes(),
-                expected_sequence: None,
-                events: vec![typed(
-                    "RunCancelled",
-                    &modbit_domain::run::RunEvent::RunCancelled,
-                    actor.clone(),
-                )],
-            });
-        }
-    }
-    let ev = store.append(AppendRequest {
+    let open: Vec<RunId> = store
+        .runs_for_task(&task.task_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !r.state.is_terminal())
+        .map(|r| r.run_id)
+        .collect();
+    let part = |run_id, aggregate_type, aggregate_id, event| AppendRequest {
         tenant_id: core.tenant_id,
         session_id: task.session_id,
         task_id: Some(task.task_id),
-        run_id: None,
+        run_id,
         turn_id: None,
         step_id: None,
-        aggregate_type: AggregateType::Task,
-        aggregate_id: *task.task_id.as_bytes(),
+        aggregate_type,
+        aggregate_id,
         expected_sequence: None,
-        events: vec![typed(
-            "TaskCancelled",
-            &TaskEvent::TaskCancelled,
-            actor.clone(),
-        )],
-    })?;
+        events: vec![event],
+    };
+    // REQ-EPR-010: this is the run's end, so the request's record rides in
+    // the same append, as it does when a loop ends.
+    let record = open.last().and_then(|run| {
+        let pending = crate::accounting::Pending {
+            task_state: "Cancelled",
+            stop: String::new(),
+            review_pending: false,
+        };
+        let id = task.task_id;
+        crate::accounting::record_event(store, core.tenant_id, id, "RUN_END", Some(&pending), actor)
+            .map(|e| part(Some(*run), AggregateType::Task, *id.as_bytes(), e))
+    });
+    let mut parts: Vec<AppendRequest> = open
+        .iter()
+        .map(|run| {
+            let e = typed(
+                "RunCancelled",
+                &modbit_domain::run::RunEvent::RunCancelled,
+                actor.clone(),
+            );
+            part(Some(*run), AggregateType::Run, *run.as_bytes(), e)
+        })
+        .collect();
+    parts.extend(record);
+    let cancelled = typed("TaskCancelled", &TaskEvent::TaskCancelled, actor.clone());
+    parts.push(part(
+        None,
+        AggregateType::Task,
+        *task.task_id.as_bytes(),
+        cancelled,
+    ));
+    let ev = store.append_all(parts, None)?;
     if let Some(last) = ev.last() {
         core.last_offset.send_replace(last.offset);
     }

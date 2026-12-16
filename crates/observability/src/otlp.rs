@@ -420,6 +420,9 @@ struct Queued {
     retry: Vec<Pending>,
     metrics: Vec<Metric>,
     stats: ExportStats,
+    /// Why the last metrics export failed; empty once one succeeds. Kept
+    /// apart from the spans' own error, so neither hides the other.
+    metric_error: String,
 }
 
 /// The bounded queue between the Core's span builder and the sender. One
@@ -472,10 +475,21 @@ impl ExportQueue {
         self.inner().metrics = metrics;
     }
 
+    /// Report a fault the sender does not see itself (the exporter's place
+    /// in the log could not be read or kept), until spans are next delivered.
+    pub fn note_error(&self, error: &str) {
+        self.inner().stats.last_error = error.to_owned();
+    }
+
     /// A copy of the counters.
     #[must_use]
     pub fn stats(&self) -> ExportStats {
-        self.inner().stats.clone()
+        let q = self.inner();
+        let mut st = q.stats.clone();
+        if st.last_error.is_empty() {
+            st.last_error.clone_from(&q.metric_error);
+        }
+        st
     }
 
     fn take_batch(&self, max: usize) -> Option<Pending> {
@@ -498,16 +512,20 @@ impl ExportQueue {
         self.inner().retry.push(batch);
     }
 
-    /// The collector took `n` spans and refused `rejected` of them.
-    fn delivered(&self, n: u64, rejected: u64) {
-        let rejected = rejected.min(n);
+    /// The collector took `n` spans and refused `rejected` of them; `None`
+    /// when its answer could not be read. It accepted the request either way,
+    /// so the batch is not sent again.
+    fn delivered(&self, n: u64, answered: Option<u64>) {
+        let rejected = answered.unwrap_or(0).min(n);
         let mut q = self.inner();
         q.stats.requests_ok += 1;
         q.stats.spans_sent += n - rejected;
         q.stats.spans_lost += rejected;
         q.stats.queue_depth = q.stats.queue_depth.saturating_sub(n);
         q.stats.last_success_ms = now_ms();
-        q.stats.last_error = if rejected > 0 {
+        q.stats.last_error = if answered.is_none() {
+            "the collector's answer could not be read; whether it refused spans is unknown".into()
+        } else if rejected > 0 {
             format!("the collector refused {rejected} span(s) of a request it accepted")
         } else {
             String::new()
@@ -544,6 +562,9 @@ pub struct OtlpConfig {
     pub batch_spans: usize,
     /// Most bytes of one request body.
     pub max_body_bytes: usize,
+    /// The proxy every request goes through (`http` or `https`); none when
+    /// `None`. Proxies the environment names are never used.
+    pub proxy: Option<String>,
     /// The whole of one request, connect included.
     pub request_timeout: Duration,
     /// Attempts a batch gets before it is counted lost.
@@ -562,6 +583,7 @@ impl OtlpConfig {
             interval: Duration::from_secs(5),
             batch_spans: 256,
             max_body_bytes: 1 << 20,
+            proxy: None,
             request_timeout: Duration::from_secs(2),
             max_attempts: 3,
             resource: vec![],
@@ -594,28 +616,60 @@ fn now_ns() -> u64 {
 }
 
 /// Most bytes of a collector's answer that are read.
-const MAX_ANSWER_BYTES: usize = 16 * 1024;
+const MAX_ANSWER_BYTES: usize = 1 << 20;
 
 /// How many spans an accepted request's answer says were refused (OTLP
 /// `partialSuccess.rejectedSpans`, an int64: a string, or a number from a
-/// lenient collector).
-fn rejected_spans(answer: &[u8]) -> u64 {
-    let v: Value = serde_json::from_slice(answer).unwrap_or_default();
-    let n = &v["partialSuccess"]["rejectedSpans"];
-    n.as_u64()
-        .or_else(|| n.as_str()?.parse().ok())
-        .unwrap_or_default()
+/// lenient collector). No body, or one without a partial success, refuses
+/// none; `None` is an answer that does not say.
+fn rejected_spans(answer: &[u8]) -> Option<u64> {
+    if answer.is_empty() {
+        return Some(0);
+    }
+    let v: Value = serde_json::from_slice(answer).ok()?;
+    match &v.as_object()?.get("partialSuccess") {
+        None | Some(Value::Null) => Some(0),
+        Some(p) => match &p["rejectedSpans"] {
+            Value::Null => Some(0),
+            n => n.as_u64().or_else(|| n.as_str()?.parse().ok()),
+        },
+    }
 }
 
-/// POST `body` to `url`; returns the (bounded) answer. The error is already
-/// redacted and bounded.
+/// The client that carries telemetry: straight to the endpoint, or through
+/// `cfg.proxy`. Never through a proxy of the environment, which no policy
+/// named.
+///
+/// # Errors
+/// The proxy is not one this can use. The proxy is not repeated: its address
+/// may hold a credential.
+pub fn client(cfg: &OtlpConfig) -> Result<reqwest::Client, &'static str> {
+    const UNUSABLE: &str = "is not an http(s) proxy the exporter can use";
+    let mut b = reqwest::Client::builder()
+        .timeout(cfg.request_timeout)
+        .connect_timeout(cfg.request_timeout)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    if let Some(proxy) = &cfg.proxy {
+        let url = reqwest::Url::parse(proxy).map_err(|_| UNUSABLE)?;
+        if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+            return Err(UNUSABLE);
+        }
+        b = b.proxy(reqwest::Proxy::all(url).map_err(|_| UNUSABLE)?);
+    }
+    b.build().map_err(|_| "could not be set up")
+}
+
+/// POST `body` to `url`; returns the answer of a request the collector
+/// accepted, `None` when it broke off or is over [`MAX_ANSWER_BYTES`]. The
+/// error is already redacted and bounded.
 async fn post(
     client: &reqwest::Client,
     url: &str,
     body: Vec<u8>,
     headers: &Result<Vec<(String, String)>, String>,
     redact: &(dyn Fn(&str) -> String + Send + Sync),
-) -> Result<Vec<u8>, String> {
+) -> Result<Option<Vec<u8>>, String> {
     let mut req = client
         .post(url)
         .header("content-type", "application/json")
@@ -629,37 +683,29 @@ async fn post(
         Err(e) => return Err(bounded(&redact(&e.without_url().to_string()), 200)),
     };
     let mut answer = Vec::new();
-    while let Ok(Some(chunk)) = r.chunk().await {
-        if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
-            break;
+    loop {
+        match r.chunk().await {
+            Ok(None) => return Ok(Some(answer)),
+            Ok(Some(chunk)) if answer.len() + chunk.len() <= MAX_ANSWER_BYTES => {
+                answer.extend_from_slice(&chunk);
+            }
+            Ok(Some(_)) | Err(_) => return Ok(None),
         }
-        answer.extend_from_slice(&chunk);
     }
-    Ok(answer)
 }
 
 /// Run the sender until the process ends: each tick it ships one batch of
 /// spans (retrying a failed batch up to `max_attempts` times, then counting
 /// it lost) and the latest metrics. Every await is bounded by the request
 /// timeout, and nothing here is ever awaited by the Core's run loop.
+/// `client` is the one [`client()`] made for `cfg`.
 pub async fn run_sender(
     queue: Arc<ExportQueue>,
+    client: reqwest::Client,
     cfg: OtlpConfig,
     headers: Headers,
     redact: Redact,
 ) {
-    let client = match reqwest::Client::builder()
-        .timeout(cfg.request_timeout)
-        .connect_timeout(cfg.request_timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            queue.inner().stats.last_error = format!("exporter not started: {e}");
-            return;
-        }
-    };
     let started_ns = now_ns();
     let base = cfg.endpoint.trim_end_matches('/').to_owned();
     let mut backoff = 0u32;
@@ -686,7 +732,10 @@ pub async fn run_sender(
             queue.inner().stats.last_attempt_ms = now_ms();
             match post(&client, &format!("{base}/v1/traces"), body, &hdrs, &*redact).await {
                 Ok(answer) => {
-                    queue.delivered(batch.spans.len() as u64, rejected_spans(&answer));
+                    queue.delivered(
+                        batch.spans.len() as u64,
+                        answer.as_deref().and_then(rejected_spans),
+                    );
                 }
                 Err(e) => {
                     failed = true;
@@ -717,13 +766,14 @@ pub async fn run_sender(
                 Ok(_) => {
                     let mut q = queue.inner();
                     q.stats.metric_exports_ok += 1;
+                    q.metric_error.clear();
                     q.stats.last_success_ms = now_ms();
                 }
                 Err(e) => {
                     failed = true;
                     let mut q = queue.inner();
                     q.stats.metric_exports_failed += 1;
-                    q.stats.last_error = e;
+                    q.metric_error = e;
                 }
             }
         }
@@ -900,7 +950,7 @@ mod tests {
         let b = q.take_batch(4).unwrap();
         // In a request now: still counted as held.
         assert_eq!(whole(&q).queue_depth, 10);
-        q.delivered(b.spans.len() as u64, 1);
+        q.delivered(b.spans.len() as u64, Some(1));
         let s = whole(&q);
         assert_eq!((s.spans_sent, s.spans_lost, s.queue_depth), (3, 1, 6));
         for _ in 0..2 {
@@ -916,13 +966,67 @@ mod tests {
     fn a_partial_success_is_read_as_a_string_or_a_number() {
         assert_eq!(
             rejected_spans(br#"{"partialSuccess":{"rejectedSpans":"3"}}"#),
-            3
+            Some(3)
         );
         assert_eq!(
             rejected_spans(br#"{"partialSuccess":{"rejectedSpans":4}}"#),
-            4
+            Some(4)
         );
-        assert_eq!(rejected_spans(b"{}"), 0);
-        assert_eq!(rejected_spans(b"not json"), 0);
+        for none in ["", "{}", r#"{"partialSuccess":{}}"#] {
+            assert_eq!(rejected_spans(none.as_bytes()), Some(0), "{none}");
+        }
+    }
+
+    #[test]
+    fn an_answer_that_does_not_say_is_unknown_and_never_none_refused() {
+        for unclear in [
+            "not json",
+            r#"{"partialSuccess":{"rejectedSpans":"3","errorMes"#,
+            r#"{"partialSuccess":{"rejectedSpans":"some"}}"#,
+            "[]",
+        ] {
+            assert_eq!(rejected_spans(unclear.as_bytes()), None, "{unclear}");
+        }
+        let q = ExportQueue::new(10);
+        q.push(vec![span("s", vec![])]);
+        let b = q.take_batch(1).unwrap();
+        q.delivered(b.spans.len() as u64, None);
+        let st = q.stats();
+        // Settled: sending it again would only end in losses that are none.
+        assert_eq!((st.spans_sent, st.queue_depth), (1, 0));
+        assert!(st.last_error.contains("unknown"), "{st:?}");
+    }
+
+    #[test]
+    fn a_metrics_failure_neither_hides_nor_outlives_a_span_failure() {
+        let q = ExportQueue::new(10);
+        q.inner().metric_error = "metrics: 503".into();
+        assert_eq!(q.stats().last_error, "metrics: 503");
+        q.push(vec![span("s", vec![])]);
+        let b = q.take_batch(1).unwrap();
+        q.delivered(b.spans.len() as u64, Some(1));
+        assert!(q.stats().last_error.contains("refused 1 span"));
+        q.inner().metric_error.clear();
+        assert!(q.stats().last_error.contains("refused 1 span"));
+    }
+
+    #[test]
+    fn a_proxy_that_cannot_be_used_is_refused_and_not_repeated() {
+        let with = |p: &str| {
+            let mut cfg = OtlpConfig::new("http://127.0.0.1:4318");
+            cfg.proxy = Some(p.into());
+            client(&cfg)
+        };
+        assert!(with("http://proxy.corp.example:3128").is_ok());
+        assert!(with("https://user:pw@proxy.corp.example").is_ok());
+        for bad in [
+            "socks5://user:pw@127.0.0.1:1",
+            "proxy.corp.example:3128",
+            "",
+            "http://",
+        ] {
+            let why = with(bad).unwrap_err();
+            assert!(why.contains("proxy") && !why.contains("pw"), "{why}");
+        }
     }
 }

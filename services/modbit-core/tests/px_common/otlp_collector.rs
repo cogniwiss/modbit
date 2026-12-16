@@ -362,20 +362,31 @@ fn serve_one(
         f.flush()?;
     }
     let partial = std::fs::read_to_string(dir.join("reject-spans")).ok();
+    let why = std::fs::read_to_string(dir.join("reject-message")).unwrap_or("quota".into());
     let (status, answer) = match (&verdict, partial, path.as_str()) {
         (Err(e), ..) => ("400 Bad Request", json!({"code": 3, "message": e})),
+        (Ok(()), _, "/v1/metrics") if dir.join("fail-metrics").exists() => {
+            ("503 Service Unavailable", json!({"code": 14}))
+        }
         // OTLP's partial success: HTTP 200, and the collector says how many
         // spans it threw away.
         (Ok(()), Some(n), "/v1/traces") => (
             "200 OK",
-            json!({"partialSuccess": {"rejectedSpans": n.trim(), "errorMessage": "quota"}}),
+            json!({"partialSuccess": {"rejectedSpans": n.trim(), "errorMessage": why}}),
         ),
         _ => ("200 OK", json!({})),
     };
     let answer = answer.to_string();
+    // A collector that dies while it answers: the length it promised never
+    // arrives.
+    let sent = if path == "/v1/traces" && dir.join("cut-answer").exists() {
+        &answer[..answer.len() / 2]
+    } else {
+        &answer[..]
+    };
     sock.write_all(
         format!(
-            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sent}",
             answer.len()
         )
         .as_bytes(),
@@ -449,6 +460,26 @@ impl CollectorProcess {
     /// Answer every trace export with a partial success refusing `n` spans.
     pub fn reject_spans(&self, n: u64) {
         std::fs::write(self.dir.path().join("reject-spans"), n.to_string()).unwrap();
+    }
+
+    /// What the partial success says besides the number.
+    pub fn reject_message(&self, message: &str) {
+        std::fs::write(self.dir.path().join("reject-message"), message).unwrap();
+    }
+
+    /// Break off every answer to a trace export half way.
+    pub fn cut_answers(&self) {
+        std::fs::write(self.dir.path().join("cut-answer"), "").unwrap();
+    }
+
+    /// Answer metric exports 503, or accept them again.
+    pub fn fail_metrics(&self, fail: bool) {
+        let flag = self.dir.path().join("fail-metrics");
+        if fail {
+            std::fs::write(flag, "").unwrap();
+        } else {
+            std::fs::remove_file(flag).unwrap();
+        }
     }
 
     fn lines(&self) -> Vec<Value> {

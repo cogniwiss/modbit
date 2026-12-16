@@ -21,7 +21,8 @@
 //! dead or wrong costs a run nothing and every loss is a counter. The
 //! exporter's place in the log is kept only once everything before it is
 //! settled, so a killed Core exports again what it had not delivered (with
-//! the same span ids).
+//! the same span ids). What was recorded while export was off never leaves,
+//! and neither does what another tenant's Core recorded.
 //!
 //! **Health.** The components a restart used to forget — provider
 //! reachability, the terminal broker, the sandbox gateway, the indexes, the
@@ -30,7 +31,7 @@
 //! known state with its age and says whether this run has observed it yet.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -51,9 +52,9 @@ use crate::server::{Core, accept, reject};
 const SCAN_LIMIT: usize = 2_000;
 /// Spans the export queue holds.
 const QUEUE_SPANS: usize = 2_048;
-/// Spans one run may contribute (a runaway run cannot flood the queue). What
-/// it has beyond them is counted as dropped.
-const MAX_SPANS_PER_RUN: usize = QUEUE_SPANS;
+/// Spans one run may contribute (a runaway run cannot flood the queue or push
+/// everything else out of it). What it has beyond them is counted as dropped.
+const MAX_SPANS_PER_RUN: usize = QUEUE_SPANS / 2;
 
 /// How often the sender wakes.
 fn export_interval() -> Duration {
@@ -88,6 +89,20 @@ fn origin_of(endpoint: &str) -> Result<(String, String), &'static str> {
         return Err(NOT_A_URL);
     }
     Ok((host.to_owned(), format!("{scheme}://{authority}")))
+}
+
+/// Whether `host` is this machine: what goes there crosses no network.
+fn is_loopback(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a request to `origin` may carry a credential: over TLS, or to
+/// this machine.
+fn may_carry_credentials(host: &str, origin: &str) -> bool {
+    origin.starts_with("https://") || is_loopback(host)
 }
 
 /// Whether the policy in force admits exporting to `host`: the machine's
@@ -177,6 +192,16 @@ impl Counters {
             .map(|(now, before)| f(now).saturating_sub(f(before)))
             .sum()
     }
+
+    /// The cost, which an invoice can lower below what an earlier process
+    /// exported: then this process's part of it is negative.
+    fn cost(&self) -> i64 {
+        let signed = |v: u64| i64::try_from(v).unwrap_or(i64::MAX);
+        self.requests
+            .values()
+            .map(|(now, before)| signed(now.cost_minor) - signed(before.cost_minor))
+            .sum()
+    }
 }
 
 impl Telemetry {
@@ -232,35 +257,60 @@ struct RunFacts<'a> {
     events: Vec<(&'a StoredEvent, serde_json::Value)>,
 }
 
-/// A task's root: the task, or its parent request when it is a subagent.
-fn root_of(store: &EventStore, task: TaskId) -> (TaskId, Option<TaskId>) {
-    let Ok(Some(t)) = store.task(&task) else {
-        return (task, None);
-    };
+/// The tasks of `task`'s session that belong to another: a subagent's task to
+/// its parent request and, when `reviews` is set, a review task to the
+/// request it reviews.
+fn parents_of_session(
+    store: &EventStore,
+    task: &modbit_domain::task::Task,
+    reviews: bool,
+) -> Result<HashMap<TaskId, TaskId>, modbit_event_store::Error> {
     let mut parent_of: HashMap<TaskId, TaskId> = HashMap::new();
-    for other in store.session_tasks(&t.session_id).unwrap_or_default() {
-        for n in store.agent_nodes(&other.task_id).unwrap_or_default() {
+    for other in store.session_tasks(&task.session_id)? {
+        for n in store.agent_nodes(&other.task_id)? {
             if n.kind != "SUBAGENT" {
                 continue;
             }
-            if let Some(child) = n.child_task_id
+            if let Some(child) = n
+                .child_task_id
+                .or_else(|| crate::spawn::latest_admission(store, &other, n.agent_id).map(|a| a.0))
                 && child != other.task_id
             {
                 parent_of.insert(child, other.task_id);
             }
         }
     }
-    let direct = parent_of.get(&task).copied();
-    let mut root = task;
-    let mut guard = 0;
-    while let Some(p) = parent_of.get(&root) {
-        root = *p;
-        guard += 1;
-        if guard > 8 {
-            break;
+    if reviews {
+        for e in store.read_session_of_types(&task.session_id, &["ReviewLegActivated"], 0)? {
+            if let Some(request) = e.envelope.task_id
+                && let Some(review) =
+                    TaskId::parse(text(&store.payload(&e.envelope)?["review_task_id"])).ok()
+                && review != request
+            {
+                parent_of.insert(review, request);
+            }
         }
     }
-    (root, direct)
+    Ok(parent_of)
+}
+
+/// The task `task` belongs to in the end: itself when it is no one's.
+fn root_in(parent_of: &HashMap<TaskId, TaskId>, task: TaskId) -> TaskId {
+    let mut root = task;
+    for _ in 0..=8 {
+        let Some(p) = parent_of.get(&root) else { break };
+        root = *p;
+    }
+    root
+}
+
+/// A task's root: the task, or its parent request when it is a subagent.
+fn root_of(store: &EventStore, task: TaskId) -> (TaskId, Option<TaskId>) {
+    let Ok(Some(t)) = store.task(&task) else {
+        return (task, None);
+    };
+    let parent_of = parents_of_session(store, &t, false).unwrap_or_default();
+    (root_in(&parent_of, task), parent_of.get(&task).copied())
 }
 
 fn text(v: &serde_json::Value) -> &str {
@@ -376,13 +426,16 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
     };
     let (root, direct_parent) = root_of(store, task);
     let facts_trace = id16("trace", &root.to_string());
-    let Ok(all) = store.read_session(&t.session_id, 0, usize::MAX) else {
+    let Ok(mut all) = store.read_session(&t.session_id, 0, usize::MAX) else {
         return (vec![], 0);
     };
+    // A handed-off session keeps what its origin recorded under the origin's
+    // tenant: not this Core's to export.
+    all.retain(|e| e.envelope.tenant_id == core.tenant_id);
     // The record written with this run's end (the same append), so what is
     // exported is the durable record and not a later reading of the log. A
     // review task has none of its own (its cost is on the request it
-    // reviews), nor has a run that recovery ended: those are derived.
+    // reviews): that one is derived.
     let record = all
         .iter()
         .rev()
@@ -920,8 +973,7 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
     }
     // The run span always leaves; what a runaway run has beyond the bound is
     // cut before it, and counted.
-    let cut = spans.len().saturating_sub(MAX_SPANS_PER_RUN - 1);
-    spans.truncate(MAX_SPANS_PER_RUN - 1);
+    let cut = cut_to(&mut spans, MAX_SPANS_PER_RUN - 1);
     // ---- the run span: the accounting record's cost, children rolled up
     if terminal && run_start != i64::MAX {
         let mut attrs: Vec<(String, Attr)> = vec![
@@ -994,31 +1046,149 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
             ok: run_ok,
         });
     }
-    (spans, cut as u64)
+    (spans, cut)
+}
+
+/// Keep at most `max` spans and say how many went. Other spans hang off a
+/// turn, and a child's run off its subagent: those go last.
+fn cut_to(spans: &mut Vec<Span>, max: usize) -> u64 {
+    let over = spans.len().saturating_sub(max);
+    if over > 0 {
+        spans.sort_by_key(|s| match s.name.as_str() {
+            "modbit.turn" => 0,
+            "modbit.subagent" => 1,
+            _ => 2,
+        });
+        spans.truncate(max);
+    }
+    over as u64
 }
 
 // -------------------------------------------------------------- the exporter
 
-fn cursor_path(data_dir: &Path) -> PathBuf {
-    data_dir.join("otlp-cursor.json")
+/// The file that keeps the exporter's [`Place`].
+const PLACE_FILE: &str = "otlp-cursor.json";
+
+/// Where the exporter is in the log, kept across restarts.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Place {
+    /// Everything up to here is settled: sent, or counted lost.
+    offset: u64,
+    /// The boot of the Core that wrote this. Only an exporting Core writes
+    /// it, so a boot missing between two of them ran with export off.
+    #[serde(default)]
+    boot_generation: u64,
+    /// What was recorded while export was off, as `(after, until]` offsets:
+    /// a request with anything in them is never exported.
+    #[serde(default)]
+    off: Vec<(u64, u64)>,
 }
 
-fn read_cursor(data_dir: &Path) -> Option<u64> {
-    let v: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(cursor_path(data_dir)).ok()?).ok()?;
-    v["offset"].as_u64()
+/// The place kept on disk: `None` when none was ever kept, an error when
+/// there is one and it cannot be read.
+fn read_place(data_dir: &Path) -> Result<Option<Place>, String> {
+    let bytes = match std::fs::read(data_dir.join(PLACE_FILE)) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.kind().to_string()),
+    };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|_| "its content is damaged".into())
 }
 
-fn write_cursor(data_dir: &Path, offset: u64) {
-    let tmp = cursor_path(data_dir).with_extension("json.tmp");
-    if std::fs::write(&tmp, serde_json::json!({"offset": offset}).to_string()).is_ok() {
-        let _ = std::fs::rename(&tmp, cursor_path(data_dir));
+/// Keep `place`: whole on the disk before it replaces the one before it. A
+/// failure leaves that one, which at worst sends a span twice.
+fn write_place(data_dir: &Path, place: &Place) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = data_dir.join(PLACE_FILE);
+    let tmp = path.with_extension("json.tmp");
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(&serde_json::to_vec(place)?)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, &path)
+}
+
+/// Where an exporting Core of boot `generation` goes on from, when the log
+/// ends at `tip`. After the boot that kept `kept` it is that place. Otherwise
+/// export was off in between, or that is not known: what was recorded since
+/// is an off period, and only what comes after `tip` leaves.
+fn resume_from(kept: Option<Place>, generation: u64, tip: u64) -> Place {
+    let mut place = kept.unwrap_or_default();
+    if place.boot_generation.checked_add(1) != Some(generation) || place.offset > tip {
+        // A log shorter than the place is not the log it was kept for.
+        let after = if place.offset > tip { 0 } else { place.offset };
+        if after < tip {
+            match place.off.last_mut() {
+                Some(last) if last.1 >= after => last.1 = last.1.max(tip),
+                _ => place.off.push((after, tip)),
+            }
+        }
+        place.offset = tip;
+    }
+    place.boot_generation = generation;
+    place
+}
+
+/// What may not leave, however it is asked for: the requests with anything
+/// recorded in an off period. The periods lie before this process began, so
+/// an answer holds for its life.
+struct Withheld {
+    off: Vec<(u64, u64)>,
+    requests: HashMap<TaskId, bool>,
+    tasks: HashMap<TaskId, bool>,
+}
+
+impl Withheld {
+    fn new(off: Vec<(u64, u64)>) -> Self {
+        Self {
+            off,
+            requests: HashMap::new(),
+            tasks: HashMap::new(),
+        }
+    }
+
+    /// Whether this task itself has anything in an off period. A log that
+    /// cannot be read is not a reason to send.
+    fn task(&mut self, core: &Core, store: &EventStore, t: &modbit_domain::task::Task) -> bool {
+        let off = &self.off;
+        *self.tasks.entry(t.task_id).or_insert_with(|| {
+            off.iter().any(|period| {
+                store
+                    .task_recorded_in(&t.session_id, &t.task_id, &core.tenant_id, *period)
+                    .unwrap_or(true)
+            })
+        })
+    }
+
+    /// Whether the request `task` is part of has: the request, its subagents
+    /// and theirs, and its reviews. Their costs are in each other's records
+    /// and their spans hang off each other.
+    fn request(&mut self, core: &Core, store: &EventStore, task: TaskId) -> bool {
+        if self.off.is_empty() {
+            return false;
+        }
+        if let Some(known) = self.requests.get(&task) {
+            return *known;
+        }
+        let members = || {
+            let t = store.task(&task).ok()??;
+            let parent_of = parents_of_session(store, &t, true).ok()?;
+            let root = root_in(&parent_of, task);
+            let mut all = store.session_tasks(&t.session_id).ok()?;
+            all.retain(|m| root_in(&parent_of, m.task_id) == root);
+            Some(all)
+        };
+        let withheld = members().is_none_or(|all| all.iter().any(|t| self.task(core, store, t)));
+        self.requests.insert(task, withheld);
+        withheld
     }
 }
 
 /// Start observability: the health monitor always, the exporter when the
 /// Core is configured to export.
-pub(crate) fn spawn(core: Arc<Core>) {
+pub(crate) async fn spawn(core: Arc<Core>) {
     spawn_health(Arc::clone(&core));
     let disable = |why: &str| {
         core.tools
@@ -1049,7 +1219,30 @@ pub(crate) fn spawn(core: Arc<Core>) {
     if let Err(why) = policy_admits(&policy, &host, &origin) {
         return disable(&why);
     }
+    if !export.headers.is_empty() && !may_carry_credentials(&host, &origin) {
+        return disable(
+            "a collector that is sent a credential header needs an https endpoint (or a loopback one)",
+        );
+    }
     let interval = export_interval();
+    let mut cfg = OtlpConfig::new(export.endpoint.clone());
+    cfg.interval = interval;
+    cfg.resource = vec![(
+        "modbit.core.boot_generation".into(),
+        Attr::from(core.recovery().boot_generation),
+    )];
+    // The proxy the device requires of every outbound connection; a
+    // collector on this machine is none.
+    if !is_loopback(&host) {
+        cfg.proxy = policy.device.as_ref().and_then(|d| d.value.proxy.clone());
+    }
+    let client = match modbit_observability::otlp::client(&cfg) {
+        Ok(c) => c,
+        Err(why) if cfg.proxy.is_some() => {
+            return disable(&format!("the proxy the device policy requires {why}"));
+        }
+        Err(why) => return disable(&format!("the exporter's HTTP client {why}")),
+    };
     let queue = ExportQueue::new(QUEUE_SPANS);
     *core
         .tools
@@ -1060,12 +1253,6 @@ pub(crate) fn spawn(core: Arc<Core>) {
         queue: Arc::clone(&queue),
         origin: origin.clone(),
     });
-    let mut cfg = OtlpConfig::new(export.endpoint.clone());
-    cfg.interval = interval;
-    cfg.resource = vec![(
-        "modbit.core.boot_generation".into(),
-        Attr::from(core.recovery().boot_generation),
-    )];
     let weak: Weak<Core> = Arc::downgrade(&core);
     let redact: Redact = {
         let weak = weak.clone();
@@ -1117,24 +1304,39 @@ pub(crate) fn spawn(core: Arc<Core>) {
     });
     tokio::spawn(modbit_observability::otlp::run_sender(
         Arc::clone(&queue),
+        client,
         cfg,
         headers,
         redact,
     ));
+    // Where to go on from, decided and kept before any client can add to the
+    // log. `boot` is what it held when this process began: the metrics of an
+    // earlier one covered it.
+    let report = |what: String| {
+        eprintln!("modbit-core: telemetry export: {what}");
+        queue.note_error(&what);
+    };
+    let boot = core.recovery().clone();
+    let tip = core
+        .store
+        .lock()
+        .await
+        .last_offset()
+        .unwrap_or(boot.last_offset);
+    let kept = read_place(&core.data_dir).unwrap_or_else(|why| {
+        report(format!(
+            "{PLACE_FILE} cannot be read ({why}); what was not delivered before this start is not exported"
+        ));
+        None
+    });
+    let mut place = resume_from(kept, boot.boot_generation, tip);
+    if let Err(e) = write_place(&core.data_dir, &place) {
+        report(format!("{PLACE_FILE} cannot be written ({})", e.kind()));
+    }
     // The scanner: when a run ends, its spans are built and queued.
-    let from_start = std::env::var("MODBIT_OTLP_FROM_START").is_ok_and(|v| v == "1");
     tokio::spawn(async move {
-        // What the log held when this process began: the metrics of an
-        // earlier process covered it.
-        let booted_at = core.store.lock().await.last_offset().unwrap_or(0);
-        let mut cursor = match read_cursor(&core.data_dir) {
-            Some(c) => c,
-            None if from_start => 0,
-            None => booted_at,
-        };
-        let counted_before = if from_start { 0 } else { booted_at };
-        let mut settled = cursor;
-        write_cursor(&core.data_dir, settled);
+        let mut withheld = Withheld::new(place.off.clone());
+        let mut cursor = place.offset;
         loop {
             tokio::time::sleep(Duration::from_millis(
                 100.max(u64::try_from(interval.as_millis() / 4).unwrap_or(250)),
@@ -1143,9 +1345,24 @@ pub(crate) fn spawn(core: Arc<Core>) {
             // Everything up to `cursor` has been queued; once none of it is
             // still held (it was sent, or its loss was counted) a restart may
             // go on from here.
-            if cursor != settled && queue.stats().queue_depth == 0 {
-                settled = cursor;
-                write_cursor(&core.data_dir, settled);
+            if cursor != place.offset && queue.stats().queue_depth == 0 {
+                let next = Place {
+                    offset: cursor,
+                    ..place.clone()
+                };
+                let dir = core.data_dir.clone();
+                let written = {
+                    let next = next.clone();
+                    tokio::task::spawn_blocking(move || write_place(&dir, &next)).await
+                };
+                match written {
+                    Ok(Ok(())) => place = next,
+                    // The one before it stands; tried again at the next scan.
+                    Ok(Err(e)) => {
+                        queue.note_error(&format!("{PLACE_FILE} cannot be written ({})", e.kind()));
+                    }
+                    Err(_) => {}
+                }
             }
             let ended = {
                 let store = core.store.lock().await;
@@ -1153,24 +1370,30 @@ pub(crate) fn spawn(core: Arc<Core>) {
                 if let Some(last) = batch.last() {
                     cursor = last.offset;
                 }
+                let mut ended = Vec::new();
                 for e in &batch {
-                    if e.envelope.event_type == "RequestOutcomeRecorded"
-                        && e.offset > counted_before
+                    let Some(task) = e.envelope.task_id else {
+                        continue;
+                    };
+                    let (record, end) = match e.envelope.event_type.as_str() {
+                        "RequestOutcomeRecorded" => (e.offset > boot.last_offset, false),
+                        "RunCompleted" | "RunFailed" | "RunCancelled" => (false, true),
+                        _ => continue,
+                    };
+                    if e.envelope.tenant_id != core.tenant_id
+                        || withheld.request(&core, &store, task)
                     {
-                        count_record(&core, &store, e, counted_before);
+                        continue;
+                    }
+                    if record {
+                        count_record(&core, &store, e, boot.last_offset);
+                    }
+                    if end {
+                        ended.extend(e.envelope.run_id.map(|run| (task, run)));
                     }
                 }
-                count_tasks(&core, &store);
-                batch
-                    .iter()
-                    .filter(|e| {
-                        matches!(
-                            e.envelope.event_type.as_str(),
-                            "RunCompleted" | "RunFailed" | "RunCancelled"
-                        )
-                    })
-                    .filter_map(|e| Some((e.envelope.task_id?, e.envelope.run_id?)))
-                    .collect::<Vec<_>>()
+                count_tasks(&core, &store, &mut withheld);
+                ended
             };
             for (task, run) in ended {
                 let (spans, cut) = {
@@ -1209,7 +1432,7 @@ fn count_record(core: &Core, store: &EventStore, e: &StoredEvent, counted_before
                 .read_aggregate_of_types(task.as_bytes(), &["RequestOutcomeRecorded"], 0)
                 .unwrap_or_default()
                 .iter()
-                .rfind(|p| p.offset <= counted_before)
+                .rfind(|p| p.offset <= counted_before && p.envelope.tenant_id == core.tenant_id)
                 .and_then(|p| record_of(store, p))
                 .map(|r| Totals::of(&r))
                 .unwrap_or_default();
@@ -1218,11 +1441,17 @@ fn count_record(core: &Core, store: &EventStore, e: &StoredEvent, counted_before
         .0 = Totals::of(&rec);
 }
 
-/// How many tasks run, wait to run, and wait for something else.
-fn count_tasks(core: &Core, store: &EventStore) {
+/// How many tasks run, wait to run, and wait for something else: this
+/// tenant's, and none that was there while export was off.
+fn count_tasks(core: &Core, store: &EventStore, withheld: &mut Withheld) {
     use modbit_domain::task::{TaskState, WaitReason};
     let mut tasks = [0u64; 3];
     for t in store.open_tasks().unwrap_or_default() {
+        let ours =
+            || store.task_recorded_in(&t.session_id, &t.task_id, &core.tenant_id, (0, u64::MAX));
+        if withheld.task(core, store, &t) || !ours().unwrap_or(false) {
+            continue;
+        }
         tasks[match t.state {
             TaskState::Running => 0,
             TaskState::Created | TaskState::Queued | TaskState::Waiting(WaitReason::Capacity) => 1,
@@ -1280,7 +1509,10 @@ fn metrics(core: &Core, queue: &ExportQueue) -> Vec<Metric> {
             "modbit.cost",
             "{minor}",
             MetricKind::UpDownSum,
-            vec![int(c.sum(|t| t.cost_minor))],
+            vec![Point {
+                value: c.cost() as f64,
+                ..int(0)
+            }],
         ),
         metric(
             "modbit.runs.exported",
@@ -1539,6 +1771,110 @@ mod tests {
         for no in ["ftp://x", "not a url", "http://", "http://:4318"] {
             assert!(origin_of(no).is_err(), "{no}");
         }
+    }
+
+    #[test]
+    fn a_credential_goes_over_tls_or_stays_on_this_machine() {
+        let may = |endpoint: &str| {
+            let (host, origin) = origin_of(endpoint).unwrap();
+            may_carry_credentials(&host, &origin)
+        };
+        for yes in [
+            "https://otel.example.com",
+            "http://127.0.0.1:4318",
+            "http://127.8.0.1:4318",
+            "http://[::1]:4318",
+            "http://LocalHost:4318",
+        ] {
+            assert!(may(yes), "{yes}");
+        }
+        for no in [
+            "http://otel.example.com:4318",
+            "http://10.0.0.1:4318",
+            "http://127.0.0.1.example.com",
+            "http://localhost.example.com",
+            "http://0.0.0.0:4318",
+        ] {
+            assert!(!may(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn an_off_period_is_kept_whoever_comes_next() {
+        let place = |offset, boot_generation, off: &[(u64, u64)]| Place {
+            offset,
+            boot_generation,
+            off: off.to_vec(),
+        };
+        // The next boot goes on where the last one was.
+        assert_eq!(
+            resume_from(Some(place(10, 4, &[])), 5, 30),
+            place(10, 5, &[])
+        );
+        // A boot in between did not export: what came since stays.
+        let after = resume_from(Some(place(10, 4, &[])), 6, 30);
+        assert_eq!(after, place(30, 6, &[(10, 30)]));
+        // ... for every later boot, and a second period is added to it.
+        let next = resume_from(Some(after), 7, 35);
+        assert_eq!(next, place(30, 7, &[(10, 30)]));
+        let again = resume_from(Some(place(50, 7, &next.off)), 9, 60);
+        assert_eq!(again, place(60, 9, &[(10, 30), (50, 60)]));
+        // Periods with nothing exported between them are one.
+        assert_eq!(
+            resume_from(Some(again), 12, 80),
+            place(80, 12, &[(10, 30), (50, 80)])
+        );
+        // Never exported, or not known (a file of an older Core has no
+        // boot): nothing from before leaves.
+        assert_eq!(resume_from(None, 3, 30), place(30, 3, &[(0, 30)]));
+        let older: Place = serde_json::from_str(r#"{"offset": 12}"#).unwrap();
+        assert_eq!(resume_from(Some(older), 3, 30), place(30, 3, &[(12, 30)]));
+        // A first boot has nothing before it.
+        assert_eq!(resume_from(None, 1, 0), place(0, 1, &[]));
+        // A place beyond the log was kept for another log.
+        assert_eq!(
+            resume_from(Some(place(90, 4, &[])), 5, 30),
+            place(30, 5, &[(0, 30)])
+        );
+    }
+
+    #[test]
+    fn the_place_in_the_log_is_read_back_or_said_to_be_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(read_place(dir.path()), Ok(None));
+        let place = resume_from(None, 3, 30);
+        write_place(dir.path(), &place).unwrap();
+        assert_eq!(read_place(dir.path()), Ok(Some(place.clone())));
+        // A write that fails leaves the one before it.
+        std::fs::create_dir(dir.path().join("otlp-cursor.json.tmp")).unwrap();
+        assert!(write_place(dir.path(), &Place::default()).is_err());
+        assert_eq!(read_place(dir.path()), Ok(Some(place)));
+        std::fs::write(dir.path().join(PLACE_FILE), "").unwrap();
+        assert!(read_place(dir.path()).is_err());
+    }
+
+    #[test]
+    fn a_run_over_its_bound_loses_leaves_before_what_others_hang_off() {
+        let mut spans: Vec<Span> = ["tool_call", "turn", "model_request", "subagent", "turn"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Span {
+                trace_id: [1; 16],
+                span_id: [i as u8; 8],
+                parent_span_id: None,
+                name: format!("modbit.{name}"),
+                start_ns: 0,
+                end_ns: 0,
+                attrs: vec![],
+                ok: true,
+            })
+            .collect();
+        assert_eq!(cut_to(&mut spans, 5), 0);
+        assert_eq!(spans[0].name, "modbit.tool_call", "left as they were");
+        assert_eq!(cut_to(&mut spans, 3), 2);
+        let kept: Vec<&str> = spans.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(kept, ["modbit.turn", "modbit.turn", "modbit.subagent"]);
+        const { assert!(MAX_SPANS_PER_RUN < QUEUE_SPANS) };
     }
 
     #[test]

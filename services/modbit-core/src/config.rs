@@ -95,9 +95,38 @@ fn read_layer(path: &Path, authority: Authority) -> Result<Option<Layer>, Config
         }
         Err(e) => return Err(fail(format!("cannot be read ({e})"))),
     };
-    serde_json::from_str::<Layer>(&text)
-        .map(Some)
-        .map_err(|e| fail(format!("is not a configuration layer ({e})")))
+    serde_json::from_str::<Layer>(&text).map(Some).map_err(|e| {
+        fail(format!(
+            "is not a configuration layer ({})",
+            parse_problem(&e)
+        ))
+    })
+}
+
+/// What is wrong with a configuration and where, without what it holds:
+/// serde's own text quotes the offending value, which may be a credential
+/// written there by mistake, and this is shown, logged and kept (REQ-PX-139).
+fn parse_problem(e: &serde_json::Error) -> String {
+    const KINDS: &[&str] = &[
+        "unknown variant",
+        "unknown field",
+        "missing field",
+        "duplicate field",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+    ];
+    let text = e.to_string();
+    let kind = KINDS
+        .iter()
+        .find(|k| text.starts_with(*k))
+        .copied()
+        .unwrap_or(match e.classify() {
+            serde_json::error::Category::Eof => "it ends too early",
+            serde_json::error::Category::Data => "a value of the wrong kind",
+            _ => "not JSON",
+        });
+    format!("{kind} at line {} column {}", e.line(), e.column())
 }
 
 #[cfg(test)]
@@ -209,7 +238,10 @@ fn gather(
             Err(e) => problems.push(ConfigError {
                 authority: Authority::Admin,
                 source: "MODBIT_MCP_SERVERS".into(),
-                detail: format!("is not a JSON array of server definitions ({e})"),
+                detail: format!(
+                    "is not a JSON array of server definitions ({})",
+                    parse_problem(&e)
+                ),
             }),
         }
     }
@@ -633,6 +665,16 @@ mod tests {
                 e.detail.contains("MAYBE") || e.detail.contains("variant"),
                 "{e}"
             );
+            // Where and what kind of problem; never the value, which may be
+            // a credential somebody wrote there (REQ-PX-139).
+            std::fs::write(
+                &admin,
+                r#"{"telemetry_export":{"endpoint":"http://127.0.0.1:1","headers":"authorization=Bearer hdr-literal-4411"}}"#,
+            )
+            .expect("write");
+            let e = try_layers_for(dir.path(), None).expect_err("headers is a map");
+            assert!(e.detail.contains("invalid type at line 1"), "{e}");
+            assert!(!e.to_string().contains("hdr-literal"), "{e}");
             std::fs::write(&admin, r#"{"mcp_deny":["shadow"]}"#).expect("write");
             assert_eq!(
                 try_layers_for(dir.path(), None).expect("fixed").len(),
