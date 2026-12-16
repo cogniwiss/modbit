@@ -2631,6 +2631,38 @@ mod tests {
         f
     }
 
+    /// A task cancelled with no loop alive ends its open runs, and the
+    /// record is the end of the newest one: the run whose span carries it.
+    #[test]
+    fn the_record_of_a_cancel_without_a_loop_names_the_newest_open_run() {
+        let mut f = fixture();
+        let core = Actor::Core("test".into());
+        let first = std::mem::replace(&mut f.run, RunId::new());
+        let created = RunEvent::RunCreated {
+            task_id: f.task,
+            attempt: 2,
+            owner_location: OwnerLocation::Local,
+            kernel_lease_generation: 1,
+            harness_digest: String::new(),
+        };
+        let created = ev("RunCreated", &created, core.clone());
+        f.append(f.tenant, AggregateType::Run, true, vec![created])
+            .unwrap();
+        let task = f.store.task(&f.task).unwrap().unwrap();
+        let parts = crate::runtime::cancel_parts(&f.store, f.tenant, &task, &core);
+        let run_of = |name: &str| -> Vec<Option<RunId>> {
+            parts
+                .iter()
+                .filter(|p| p.events[0].event_type == name)
+                .map(|p| p.run_id)
+                .collect()
+        };
+        assert_eq!(run_of("RequestOutcomeRecorded"), [Some(f.run)]);
+        assert_eq!(run_of("RunCancelled"), [Some(f.run), Some(first)]);
+        assert_eq!(run_of("TaskCancelled"), [None]);
+        f.store.append_all(parts, None).unwrap();
+    }
+
     #[test]
     fn each_subset_of_the_input_is_charged_at_its_own_price() {
         let e = modbit_providers::registry::Economics {

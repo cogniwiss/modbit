@@ -613,7 +613,13 @@ pub async fn scripted_model_raw(reply_fn: Reply, meter: Option<Meter>) -> (Strin
                     "req_px_{results}_{}",
                     SCRIPTED_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 );
-                frames.push(serde_json::json!({"id":"c","model":"scripted-1","choices":[{"index":0,"delta":{},"finish_reason":finish}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":completion_tokens,"prompt_tokens_details":{"cached_tokens":0}}}).to_string());
+                let mut last = serde_json::json!({"id":"c","model":"scripted-1","choices":[{"index":0,"delta":{},"finish_reason":finish}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":completion_tokens,"prompt_tokens_details":{"cached_tokens":0}}});
+                // A provider may end its answer without saying what it used:
+                // `{"no_usage": true, ...}`.
+                if reply["no_usage"] == true {
+                    last.as_object_mut().unwrap().remove("usage");
+                }
+                frames.push(last.to_string());
                 frames.push("[DONE]".into());
                 let _ = sock
                     .write_all(RESPONSE_HEAD.replace("{id}", &request_id).as_bytes())

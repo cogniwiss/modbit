@@ -1,0 +1,67 @@
+The tests added for the review findings, run against the Core as reviewed (7fec0110), 2026-12-16: 11 of them fail.
+The timing test passes there (the shipped exporter never held the store); mutation N12 is its negative proof.
+
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_a_collector_credential_is_neither_sent_in_the_clear_nor_repeated ... FAILED
+test qual_px_139_a_long_or_broken_answer_hides_no_refused_span ... FAILED
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... ok
+test qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_span ... ok
+test qual_px_139_a_recovered_metrics_export_is_not_reported_as_a_fault ... FAILED
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... ok
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... ok
+test qual_px_139_a_run_cancelled_while_suspended_exports_the_record_of_its_end ... FAILED
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on ... FAILED
+test qual_px_139_another_tenants_imported_run_is_not_exported ... FAILED
+test qual_px_139_a_run_cut_off_by_a_kill_and_then_cancelled_is_in_the_metrics ... FAILED
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... ok
+test qual_px_139_an_invoice_lowers_the_cost_metric_also_across_a_restart ... FAILED
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+test qual_px_139_only_the_devices_proxy_carries_telemetry ... FAILED
+test qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost ... ok
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves ... FAILED
+test qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves ... FAILED
+test result: FAILED. 11 passed; 11 failed; 1 ignored; 0 measured; 0 filtered out; finished in 144.60s
+
+How each failed:
+thread 'qual_px_139_a_collector_credential_is_neither_sent_in_the_clear_nor_repeated' panicked at services/modbit-core/tests/px_139_otel.rs:2159:9:
+    TelemetryExportView { enabled: true, endpoint: "http://otel.corp.example:4318", disabled_reason: "", spans_queued: 0, spans_sent: 0, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 0, requests_failed: 0, metric_exports_ok: 0, metric_exports_failed: 0, queue_depth: 0, last_error: "", last_success_ms: 0, last_attempt_ms: 0 
+thread 'qual_px_139_a_long_or_broken_answer_hides_no_refused_span' panicked at services/modbit-core/tests/px_139_otel.rs:2355:13:
+    assertion `left == right` failed: TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:65246", disabled_reason: "", spans_queued: 6, spans_sent: 6, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 1, requests_failed: 0, metric_exports_ok: 26, metric_exports_failed: 0, queue_depth: 0, last_error: "", last_succes
+      left: 0
+     right: 2
+thread 'qual_px_139_a_recovered_metrics_export_is_not_reported_as_a_fault' panicked at services/modbit-core/tests/px_139_otel.rs:2379:13:
+    assertion `left == right` failed: TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:65507", disabled_reason: "", spans_queued: 0, spans_sent: 0, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 0, requests_failed: 0, metric_exports_ok: 2, metric_exports_failed: 1, queue_depth: 0, last_error: "collector answe
+      left: "collector answered HTTP 503"
+     right: ""
+thread 'qual_px_139_a_run_cancelled_while_suspended_exports_the_record_of_its_end' panicked at services/modbit-core/tests/px_139_otel.rs:2218:5:
+    assertion `left == right` failed
+      left: 4410
+     right: 2211
+thread 'qual_px_139_a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on' panicked at services/modbit-core/tests/px_139_otel.rs:1155:9:
+    `telemetry` was never DEGRADED: Some(ComponentHealthView { name: "telemetry", state: "UNKNOWN", detail: "nothing exported yet", observed_at_ms: 1797425390442, age_ms: 111, observed_this_run: true })
+thread 'qual_px_139_another_tenants_imported_run_is_not_exported' panicked at services/modbit-core/tests/px_139_otel.rs:2131:5:
+    another tenant's run was exported
+thread 'qual_px_139_a_run_cut_off_by_a_kill_and_then_cancelled_is_in_the_metrics' panicked at services/modbit-core/tests/px_139_otel.rs:355:5:
+    timed out waiting for the metric to equal the record
+thread 'qual_px_139_an_invoice_lowers_the_cost_metric_also_across_a_restart' panicked at services/modbit-core/tests/px_139_otel.rs:355:5:
+    timed out waiting for the correction, below zero
+thread 'qual_px_139_only_the_devices_proxy_carries_telemetry' panicked at services/modbit-core/tests/px_139_otel.rs:355:5:
+    timed out waiting for metrics at the collector itself
+thread 'qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves' panicked at services/modbit-core/tests/px_139_otel.rs:355:5:
+    timed out waiting for metrics
+thread 'qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves' panicked at services/modbit-core/tests/px_139_otel.rs:355:5:
+    timed out waiting for metrics
+
+The two off-period tests stopped there at their first wait (the task gauge counted the period's tasks). With that check
+moved after the one for the runs themselves, the same old Core binary:
+test qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves ... FAILED
+test qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves ... FAILED
+thread 'qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves' (17908949) panicked at services/modbit-core/tests/px_139_otel.rs:1919:13:
+a run that ended while export was off left the Core
+thread 'qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves' (17908950) panicked at services/modbit-core/tests/px_139_otel.rs:1919:13:
+a run that ended while export was off left the Core
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 21 filtered out; finished in 6.37s

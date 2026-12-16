@@ -381,7 +381,7 @@ pub async fn run_as(
     crate::process_services::spawn(Arc::clone(&core));
     // REQ-PX-139: component health, persisted; and the OpenTelemetry export
     // when (and only when) the Core is configured to export.
-    crate::telemetry::spawn(Arc::clone(&core));
+    crate::telemetry::spawn(Arc::clone(&core)).await;
     // PX-189: the Skill Lab's traces, when (and only when) a lab is given.
     crate::skills::spawn_trace_producer(Arc::clone(&core));
     // PX-111: the indexes of the workspaces unfinished tasks work in open from
