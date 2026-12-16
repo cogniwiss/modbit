@@ -2,13 +2,13 @@
   "product": "Modbit",
   "edition": "V3.3 EPR v1.1",
   "authority_date": "2026-09-05",
-  "generated_on": "2026-12-16",
+  "generated_on": "2026-12-17",
   "hash_algorithm": "sha256",
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2667,
-    "docs_bytes": 2516797
+    "root_and_tooling": 2682,
+    "docs_bytes": 2522772
   },
   "sections": [
     {
@@ -230,8 +230,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Terminal, Execution Router, and Sandbox Architecture",
-      "bytes": 31201,
-      "sha256": "d293f396172ff507ed49f48f1bb963891e9f8da91b83541e192196afb1fffc47"
+      "bytes": 32872,
+      "sha256": "c42c38783adb46671bf7c0a3d3d078b39b4f58a31fe524308f72547f36e673d2"
     },
     {
       "path": "docs/22_BROWSER_AND_COMPUTER_USE.md",
@@ -239,8 +239,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Browser and Computer-Use Architecture",
-      "bytes": 31715,
-      "sha256": "0a846ff68035d09959118091e559439cd5d0f893e9d005e4d52b2ce495baebf7"
+      "bytes": 34654,
+      "sha256": "56f890702cbab120a8c16235193e7f7ef524a9726659a27fc1f84581388fe595"
     },
     {
       "path": "docs/23_SECURITY_POLICY_EFFECT_LEDGER.md",
@@ -509,8 +509,8 @@
       "section": "verification",
       "section_title": "Verification and testing",
       "title": "Security Threat Model and Verification",
-      "bytes": 9609,
-      "sha256": "9b73b5e7c81d198d6f4155d36b49d428a7395c3d442a31d278921f0368521e7c"
+      "bytes": 10974,
+      "sha256": "c7af6a934f1b1eb1763dbcd38d89cdb37a353e383417d55049a9b1db54781d4a"
     },
     {
       "path": "docs/53_PERFORMANCE_AND_BENCHMARK_PLAN.md",
@@ -2555,8 +2555,8 @@
     },
     {
       "path": "evidence/m10/PX-048/TASK_CARD.md",
-      "bytes": 8096,
-      "sha256": "b0a3d104586a65d869cb9f6261af2c39f7301f17dcf5ae6d531716087f38b9a1"
+      "bytes": 18133,
+      "sha256": "912a7e84eca5c3add8a96fe346b94c52788fd406c265ccbf7b190206951d41d9"
     },
     {
       "path": "evidence/m10/PX-048/read-leaves-index/mutations.log",
@@ -2567,6 +2567,31 @@
       "path": "evidence/m10/PX-048/read-leaves-index/tests.log",
       "bytes": 9245,
       "sha256": "7194390f084f1ceb65083e85676f7b357ac7b6ee6104417598632bc42a799b62"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/desktop-e2e.log",
+      "bytes": 12772,
+      "sha256": "d7fd8130ee4de9844f43784bb4d1af711e8a23d97d93fdc6b4c901f87a77c477"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/mutations.log",
+      "bytes": 21697,
+      "sha256": "614424b0bc15529ed6f7d66e5312de8478cb695cd630b4686a0af4db80b7e2bd"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/packaged.log",
+      "bytes": 10101,
+      "sha256": "eaaeec91cfe284e025dbae10389a34005f0a430b3168207921b458f6ea668507"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/review-fixes.log",
+      "bytes": 17082,
+      "sha256": "83b6eb0080c68811c85eb98624f38fc3fb8392ee8c5baf5adb004cf3d9ade9e6"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/tests.log",
+      "bytes": 1068,
+      "sha256": "aed73af18ffe35870e11169491b81cc0da3e9cf9a5b3ce019ab29e18ef9b37e2"
     },
     {
       "path": "evidence/m10/PX-049/TASK_CARD.md",
@@ -2932,6 +2957,56 @@
       "path": "evidence/m10/PX-071/tests.log",
       "bytes": 1630,
       "sha256": "1d569d7766f2993dd811ebf61c7f59271b599cfc27e69844648906cf280d404e"
+    },
+    {
+      "path": "evidence/m10/PX-073/TASK_CARD.md",
+      "bytes": 10365,
+      "sha256": "0138d673bbada02bc635a0be3fef0150c127cdbd6dc49cefe57c3b40fa93c76c"
+    },
+    {
+      "path": "evidence/m10/PX-073/browser-e2e-final-2026-12-16.txt",
+      "bytes": 4168,
+      "sha256": "fffe9906a104e8678de839b6ccc05b3ee4cd334e7356373f43015ba333d97d42"
+    },
+    {
+      "path": "evidence/m10/PX-073/mutation-check-2026-12-16.txt",
+      "bytes": 5472,
+      "sha256": "ffcbc85260a78fc4c54aaedb201498af5f4855638e2b99b87cd53f2432ff3f1c"
+    },
+    {
+      "path": "evidence/m10/PX-073/neighbours-e2e-2026-12-16.txt",
+      "bytes": 5237,
+      "sha256": "4b6f18eafeb3130b8fe965c89cb0c4382995f494f7f722b75682ed5bd6a68f33"
+    },
+    {
+      "path": "evidence/m10/PX-073/packaged-e2e-2026-12-16.txt",
+      "bytes": 3266,
+      "sha256": "52d6bd7b95082a922094a548dc445c699620dfbed577608e833acd9c9dcb523b"
+    },
+    {
+      "path": "evidence/m10/PX-073/red-boundary-2026-12-16.txt",
+      "bytes": 16823,
+      "sha256": "0fca9fce1bc1877b06db6c32ae7021c24f7aa2bc6e265e475c9f16a41ab7c98e"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-e2e-2026-12-16.txt",
+      "bytes": 7551,
+      "sha256": "03c79970cecab250aaf7b6ad5e9012fe347cfc6bfe869833350c6a9d7a631a2b"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-mutation-check-2026-12-16.txt",
+      "bytes": 3889,
+      "sha256": "d5fc69eaa96428775a485c78127ae1dcfad783d5e027f4e3d9ef4f371cbaa829"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-packaged-e2e-2026-12-16.txt",
+      "bytes": 11993,
+      "sha256": "adf30e412d6849257386e58a0100f8c569f92cccbea3a27a4270b040cd980192"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-red-2026-12-16.txt",
+      "bytes": 12072,
+      "sha256": "b01dc3a2baf425635f8cc52d3d686a9681f3aea06720b738ff06db383aaf3360"
     },
     {
       "path": "evidence/m10/PX-074/TASK_CARD.md",
@@ -14196,12 +14271,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 50167,
-      "sha256": "2e113a9b27fc60d7ef51a44e8828277a221958e44d446e26f9bf708db5b3f858"
+      "sha256": "448a18ecd60dcf7c33a649438abb299ee6a4b24da4a886393e01975314e57383"
     },
     {
       "path": "graph/project-graph.json",
       "bytes": 2808915,
-      "sha256": "49475d4106dc81eae6d6dab88c4c3abec3273aa2a9bea4f61b847755d4572b46"
+      "sha256": "42499a6482f546d29d0c476d9d89230a73901bfedf2cb668eda77f81c92cf840"
     },
     {
       "path": "tools/build_graph.py",
