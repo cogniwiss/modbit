@@ -275,3 +275,57 @@ on this source.
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:2718:5: | assertion `left == right` failed
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 7.22s
+
+Round 5, for the two findings before CI (subagent spans; the fault test under load). All killed. N12b and R4 are the
+two ways a run could wait for the exporter: the store's lock held during the send, and a run end that waits for it. Each
+is bounded by the request timeout, which is 2 s in the first test and an hour in the second. While the collector hangs,
+batches given up on empty the queue, so some runs do not wait under R4; the second test does not depend on that.
+All of round 5 was run again on the committed files of 4aeecd19 and these are its outputs: the first outputs kept here came
+from earlier drafts of the test file (other line numbers, and a bound of 300 s where the committed one is 600 s). Every
+mutation was killed then too. px_139_otel.rs has SHA-256 7816f3d9e74bdbf736af1e97a6c207c681756932a86e07d2b161d94f78fe1dfc.
+In the same run, with nothing changed, last_envelope, brought_back, hung_refusing and send_never passed (12, 5, 34 and 4 s).
+
+## R1 the first envelope is kept, later ones are ignored
+   test filter: last_envelope
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1769:9: | assertion `left == right` failed: parked, then cancelled: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("CANCELLED"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 10.34s
+## R2 a child that ran again after its envelope is still closed by it
+   test filter: brought_back
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1887:5: | assertion `left == right` failed: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("OPEN"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.55s
+## R3 what is recorded after a run's terminal event prolongs the run
+   test filter: last_envelope
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1780:13: | parked, resumed and completed: the child's run is not within its subagent span: Object {
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 8.26s
+## N12 again: the scanner holds the store's lock for 2 s for every ended run
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a hung collector holds the store: [1.99, 1.95, 1.95, 1.95, 1.95] against [0.19, 0.11, 0.16, 0.18, 0.16] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 15.77s
+## N12b the store's lock is held during the send: until the spans are settled, one request timeout at most
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a hung collector holds the store: [1.95, 1.95, 1.95, 1.97, 1.96] against [0.00, 0.15, 0.15, 0.00, 0.14] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 15.57s
+## N12b the store's lock is held during the send: until the spans are settled, one request timeout at most
+   test filter: send_never
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1001:10: | a run or the store waits for the exporter: Elapsed(())
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 602.54s
+## R4 a run end waits for the exporter: until its spans are settled, one request timeout at most
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a hung collector delays every run: [3.01, 2.54, 2.50, 2.58, 2.54] against [0.98, 0.49, 0.44, 0.63, 0.50] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 15.90s
+## R4 a run end waits for the exporter: until its spans are settled, one request timeout at most
+   test filter: send_never
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:369:5: | TaskStatus { state: "ReadyForReview", wait_reason: "", run_state: "Completed", loop_alive: true, last_offset: 75, attention_reason: "", failure_class: "", failure_code: "", retryable: false, user_action: "", recovery_path: "", evidence_refs: [], diagnostic_fea
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 121.69s

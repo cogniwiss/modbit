@@ -65,6 +65,14 @@ fn export_interval() -> Duration {
         .map_or(Duration::from_secs(5), Duration::from_millis)
 }
 
+/// How long one request may take, when it is not the exporter's own bound: a
+/// test keeps one in flight for longer than everything it looks at.
+fn request_timeout() -> Option<Duration> {
+    let ms = std::env::var("MODBIT_OTLP_TIMEOUT_MS").ok()?;
+    let ms = ms.parse::<u64>().ok().filter(|v| *v >= 50)?;
+    Some(Duration::from_millis(ms))
+}
+
 /// The host, and the scheme, host and port, of an endpoint. One that carries
 /// a credential (userinfo) or a query is refused: a credential comes from the
 /// broker, under a header.
@@ -530,6 +538,8 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
     let mut model_open: Option<(Open, u64)> = None;
     let mut model_index: HashMap<String, usize> = HashMap::new();
     let mut subagent_open: HashMap<String, Open> = HashMap::new();
+    // The last envelope of each child, with its offset and time.
+    let mut subagent_result: HashMap<String, (u64, i64, &serde_json::Value)> = HashMap::new();
     // The window of log offsets each turn spans, so a record written inside
     // a turn without a turn lineage (a subagent's admission) is attributed
     // to the turn it happened in.
@@ -562,7 +572,11 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
         let env = &e.envelope;
         let at = env.occurred_at.0;
         run_start = run_start.min(at);
-        run_end = run_end.max(at);
+        // A run ends with its terminal event; what is recorded on it after
+        // that (its capacity ticket going back) is not part of its time.
+        if !terminal {
+            run_end = run_end.max(at);
+        }
         let turn_s = env.turn_id.map(|t| t.to_string()).unwrap_or_else(|| {
             windows
                 .iter()
@@ -756,33 +770,10 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
                 );
             }
             "SubagentResultRecorded" => {
+                // Not the end yet: a child that stopped short can be brought
+                // back or cancelled, and one that ended can be sent back.
                 let child = text(&p["child_task_id"]).to_owned();
-                if let Some(mut o) = subagent_open.remove(&child) {
-                    let status = text(&p["status"]).to_owned();
-                    o.attrs
-                        .push(("modbit.subagent.status".into(), Attr::from(status.clone())));
-                    // The child's rolled-up cost, from the accounting record
-                    // its parent's own record sums: the envelope carries it
-                    // (REQ-PX-220); a log written before it did is derived.
-                    let cost = p["outcome"]["subtree_minor"].as_u64().or_else(|| {
-                        let cid = TaskId::parse(&child).ok()?;
-                        crate::accounting::derive(store, core.tenant_id, cid, None)
-                            .map(|r| r.cost.subtree_minor)
-                    });
-                    if let Some(m) = cost {
-                        o.attrs.push(("modbit.cost.minor".into(), Attr::from(m)));
-                    }
-                    spans.push(Span {
-                        trace_id: facts.trace,
-                        span_id: o.id,
-                        parent_span_id: Some(o.parent),
-                        name: "modbit.subagent".into(),
-                        start_ns: ns(o.start_ms),
-                        end_ns: ns(at),
-                        attrs: o.attrs,
-                        ok: status == "COMPLETED",
-                    });
-                }
+                subagent_result.insert(child, (e.offset, at, p));
             }
             "CompactionStarted" => {
                 compactions.insert(
@@ -943,7 +934,7 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
             _ => {}
         }
     }
-    // A turn, tool call, model request or subagent still open when the run
+    // A turn, tool call, model request or child still open when the run
     // ended (a kill, a cancel) is closed at the run's last event and marked:
     // what hangs off it — a child's run — keeps a parent that exists.
     if let Some((o, started)) = model_open {
@@ -968,10 +959,42 @@ fn spans_of_run(core: &Core, store: &EventStore, task: TaskId, run: RunId) -> (V
             .push(("modbit.tool.outcome".into(), Attr::from("OPEN")));
         spans.push(o.close(facts.trace, "modbit.tool_call", ns(run_end), false));
     }
-    for (_, mut o) in subagent_open {
-        o.attrs
-            .push(("modbit.subagent.status".into(), Attr::from("OPEN")));
-        spans.push(o.close(facts.trace, "modbit.subagent", ns(run_end), false));
+    // A child ended with its last envelope, unless it ran again after that and
+    // this run was over first: then it has no result yet.
+    for (child, mut o) in subagent_open {
+        let cid = TaskId::parse(&child).ok();
+        let ran_after = |offset: u64| {
+            all.iter().any(|e| {
+                (offset..=last).contains(&e.offset)
+                    && e.envelope.task_id == cid
+                    && matches!(
+                        e.envelope.event_type.as_str(),
+                        "RunCreated" | "RunStarted" | "RunResumed"
+                    )
+            })
+        };
+        let result = subagent_result
+            .remove(&child)
+            .filter(|(offset, ..)| !ran_after(*offset));
+        let (status, end) = result.map_or(("OPEN", run_end), |(_, at, p)| (text(&p["status"]), at));
+        o.attrs.push((
+            "modbit.subagent.status".into(),
+            Attr::from(status.to_owned()),
+        ));
+        if let Some((_, _, p)) = result {
+            // The child's rolled-up cost, from the accounting record its
+            // parent's own record sums: the envelope carries it (REQ-PX-220);
+            // a log written before it did is derived.
+            let cost = p["outcome"]["subtree_minor"].as_u64().or_else(|| {
+                crate::accounting::derive(store, core.tenant_id, cid?, None)
+                    .map(|r| r.cost.subtree_minor)
+            });
+            if let Some(m) = cost {
+                o.attrs.push(("modbit.cost.minor".into(), Attr::from(m)));
+            }
+        }
+        let ok = status == "COMPLETED";
+        spans.push(o.close(facts.trace, "modbit.subagent", ns(end), ok));
     }
     // The run span always leaves; what a runaway run has beyond the bound is
     // cut before it, and counted.
@@ -1278,6 +1301,9 @@ pub(crate) async fn spawn(core: Arc<Core>) {
     let interval = export_interval();
     let mut cfg = OtlpConfig::new(export.endpoint.clone());
     cfg.interval = interval;
+    if let Some(timeout) = request_timeout() {
+        cfg.request_timeout = timeout;
+    }
     cfg.resource = vec![(
         "modbit.core.boot_generation".into(),
         Attr::from(core.recovery().boot_generation),

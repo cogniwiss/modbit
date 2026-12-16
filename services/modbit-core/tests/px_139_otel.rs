@@ -39,9 +39,11 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 const OK: u8 = 0;
 const HANG: u8 = 1;
 const RESET: u8 = 2;
+/// Takes the metrics and never answers spans.
+const HANG_TRACES: u8 = 3;
 
 /// An in-process socket that takes requests and does what it is told with
-/// them: hang, close the connection, or answer 200 (PX-139 fault legs).
+/// them: never answer, close the connection, or answer 200 (PX-139 fault legs).
 struct Collector {
     base: String,
     seen: Arc<Mutex<Vec<String>>>,
@@ -97,9 +99,11 @@ impl Collector {
                         .and_then(|l| l.split_whitespace().nth(1))
                         .unwrap_or_default()
                         .to_owned();
+                    let traces = path == "/v1/traces";
                     seen.lock().unwrap().push(path);
                     match mode.load(Ordering::SeqCst) {
-                        HANG => tokio::time::sleep(Duration::from_secs(120)).await,
+                        HANG => std::future::pending().await,
+                        HANG_TRACES if traces => std::future::pending().await,
                         RESET => {}
                         _ => {
                             let _ = sock
@@ -366,39 +370,41 @@ async fn quick_task(c: &mut Client, session: &Id, g: Option<u64>, root: &str, n:
     (task, at.elapsed().as_secs_f64())
 }
 
-/// Less than the exporter's request timeout (2 s): a run that waited for one
-/// export is over it.
+/// Less than the exporter's request timeout (2 s): what waited for one export
+/// is over it.
 const DELAY_SECS: f64 = 1.5;
 
-/// The fastest of three quick tasks. The machine can slow one of them; an
-/// exporter that holds runs up slows all three.
-async fn fastest_of_three(c: &mut Client, session: &Id, g: Option<u64>, root: &str, n: u8) -> f64 {
-    let mut best = f64::MAX;
-    for i in 0..3 {
-        best = best.min(quick_task(c, session, g, root, n + 2 * i).await.1);
-    }
-    best
-}
-
 /// Asks the Core for something that needs its store, over and over, and
-/// keeps how long the slowest answers took: whoever holds the store's lock
+/// keeps how long the slowest answer took: whoever holds the store's lock
 /// holds up every task.
 struct StoreProbe {
-    slow: Arc<Mutex<Vec<Duration>>>,
-    asked: Arc<std::sync::atomic::AtomicU64>,
+    seen: Arc<Mutex<Probed>>,
     task: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Probed {
+    asked: u64,
+    answered: u64,
+    slowest: f64,
+}
+
+impl Drop for StoreProbe {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
 }
 
 impl StoreProbe {
     async fn start(core: &CoreProcess) -> Self {
-        let slow: Arc<Mutex<Vec<Duration>>> = Arc::default();
-        let asked = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let (slow2, asked2) = (Arc::clone(&slow), Arc::clone(&asked));
+        let seen: Arc<Mutex<Probed>> = Arc::default();
+        let seen2 = Arc::clone(&seen);
         let mut c = core.client().await;
         let task = tokio::spawn(async move {
             loop {
                 let at = Instant::now();
-                let _ = c
+                seen2.lock().unwrap().asked += 1;
+                let answer = c
                     .command(envelope(
                         rand_id(),
                         "GetTaskStatus",
@@ -408,27 +414,126 @@ impl StoreProbe {
                         .encode_to_vec(),
                     ))
                     .await;
-                asked2.fetch_add(1, Ordering::SeqCst);
-                if at.elapsed().as_secs_f64() >= DELAY_SECS {
-                    slow2.lock().unwrap().push(at.elapsed());
+                // The store was asked: there is no such task.
+                assert!(
+                    matches!(
+                        answer,
+                        Err(modbit_protocol::client::ClientError::Rejected { .. })
+                    ),
+                    "{answer:?}"
+                );
+                {
+                    let mut seen = seen2.lock().unwrap();
+                    seen.answered += 1;
+                    seen.slowest = seen.slowest.max(at.elapsed().as_secs_f64());
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         });
-        Self { slow, asked, task }
+        Self { seen, task }
     }
 
-    /// Over several runs, the store answered within [`DELAY_SECS`] but for
-    /// at most one time (a loaded machine stalls once; an exporter that
-    /// holds the lock does it for every run).
-    async fn assert_never_held(self, with: &str) {
-        self.task.abort();
-        assert!(
-            self.asked.load(Ordering::SeqCst) > 20,
-            "the probe never ran"
+    /// Once a question asked from now on has its answer: the slowest answer
+    /// since the last time this was called.
+    async fn slowest(&self, with: &str) -> f64 {
+        let next = self.seen.lock().unwrap().asked + 1;
+        eventually(120, &format!("an answer from the store {with}"), || {
+            self.seen.lock().unwrap().answered >= next
+        })
+        .await;
+        std::mem::take(&mut self.seen.lock().unwrap().slowest)
+    }
+}
+
+/// A Core in the middle of a session.
+struct Busy {
+    /// Before the Core, so that it has stopped asking when that goes.
+    probe: StoreProbe,
+    core: CoreProcess,
+    c: Client,
+    session: Id,
+    g: Option<u64>,
+    root: String,
+    _keep: (tempfile::TempDir, tempfile::TempDir),
+}
+
+impl Busy {
+    async fn start(model: &str, extra: &[(&str, &str)], n: u8) -> Self {
+        let (repo, root) = plain_repo(&[("notes.md", "notes\n")]);
+        let dir = tempfile::tempdir().unwrap();
+        let core = spawn(dir.path(), model, extra);
+        let mut c = core.client().await;
+        let (session, g) = session_with_lease(&mut c, n).await;
+        Self {
+            probe: StoreProbe::start(&core).await,
+            core,
+            c,
+            session,
+            g,
+            root,
+            _keep: (dir, repo),
+        }
+    }
+
+    /// How long a quick task took. It ended as it should.
+    async fn run(&mut self, n: u8) -> f64 {
+        let (task, secs) = quick_task(&mut self.c, &self.session, self.g, &self.root, n).await;
+        let st = wait_task(&mut self.c, &task, 1).await;
+        assert_eq!(st.state, "ReadyForReview", "{st:?}");
+        secs
+    }
+
+    async fn export(&self) -> modbit_protocol::v1::TelemetryExportView {
+        health(&self.core).await.export.unwrap()
+    }
+
+    /// Wait until more spans were queued than `before`: the run that ended
+    /// has reached the exporter.
+    async fn queued_more_than(&self, before: u64) {
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            let e = self.export().await;
+            if e.spans_queued > before {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no span was queued: {e:?}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+}
+
+/// Runs the same tasks at the same time on `exporting` and on `control`,
+/// which does not export, and compares how long the runs took and how long
+/// the store kept its caller waiting. Whatever slows the machine slows both.
+/// An exporter that holds things up does it to every run, so every run on
+/// `exporting` is then slower than the slowest on `control`, by about a
+/// request timeout; a busy machine does that to one side only by chance, at
+/// most once in 252 times (five of ten, in one order out of 10!/(5! 5!)).
+async fn assert_holds_nothing_up(exporting: &mut Busy, control: &mut Busy, n: u8, with: &str) {
+    let mut runs = (Vec::new(), Vec::new());
+    let mut store = (Vec::new(), Vec::new());
+    exporting.probe.slowest(with).await;
+    control.probe.slowest("of the control").await;
+    for i in 0..5 {
+        let queued = exporting.export().await.spans_queued;
+        let (e, c) = tokio::join!(exporting.run(n + 2 * i), control.run(n + 2 * i));
+        runs.0.push(e);
+        runs.1.push(c);
+        exporting.queued_more_than(queued).await;
+        let (e, c) = tokio::join!(
+            exporting.probe.slowest(with),
+            control.probe.slowest("of the control")
         );
-        let slow = self.slow.lock().unwrap().clone();
-        assert!(slow.len() <= 1, "{with} holds the store: {slow:?}");
+        store.0.push(e);
+        store.1.push(c);
+    }
+    for (what, (with_export, without)) in [("delays every run", runs), ("holds the store", store)] {
+        let fastest = with_export.iter().copied().fold(f64::MAX, f64::min);
+        let slowest = without.iter().copied().fold(0.0, f64::max);
+        assert!(
+            fastest < slowest + DELAY_SECS,
+            "{with} {what}: {with_export:.2?} against {without:.2?} without export (s)"
+        );
     }
 }
 
@@ -888,49 +993,84 @@ async fn qual_px_139_with_export_off_nothing_is_sent() {
     drop(repo);
 }
 
+/// The result of `work`, which has far more time here than it needs and far
+/// less than the send it must not wait for.
+async fn within_the_send<T>(work: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(600), work)
+        .await
+        .expect("a run or the store waits for the exporter")
+}
+
+/// With a request to the collector in flight from the first run's spans on,
+/// and never answered, runs end and the store answers. The order says it, not
+/// a clock: the request outlives the test, so a run or a store that waited for
+/// the exporter, here or at any run, would never be done.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_139_runs_end_and_the_store_answers_while_a_send_never_does() {
+    let (base, _seen) = scripted_model(vec![plan(), complete()], vec![]).await;
+    let collector = Collector::start(HANG_TRACES).await;
+    let traces = || {
+        let seen = collector.requests();
+        seen.iter().filter(|p| *p == "/v1/traces").count()
+    };
+    let mut extra = otlp_env(&collector.base);
+    extra.push(("MODBIT_OTLP_TIMEOUT_MS", "3600000"));
+    let mut busy = Busy::start(&base, &extra, 0x53).await;
+    within_the_send(busy.run(0x54)).await;
+    eventually(120, "the first run's spans at the collector", || {
+        traces() == 1
+    })
+    .await;
+    let more = async {
+        for i in 0..3 {
+            let queued = busy.export().await.spans_queued;
+            busy.run(0x56 + 2 * i).await;
+            busy.queued_more_than(queued).await;
+            busy.probe.slowest("with a send in flight").await;
+        }
+    };
+    within_the_send(more).await;
+    // The same request is in flight still: not given up, not repeated.
+    let e = busy.export().await;
+    assert_eq!(
+        (traces(), e.requests_failed, e.spans_sent, e.spans_lost),
+        (1, 0, 0, 0),
+        "{e:?}"
+    );
+    assert_eq!(e.queue_depth, e.spans_queued, "{e:?}");
+}
+
 /// A collector that hangs, refuses or disappears mid-run never delays or
 /// fails the task, and the loss is counted, not hidden.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted()
  {
-    let (repo, root) = plain_repo(&[("notes.md", "notes\n")]);
-    // Baseline: the same task with no export at all.
-    let (base, _seen) = scripted_model(vec![plan(), complete()], vec![]).await;
-    let (baseline, fastest) = {
-        let dir = tempfile::tempdir().unwrap();
-        let core = spawn(dir.path(), &base, &[]);
-        let mut c = core.client().await;
-        let (session, g) = session_with_lease(&mut c, 0x51).await;
-        let (_, secs) = quick_task(&mut c, &session, g, &root, 0x52).await;
-        (
-            secs,
-            fastest_of_three(&mut c, &session, g, &root, 0x20).await,
-        )
-    };
+    // One model for all; the task that is told to wait is answered when
+    // `gate` is there.
+    let gates = tempfile::tempdir().unwrap();
+    let gate = gates.path().join("gate");
+    let gate2 = gate.clone();
+    let reply: Reply = Arc::new(move |body, results| {
+        if results == 0 {
+            return plan();
+        }
+        let mut done = complete();
+        if body["messages"].to_string().contains("Task goal: wait") {
+            done["wait_file"] = json!(gate2);
+        }
+        done
+    });
+    let (base, seen) = scripted_model_fn(reply).await;
+    let mut control = Busy::start(&base, &[], 0x51).await;
 
     // A collector that accepts and never answers.
     let hung = Collector::start(HANG).await;
-    let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &base, &otlp_env(&hung.base));
-    let mut c = core.client().await;
-    let (session, g) = session_with_lease(&mut c, 0x53).await;
-    let probe = StoreProbe::start(&core).await;
-    let (t1, hung_secs) = quick_task(&mut c, &session, g, &root, 0x54).await;
-    let st = wait_task(&mut c, &t1, 30).await;
-    assert_eq!(st.state, "ReadyForReview", "{st:?}");
-    assert!(
-        hung_secs <= baseline + 4.0,
-        "a hung collector delayed the run: {hung_secs:.2}s against {baseline:.2}s"
-    );
-    let hung_fastest = fastest_of_three(&mut c, &session, g, &root, 0x20).await;
-    assert!(
-        hung_fastest <= fastest + DELAY_SECS,
-        "a hung collector delays every run: {hung_fastest:.2}s against {fastest:.2}s"
-    );
+    let mut busy = Busy::start(&base, &otlp_env(&hung.base), 0x53).await;
+    assert_holds_nothing_up(&mut busy, &mut control, 0x10, "a hung collector").await;
     // ... and it is counted.
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let hung_stats = loop {
-        let e = health(&core).await.export.unwrap();
+        let e = busy.export().await;
         if e.requests_failed >= 3 && e.spans_lost > 0 {
             break e;
         }
@@ -950,7 +1090,7 @@ async fn qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing
             + hung_stats.queue_depth,
         "every span is sent, lost, dropped or still queued: {hung_stats:?}"
     );
-    let comp = health(&core).await;
+    let comp = health(&busy.core).await;
     let telemetry = comp
         .components
         .iter()
@@ -959,21 +1099,11 @@ async fn qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing
     assert_ne!(telemetry.state, "OK", "{telemetry:?}");
     // The same collector now closes every connection without an answer.
     hung.set_mode(RESET);
-    let failed_before = hung_stats.requests_failed;
-    let (_, reset_secs) = quick_task(&mut c, &session, g, &root, 0x5A).await;
-    assert!(
-        reset_secs <= baseline + 4.0,
-        "a refusing collector delayed the run: {reset_secs:.2}s against {baseline:.2}s"
-    );
-    let reset_fastest = fastest_of_three(&mut c, &session, g, &root, 0x28).await;
-    assert!(
-        reset_fastest <= fastest + DELAY_SECS,
-        "a refusing collector delays every run: {reset_fastest:.2}s against {fastest:.2}s"
-    );
-    let deadline = Instant::now() + Duration::from_secs(90);
+    assert_holds_nothing_up(&mut busy, &mut control, 0x20, "a refusing collector").await;
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        let e = health(&core).await.export.unwrap();
-        if e.requests_failed > failed_before && e.spans_lost > hung_stats.spans_lost {
+        let e = busy.export().await;
+        if e.requests_failed > hung_stats.requests_failed && e.spans_lost > hung_stats.spans_lost {
             break;
         }
         assert!(
@@ -982,66 +1112,46 @@ async fn qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing
         );
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    probe
-        .assert_never_held("a hung, then refusing collector")
-        .await;
-    drop(core);
+    drop(busy);
 
     // A collector that is up, then killed in the middle of the next run.
     let live = CollectorProcess::start();
-    let slow: Reply = Arc::new(move |_body, results| match results {
-        0 => plan(),
-        // The model is slow here, which is when the collector dies.
-        _ => {
-            json!({"delay_ms": 2500, "calls": [{"name": "task.complete", "args": {"summary": "done", "self_review": {"findings": []}}}]})
-        }
-    });
-    let (slow_base, _s) = scripted_model_fn(slow).await;
-    let dir2 = tempfile::tempdir().unwrap();
-    let core2 = spawn(dir2.path(), &slow_base, &otlp_env(&live.base));
-    let mut c2 = core2.client().await;
-    let (session2, g2) = session_with_lease(&mut c2, 0x55).await;
-    let (_t_ok, _) = quick_task(&mut c2, &session2, g2, &root, 0x56).await;
-    eventually(30, "the first run's spans at the live collector", || {
+    let mut busy = Busy::start(&base, &otlp_env(&live.base), 0x55).await;
+    busy.run(0x56).await;
+    eventually(60, "the first run's spans at the live collector", || {
         live.spans().iter().any(|s| s["name"] == "modbit.run")
     })
     .await;
-    let sent_before = health(&core2).await.export.unwrap().spans_sent;
+    let sent_before = busy.export().await.spans_sent;
     assert!(sent_before > 0);
-    // A second run; the collector disappears while it is mid-flight.
+    // A second run; the collector disappears while it waits for its model.
     let t2 = create_task(
-        &mut c2,
-        &session2,
-        g2,
-        &root,
+        &mut busy.c,
+        &busy.session,
+        busy.g,
+        &busy.root,
         0x58,
         "local_trusted",
-        "again",
+        "wait",
     )
     .await;
-    let probe = StoreProbe::start(&core2).await;
-    let started = Instant::now();
-    start_task(&mut c2, &t2, g2, 0x59, "gpt-5-mini").await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    start_task(&mut busy.c, &t2, busy.g, 0x59, "gpt-5-mini").await;
+    eventually(120, "the run mid-flight", || {
+        seen.lock().unwrap().iter().any(|b| {
+            let messages = b["messages"].to_string();
+            messages.contains("Task goal: wait") && messages.contains("\"tool\"")
+        })
+    })
+    .await;
     live.kill();
-    let st = wait_task(&mut c2, &t2, 60).await;
+    std::fs::write(&gate, "").unwrap();
+    let st = wait_task(&mut busy.c, &t2, 120).await;
     assert!(!st.loop_alive, "{st:?}");
     assert_eq!(st.state, "ReadyForReview", "{st:?}");
-    assert!(
-        started.elapsed().as_secs_f64() < 2.5 + baseline + 6.0,
-        "the run was held up: {:?}",
-        started.elapsed()
-    );
-    // Runs against the dead collector: the model's own 2.5 s and no more.
-    let dead_fastest = fastest_of_three(&mut c2, &session2, g2, &root, 0x20).await;
-    assert!(
-        dead_fastest <= 2.5 + fastest + DELAY_SECS,
-        "a dead collector delays every run: {dead_fastest:.2}s against 2.5 + {fastest:.2}s"
-    );
-    probe.assert_never_held("a dead collector").await;
-    let deadline = Instant::now() + Duration::from_secs(60);
+    assert_holds_nothing_up(&mut busy, &mut control, 0x30, "a dead collector").await;
+    let deadline = Instant::now() + Duration::from_secs(120);
     let after = loop {
-        let e = health(&core2).await.export.unwrap();
+        let e = busy.export().await;
         if e.spans_lost > 0 {
             break e;
         }
@@ -1061,8 +1171,6 @@ async fn qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing
         after.spans_sent + after.spans_lost + after.spans_dropped_overflow + after.queue_depth,
         "{after:?}"
     );
-    hung.set_mode(OK);
-    drop(repo);
 }
 
 /// After a restart the health report is the previous run's last known state
@@ -1512,6 +1620,290 @@ async fn qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_sp
     eventually(60, "the child's run", || runs(2)).await;
     assert_linked(&collector.spans());
     assert_eq!(collector.refused(), Vec::<String>::new());
+    drop(repo);
+}
+
+/// What the parent does with a child that does not simply end once: the tool
+/// calls between its spawn and its completion, and what the child's last
+/// envelope says.
+struct Delegation {
+    what: &'static str,
+    steps: Vec<Value>,
+    status: &'static str,
+    /// The envelopes the parent is given, and the runs of the child.
+    envelopes: &'static [&'static str],
+    child_runs: usize,
+}
+
+fn nanos(span: &Value, key: &str) -> u64 {
+    span[key].as_str().unwrap().parse().unwrap()
+}
+
+/// A child can stop short (parked) or end and be sent back, each time with an
+/// envelope. Its one subagent span is the last of them: its status, its end
+/// and its cost, so the child's runs lie within it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::too_many_lines)]
+async fn qual_px_139_a_subagent_span_is_its_last_envelope_not_an_interim_one() {
+    let step = |name: &str, args: Value| {
+        let mut args = args;
+        args["idempotency_key"] = json!("k1");
+        json!({"calls": [{"name": name, "args": args}]})
+    };
+    let park = || step("agent.park", json!({}));
+    let wait = || step("agent.wait", json!({"timeout_ms": 60000}));
+    let cancel = || step("agent.cancel", json!({"reason": "no longer needed"}));
+    let drop_work = || json!({"calls": [{"name": "git.merge.abort", "args": {"child": "k1", "discard": true, "reason": "integration of the fixture"}}]});
+    for case in [
+        Delegation {
+            what: "parked, then cancelled",
+            steps: vec![park(), wait(), cancel(), wait(), drop_work()],
+            status: "CANCELLED",
+            envelopes: &["PARKED", "CANCELLED"],
+            child_runs: 1,
+        },
+        Delegation {
+            what: "parked, resumed and completed",
+            steps: vec![
+                park(),
+                wait(),
+                step("agent.resume", json!({})),
+                wait(),
+                drop_work(),
+            ],
+            status: "COMPLETED",
+            envelopes: &["PARKED", "COMPLETED"],
+            child_runs: 1,
+        },
+        Delegation {
+            what: "completed, sent back and completed again",
+            steps: vec![
+                wait(),
+                step("agent.steer", json!({"message": "look at it once more"})),
+                wait(),
+                drop_work(),
+            ],
+            status: "COMPLETED",
+            envelopes: &["COMPLETED", "COMPLETED"],
+            child_runs: 2,
+        },
+    ] {
+        let what = case.what;
+        let (repo, root) = plain_repo(&[("notes.md", "notes\n"), ("src/a/.keep", "")]);
+        let gates = tempfile::tempdir().unwrap();
+        let (working, go_on) = (gates.path().join("working"), gates.path().join("go-on"));
+        let parks = case.envelopes[0] == "PARKED";
+        let mut parent = vec![
+            plan_with_merge(),
+            json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": "create src/a/a.txt", "write_scope": ["src/a/"]}}]}),
+        ];
+        parent.extend(case.steps);
+        parent.push(complete());
+        // The child is in its second request when it is asked to park, and
+        // parks at the end of that turn: the request is answered after that.
+        parent[2]["wait_file"] = json!(working);
+        let mut child = child_script("src/a", "a.txt");
+        if parks {
+            child[1]["wait_file"] = json!(go_on);
+        }
+        let reply: Reply = Arc::new(move |body, results| {
+            if !body["messages"]
+                .to_string()
+                .contains("Task goal: create src/a/a.txt")
+            {
+                if results == 3 {
+                    std::fs::write(&go_on, "").unwrap();
+                }
+                return parent.get(results).cloned().unwrap_or_else(complete);
+            }
+            if results == 1 {
+                std::fs::write(&working, "").unwrap();
+            }
+            child.get(results).cloned().unwrap_or_else(complete)
+        });
+        let (base, _seen) = scripted_model_fn(reply).await;
+        let collector = CollectorProcess::start();
+        let dir = tempfile::tempdir().unwrap();
+        let (keys, signed) = priced("registry-px139-envelopes");
+        let mut extra = otlp_env(&collector.base);
+        extra.push(("MODBIT_REGISTRY_KEYS", keys.as_str()));
+        let core = spawn(dir.path(), &base, &extra);
+        let mut c = core.client().await;
+        activate_registry(&mut c, &signed).await;
+        let (session, g) = session_with_lease(&mut c, 0xE1).await;
+        let _approver = spawn_approver(&core, &session, g).await;
+        let goal = "delegate one file";
+        let task = create_task(&mut c, &session, g, &root, 0xE2, "local_trusted", goal).await;
+        start_task_turns(&mut c, &task, g, 0xE3, 40).await;
+        let st = wait_task(&mut c, &task, 180).await;
+        let events = replay(&core, &session).await;
+        let envelopes: Vec<Value> = events
+            .iter()
+            .filter(|e| e["event_type"] == "SubagentResultRecorded")
+            .map(|e| e["payload"]["payload"].clone())
+            .collect();
+        let statuses: Vec<&str> = envelopes
+            .iter()
+            .map(|e| e["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(st.state, "ReadyForReview", "{what}: {st:?} {statuses:?}");
+        assert_eq!(statuses, case.envelopes, "{what}");
+
+        let runs = || {
+            let mut spans = collector.spans();
+            spans.retain(|s| s["name"] == "modbit.run");
+            spans
+        };
+        eventually(60, "every run at the collector", || {
+            runs().len() > case.child_runs
+        })
+        .await;
+        let spans = collector.spans();
+        assert_linked(&spans);
+        let subs: Vec<&Value> = spans
+            .iter()
+            .filter(|s| s["name"] == "modbit.subagent")
+            .collect();
+        assert_eq!(subs.len(), 1, "{what}: {subs:#?}");
+        let sub = subs[0];
+        assert_eq!(
+            attr(sub, "modbit.subagent.status"),
+            Some(json!(case.status)),
+            "{what}: {sub:#?}"
+        );
+        let child_runs: Vec<Value> = runs()
+            .into_iter()
+            .filter(|r| r["parentSpanId"] == sub["spanId"])
+            .collect();
+        assert_eq!(child_runs.len(), case.child_runs, "{what}");
+        for run in &child_runs {
+            assert!(
+                nanos(sub, "startTimeUnixNano") <= nanos(run, "startTimeUnixNano")
+                    && nanos(run, "endTimeUnixNano") <= nanos(sub, "endTimeUnixNano"),
+                "{what}: the child's run is not within its subagent span: {run:#?} {sub:#?}"
+            );
+        }
+        // The cost is the child's record as it ended, which is more than it
+        // had cost at the interim envelope when it went on working after it.
+        let child = attr(sub, "modbit.subagent.task").unwrap();
+        let child_id = Id {
+            value: modbit_domain::TaskId::parse(child.as_str().unwrap())
+                .unwrap()
+                .as_bytes()
+                .to_vec(),
+        };
+        let rec = outcome(&mut c, &child_id).await;
+        let cost = rec["cost"]["subtree_minor"].as_i64().unwrap();
+        assert!(cost > 0, "{what}: {rec:#}");
+        assert_eq!(int(sub, "modbit.cost.minor"), cost, "{what}: {sub:#?}");
+        let interim = envelopes[0]["outcome"]["subtree_minor"].as_i64().unwrap();
+        if case.status == "COMPLETED" {
+            assert!(interim < cost, "{what}: {interim} {cost}");
+        }
+        assert_eq!(collector.refused(), Vec::<String>::new());
+        drop(repo);
+    }
+}
+
+/// A child that was parked and works again when its parent's run ends (the
+/// organization withdraws the model) has no result that stands: its span is
+/// open to the end of that run, not parked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_139_a_child_brought_back_and_still_working_at_its_parents_end_is_open() {
+    let (repo, root) = plain_repo(&[("notes.md", "notes\n"), ("src/a/.keep", "")]);
+    let gates = tempfile::tempdir().unwrap();
+    let gate = |n: &str| gates.path().join(n);
+    let (working, go_on, again) = (gate("working"), gate("go-on"), gate("again"));
+    let (parent_gate, child_gate) = (gate("parent"), gate("child"));
+    let brought_back = again.clone();
+    let (parent_waits, child_waits) = (parent_gate.clone(), child_gate.clone());
+    let reply: Reply = Arc::new(move |body, results| {
+        let step = |name: &str, args: Value| json!({"calls": [{"name": name, "args": args}]});
+        let wait = || {
+            step(
+                "agent.wait",
+                json!({"idempotency_key": "k1", "timeout_ms": 60000}),
+            )
+        };
+        if body["messages"]
+            .to_string()
+            .contains("Task goal: create src/a/a.txt")
+        {
+            // It is asked to park in its second request, parks at the end of
+            // that turn, and makes its third when it has been brought back.
+            let reached = [None, Some(&working), Some(&brought_back)];
+            if let Some(Some(gate)) = reached.get(results) {
+                std::fs::write(gate, "").unwrap();
+            }
+            let mut script = child_script("src/a", "a.txt");
+            script[1]["wait_file"] = json!(go_on);
+            script[2]["wait_file"] = json!(child_waits);
+            return script[results.min(2)].clone();
+        }
+        match results {
+            0 => plan(),
+            1 => {
+                json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": "create src/a/a.txt", "write_scope": ["src/a/"]}}]})
+            }
+            2 => {
+                let mut park = step("agent.park", json!({"idempotency_key": "k1"}));
+                park["wait_file"] = json!(working);
+                park
+            }
+            3 => {
+                std::fs::write(&go_on, "").unwrap();
+                wait()
+            }
+            4 => step("agent.resume", json!({"idempotency_key": "k1"})),
+            _ => {
+                let mut late = step("fs.read", json!({"path": "notes.md"}));
+                late["wait_file"] = json!(parent_waits);
+                late
+            }
+        }
+    });
+    let (base, _seen) = scripted_model_fn(reply).await;
+    let collector = CollectorProcess::start();
+    let dir = tempfile::tempdir().unwrap();
+    let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0xE5).await;
+    let goal = "delegate one file";
+    let task = create_task(&mut c, &session, g, &root, 0xE6, "local_trusted", goal).await;
+    start_task_turns(&mut c, &task, g, 0xE7, 40).await;
+    eventually(60, "the child at work again", || again.exists()).await;
+    std::fs::write(
+        dir.path().join("admin-config.json"),
+        r#"{"models_allow": ["another-model"]}"#,
+    )
+    .unwrap();
+    std::fs::write(&parent_gate, "").unwrap();
+    let run = run_span(&collector, &task).await;
+    let spans = collector.spans();
+    let sub = spans
+        .iter()
+        .find(|s| s["name"] == "modbit.subagent")
+        .expect("the subagent span");
+    assert_eq!(
+        attr(sub, "modbit.subagent.status"),
+        Some(json!("OPEN")),
+        "{sub:#?}"
+    );
+    assert_eq!(sub["endTimeUnixNano"], run["endTimeUnixNano"]);
+    let parked = replay(&core, &session)
+        .await
+        .iter()
+        .filter(|e| e["event_type"] == "SubagentResultRecorded")
+        .map(|e| e["payload"]["payload"]["status"].clone())
+        .next();
+    assert_eq!(parked, Some(json!("PARKED")));
+    std::fs::write(&child_gate, "").unwrap();
+    eventually(60, "both runs at the collector", || {
+        let spans = collector.spans();
+        spans.iter().filter(|s| s["name"] == "modbit.run").count() >= 2
+    })
+    .await;
+    assert_linked(&collector.spans());
     drop(repo);
 }
 

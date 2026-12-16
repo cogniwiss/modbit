@@ -70,6 +70,18 @@ Tests seen failing first: `second-review-tests-on-the-reviewed-source.txt`. Muta
 | 6 | No test had only a subagent or only a review in the off period | Unit test on the real store, both cases, asked for each part of the request. The code was right |
 | 7 | A joined doc line | Wrapped |
 
+## Review before CI (2026-12-16): 2 findings
+
+Reproduced first: `pre-ci-tests-on-the-reviewed-source.txt`. Mutations: round 5. Both were run again on the test file as committed (4aeecd19).
+
+| Was | Now |
+|---|---|
+| A subagent span was closed at the child's first envelope, so a parked child that was then cancelled, or resumed and completed, kept the status, end and cost of the parking | One span, from the last envelope in the parent's run. A child sent back after it completed is the same node with a second run: the span covers both. A child that ran again after its last envelope, and still runs when the parent's run ends, has no result: `OPEN` |
+| A run span ended with whatever was last recorded on the run, the release of its capacity ticket included, so a child's run could end after its subagent span | It ends with the run's terminal event |
+| The collector fault test compared times with fixed margins against a baseline taken earlier, and failed on a starved machine | Two tests. One keeps a single request in flight for longer than the test, so a run or the store that waited for it would never be done. The other runs each task at the same time on a Core that does not export, and fails when every run (or every wait for the store) is slower than the slowest on that Core by 1.5 s |
+
+`MODBIT_OTLP_TIMEOUT_MS` sets the exporter's request timeout, read as `MODBIT_OTLP_INTERVAL_MS` is. Only the first of the two tests uses it; unset, the timeout is 2 s as before.
+
 No new dependency, scheduler, store or policy engine. `tools/architecture-lint/rules.toml` is unchanged.
 
 ## Proof
@@ -82,7 +94,8 @@ Real: `modbit-core` and its socket, SQLite store, child tasks in real worktrees,
 | One trace, parent-child links, each span's cost; parent = own + children; equal to the EPR record | `a_parent_with_two_children_exports_one_trace_with_the_accounting_costs` |
 | Links hold when the parent is cancelled or fails before its child | `a_cancelled_parent_leaves_no_orphan_spans`, `a_child_that_outlives_its_parents_run_still_has_a_parent_span` |
 | Planted secret in the goal, a file body, a tool name, the provider key and the exporter's header; prompt text | the first test |
-| Collector hung, refusing or killed mid-run: no delay or failure, loss counted | `a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted` |
+| Collector hung, refusing or killed mid-run: no delay or failure, loss counted | `a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted`, `runs_end_and_the_store_answers_while_a_send_never_does` |
+| A child parked then cancelled, parked then resumed, or sent back: one span, the last status, end and cost, its runs within it | `a_subagent_span_is_its_last_envelope_not_an_interim_one`, `a_child_brought_back_and_still_working_at_its_parents_end_is_open` |
 | Spans refused in a partial success are counted | `spans_a_collector_rejects_in_a_partial_success_are_counted_lost` |
 | Core `SIGKILL` with undelivered spans | `spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart` |
 | Export off: nothing sent | `with_export_off_nothing_is_sent` |
@@ -105,6 +118,8 @@ Local gates: `local-gates-2026-12-16.txt`.
 - The OpenTelemetry project's collector (`otelcol-contrib` 0.166.0, from a container image already on this machine) was run for the parent with two children only, by an ignored test that no CI job starts. The collector faults, the off periods and the partial success were run against this repository's own collector process.
 - Not run on Linux or Windows. `px_139_otel.rs` is `cfg(unix)`, as it was, so Windows compiles the code and runs only the unit tests.
 - The policy is read at Core start. Setting device telemetry to `off` while a Core runs does not stop its export until it restarts.
+- The two-Core comparison sees a delay only when it holds up every run of a phase; one that holds up some is left to the test with a send that never ends. On a starved machine chance alone can still order five runs after five others, at most once in 252 times, and must add 1.5 s to fail the test.
+- An envelope recorded in a later run of the parent than the one that admitted the child changes no span: the first run's span of it was already sent, `OPEN` or with the envelope it had.
 - A suspended run exports only once it is resumed and ends. A later invoice corrects the metric, not a span already sent.
 - Metrics gathered but not delivered before a kill are not replayed (spans are).
 - Context-specialist and compaction-summarizer calls are not attempts in the EPR-010 record, so they are in no run, turn or cost metric; a compaction span carries its own summarizer cost.
