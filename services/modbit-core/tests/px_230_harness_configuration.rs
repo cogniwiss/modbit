@@ -14,7 +14,10 @@
 //! the repository was made in and the hashes over them — is replaced by a
 //! placeholder that keeps its identity inside the run (`<uuid-2>` is the same
 //! id in every request). Nothing else is normalised.
-#![cfg(unix)]
+//!
+//! The recordings carry the tool list of macOS and Linux. Windows offers
+//! another one, so there the comparison with the build before is ignored and
+//! the other tests compare with a run of this build's built-in configuration.
 
 mod px_common;
 
@@ -23,7 +26,7 @@ use std::collections::BTreeMap;
 use modbit_protocol::client::Client;
 use modbit_protocol::v1::{
     Id, MemoryPromoted, MemoryProposed, PromoteMemory, ProposeMemory, RepositoryTrusted,
-    RespondToQuestion, StartTask, TaskRunStarted, TrustRepository,
+    RespondToQuestion, SkillTrustResult, StartTask, TaskRunStarted, TrustRepository, TrustSkill,
 };
 use prost::Message;
 use px_common::*;
@@ -40,6 +43,26 @@ struct Scenario {
     env: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, String)>,
     tasks: Vec<(&'static str, Vec<Value>)>,
+    /// Skills in the operator's profile, trusted by the person: name and
+    /// description.
+    skills: Vec<(String, String)>,
+    model: &'static str,
+    /// What the provider says it counted, of every request.
+    counted: u64,
+}
+
+impl Default for Scenario {
+    fn default() -> Self {
+        Self {
+            name: "",
+            env: vec![],
+            files: vec![],
+            tasks: vec![],
+            skills: vec![],
+            model: MODEL,
+            counted: 1_000,
+        }
+    }
 }
 
 fn calls(name: &str, args: Value) -> Value {
@@ -121,6 +144,7 @@ fn scenarios() -> Vec<Scenario> {
                     ],
                 ),
             ],
+            ..Scenario::default()
         },
         // A check that fails after the first edit: the repair loop.
         Scenario {
@@ -150,6 +174,7 @@ fn scenarios() -> Vec<Scenario> {
                     done(),
                 ],
             )],
+            ..Scenario::default()
         },
         // The program-only tool surface.
         Scenario {
@@ -157,6 +182,7 @@ fn scenarios() -> Vec<Scenario> {
             env: vec![("MODBIT_TOOL_PROJECTION", "exec_only")],
             files: repo(),
             tasks: vec![("Read the parser", vec![plan(), done()])],
+            ..Scenario::default()
         },
         // A transcript that passes the compaction budget, far enough that the
         // boundary itself compacts and no worker's timing decides when.
@@ -181,6 +207,7 @@ fn scenarios() -> Vec<Scenario> {
                     done(),
                 ],
             )],
+            ..Scenario::default()
         },
     ]
 }
@@ -195,6 +222,7 @@ struct Run {
 }
 
 async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
+    let counted = s.counted;
     let scripts: Vec<(String, Vec<Value>)> = s
         .tasks
         .iter()
@@ -234,7 +262,7 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         }),
         // The state names the provider's own count of the last request; a count
         // of bytes would carry the length of this run's paths and clocks.
-        Some(std::sync::Arc::new(|_| 1_000)),
+        Some(std::sync::Arc::new(move |_| counted)),
     )
     .await;
     let dir = tempfile::tempdir().unwrap();
@@ -252,6 +280,22 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 1).await;
     trust(&mut c, &session, g, &root).await;
+    for (name, description) in &s.skills {
+        let d = dir.path().join("skills").join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        let text = format!(
+            "---\nname: {name}\nversion: 1.0.0\ndescription: {description}\n---\nThe body of {name}.\n"
+        );
+        std::fs::write(d.join("SKILL.md"), text).unwrap();
+        let content_hash = modbit_skills::load_package(&d).unwrap().content_hash;
+        let trusted = TrustSkill {
+            name: name.clone(),
+            content_hash,
+            task_id: None,
+        };
+        let env = envelope(rand_id(), "TrustSkill", trusted.encode_to_vec());
+        let _: SkillTrustResult = Client::result(&c.command(env).await.unwrap()).unwrap();
+    }
     for (i, (goal, _)) in s.tasks.iter().enumerate() {
         let n = 10 + 2 * u8::try_from(i).unwrap();
         let task = create_task(&mut c, &session, g, &root, n, "local_trusted", goal).await;
@@ -260,13 +304,14 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         if i == 1 {
             remember(&mut c, &task, g).await;
         }
-        start_task(&mut c, &task, g, n + 1, MODEL).await;
+        start_task(&mut c, &task, g, n + 1, s.model).await;
         let st = wait_task(&mut c, &task, 120).await;
         assert!(!st.loop_alive, "{} / {goal}: still running", s.name);
     }
     let events = replay(&core, &session).await;
     for e in &events {
-        if e["event_type"] == "CompactionStarted" {
+        // The long transcript is about when one starts, not what it leaves.
+        if e["event_type"] == "CompactionStarted" && s.name != "long" {
             let mode = &e["payload"]["payload"]["mode"];
             assert_eq!(
                 mode, "SYNC_FALLBACK",
@@ -276,7 +321,16 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         }
     }
     let mut names = Names::default();
-    let data = dir.path().to_string_lossy();
+    // Windows may name the temporary directory by its short form, and the
+    // Core by the long one.
+    let data = if cfg!(windows) {
+        let long = dir.path().canonicalize().unwrap();
+        long.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_owned()
+    } else {
+        dir.path().to_string_lossy().into_owned()
+    };
     let requests = seen
         .lock()
         .unwrap()
@@ -590,6 +644,19 @@ fn baseline() -> BTreeMap<String, Vec<Value>> {
     expanded(&serde_json::from_str(BASELINE).unwrap())
 }
 
+/// What the built-in configuration sends for the named scenarios: the
+/// recording, or on Windows a run of this build.
+async fn built_in_sends(names: &[&str]) -> BTreeMap<String, Vec<Value>> {
+    if !cfg!(windows) {
+        return baseline();
+    }
+    let mut out = BTreeMap::new();
+    for s in scenarios().iter().filter(|s| names.contains(&s.name)) {
+        out.insert(s.name.to_owned(), run(s, &[]).await.requests);
+    }
+    out
+}
+
 /// The requests of `got` are `want`, byte for byte; the first difference is
 /// named.
 fn same(what: &str, got: &[Value], want: &[Value]) {
@@ -659,6 +726,10 @@ fn object(dir: &std::path::Path, digest: &str) -> Option<Vec<u8>> {
 /// and the store has the configuration under it. A document that says
 /// nothing but its name changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "the recording of the build before has the tool list of macOS and Linux"
+)]
 async fn qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent() {
     use sha2::Digest;
     let want = baseline();
@@ -742,7 +813,7 @@ fn rewritten(
 /// nothing else anywhere.
 #[tokio::test(flavor = "multi_thread")]
 async fn qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names() {
-    let want = baseline();
+    let want = built_in_sends(&["coding", "exec_only", "compaction"]).await;
     let all = scenarios();
     let scenario = |n: &str| all.iter().find(|s| s.name == n).unwrap();
     let base = &want["coding"];
@@ -944,6 +1015,125 @@ async fn qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_name
         mine > theirs || kept(&r.requests, mine) > kept(base, theirs),
         "{mine} {theirs}"
     );
+}
+
+fn configured(dir: &tempfile::TempDir, context: Value) -> String {
+    written(
+        dir,
+        &json!({"schema_version": 1, "version": "t", "context": context}),
+    )
+}
+
+/// The skill budget decides what the index says of the trusted skills, in
+/// the rules segment of every request, and nothing else anywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_230_the_skill_budget_changes_only_the_skill_index() {
+    use modbit_skills::index::{IndexEntry, build};
+    let coding = scenarios().into_iter().find(|s| s.name == "coding");
+    let s = Scenario {
+        name: "skills",
+        // Descriptions that share no word with a goal: none is selected, and
+        // the index keeps the order of the names.
+        skills: (0..24)
+            .map(|i| {
+                let what = "quarterly ledger reconciliation and invoice archival ".repeat(4);
+                (format!("ledger-{i:02}"), what.trim().to_owned())
+            })
+            .collect(),
+        ..coding.unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let want = run(&s, &[]).await;
+    let path = configured(&dir, json!({"skill_budget_tokens": 120}));
+    let got = run(&s, &[(CONFIG_ENV, &path)]).await;
+    let entries: Vec<IndexEntry> = s
+        .skills
+        .iter()
+        .map(|(name, description)| IndexEntry {
+            name: name.clone(),
+            description: description.clone(),
+        })
+        .collect();
+    let (full, tight) = (build(&entries, 2_000), build(&entries, 120));
+    assert!(
+        full.omitted == 0 && tight.omitted > 0 && tight.omitted < 24,
+        "{full:?} {tight:?}"
+    );
+    let want = rewritten(&want.requests, |i, _| i == 1, &full.text, &tight.text);
+    same("skill budget", &got.requests, &want);
+}
+
+/// The compaction percentages are of the model's window: a lower hard one
+/// compacts at the boundary where the built-in one leaves the transcript
+/// alone, a lower soft one starts a worker there and leaves the hard budget
+/// where it was. Every request before that is the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_230_the_compaction_percentages_decide_when_an_epoch_opens() {
+    const FILES: [&str; 8] = [
+        "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs", "src/f.rs", "src/g.rs",
+        "src/h.rs",
+    ];
+    let mut script = vec![calls(
+        "plan.update",
+        json!({"outcome": "read", "expected_files": []}),
+    )];
+    script.extend(FILES.map(|f| calls("fs.read", json!({"path": f}))));
+    script.push(done());
+    let s = Scenario {
+        name: "long",
+        files: FILES
+            .iter()
+            .enumerate()
+            .map(|(n, f)| {
+                let body = (0..700).map(|i| format!("pub fn f{n}_{i}() -> u32 {{ {i} }}\n"));
+                (*f, body.collect())
+            })
+            .collect(),
+        tasks: vec![("Read every module", script)],
+        // A window small enough to fill: 200 000 tokens.
+        model: "o3-mini",
+        counted: 30_000,
+        ..Scenario::default()
+    };
+    let started = |r: &Run| {
+        let mut e = r
+            .events
+            .iter()
+            .filter(|e| e["event_type"] == "CompactionStarted");
+        e.next().map(|e| e["payload"]["payload"].clone())
+    };
+    let want = run(&s, &[]).await;
+    assert!(started(&want).is_none(), "the built-in one leaves it alone");
+    assert_eq!(want.requests.len(), FILES.len() + 2);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut budgets = vec![];
+    for (hard, soft, mode) in [(20, 20, "SYNC_FALLBACK"), (85, 10, "ASYNC")] {
+        let what = format!("hard {hard} soft {soft}");
+        let path = configured(
+            &dir,
+            json!({"compaction_hard_percent": hard, "compaction_soft_percent": soft}),
+        );
+        let got = run(&s, &[(CONFIG_ENV, &path)]).await;
+        let p = started(&got).unwrap_or_else(|| panic!("{what}: no epoch"));
+        assert_eq!(p["mode"], mode, "{what}: {p}");
+        assert_eq!(p["budget_source"], "MODEL_WINDOW", "{what}: {p}");
+        assert_eq!(p["window_tokens"], 200_000, "{what}: {p}");
+        let epoch = got
+            .requests
+            .iter()
+            .position(|r| {
+                !r["messages"][2]
+                    .to_string()
+                    .contains("(no compaction epoch)")
+            })
+            .unwrap_or_else(|| panic!("{what}: no epoch reached a request"));
+        assert!(epoch > 1, "{what}: {epoch}");
+        same(&what, &got.requests[..epoch], &want.requests[..epoch]);
+        budgets.push(p["budget_tokens"].as_u64().unwrap());
+    }
+    // 20 and 85 percent of what is left of the window, less the prompt.
+    assert!(budgets[0] < 36_000 && budgets[1] > 110_000, "{budgets:?}");
 }
 
 /// Parameters the prompt does not show directly reach the run that uses

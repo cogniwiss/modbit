@@ -1981,6 +1981,15 @@ pub(crate) async fn rebuild(
                         "narrowed_tools": c.narrowed_tools,
                         "note": "you are a subagent inside this capsule: write only inside write_scope, finish with task.complete; your result goes to your parent as a typed envelope; an effect above the capsule's ceiling is refused and reported to your parent, who decides",
                     }));
+                    // REQ-PX-230: beside the context, which the state's
+                    // string cap cuts well before its end.
+                    if !c.profile_guidance.is_empty()
+                        && let Some(capsule) = state.capsule.as_mut()
+                    {
+                        capsule["profile_guidance"] = serde_json::json!(
+                            crate::agent_profiles::guidance_pieces(&c.profile_guidance)
+                        );
+                    }
                 }
             }
             "TaskSteered" => {

@@ -4434,6 +4434,89 @@ fn observations(body: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// QUAL-PX-230: what a harness configuration says of the computer-use
+/// specialist reaches the child that runs: its guidance, whole, in every
+/// request of the child and in none of the parent's, and its lower budget as
+/// a ceiling on a spawn that asks for more.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_230_a_tuned_specialist_reaches_the_child_that_runs() {
+    // Longer than one string of the state may be.
+    let guidance: String = (0..40)
+        .map(|i| format!("Rule {i}: prefer the menu bar to toolbar {i}. "))
+        .collect();
+    let guidance = guidance.trim();
+    let parent = vec![
+        parent_plan(),
+        fx(call(
+            "agent.spawn",
+            json!({
+                "idempotency_key": "gui-1",
+                "objective": "look at the order form",
+                "write_scope": [],
+                "mode": "FOREGROUND",
+                "profile": "computer-use",
+                "environment_healthy": "the fixture order form is running and idle (computer.apps lists it)",
+                "max_turns": 30,
+                "max_tool_calls": 150,
+            }),
+        )),
+        fx(call("agent.result", json!({"idempotency_key": "gui-1"}))),
+    ];
+    // A child that never finishes by itself.
+    let child = || {
+        let mut v = vec![
+            fx(call(
+                "plan.update",
+                json!({"outcome": "look", "expected_files": [], "protected_effects": ["computer"]}),
+            )),
+            start(FORM),
+        ];
+        v.extend((0..10).map(|_| fx(call("computer.state", json!({})))));
+        v
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("harness.json");
+    let doc = json!({
+        "schema_version": 1, "version": "t",
+        "specialists": {"computer_use": {
+            "guidance": guidance, "max_turns": 4, "max_tool_calls": 9,
+        }},
+    });
+    std::fs::write(&path, doc.to_string()).unwrap();
+    let (base, seen) = routed(parent, child()).await;
+    let opts = Opts {
+        env: vec![("MODBIT_HARNESS_CONFIG", path.to_string_lossy().into_owned())],
+        ..Opts::default()
+    };
+    let mut rig = setup_model(opts, base, seen, approve_all()).await;
+    rig.begin().await;
+    rig.finish().await;
+    let bodies = rig.seen.lock().unwrap().clone();
+    let (childs, parents): (Vec<&Value>, Vec<&Value>) = bodies
+        .iter()
+        .partition(|b| b["messages"].to_string().contains(CHILD_MARKER));
+    assert!(!parents.is_empty());
+    for b in &childs {
+        let messages = b["messages"].as_array().unwrap();
+        let state = messages.last().unwrap()["content"].as_str().unwrap();
+        let json = &state[state.find('{').unwrap()..];
+        let mut values = serde_json::Deserializer::from_str(json).into_iter::<Value>();
+        let state = values.next().unwrap().unwrap();
+        let said = &state["capsule"]["profile_guidance"];
+        let said: Vec<String> = serde_json::from_value(said.clone()).unwrap_or_default();
+        assert_eq!(said.join(" "), guidance, "{state}");
+    }
+    for b in &parents {
+        assert!(!b.to_string().contains("Rule 0: prefer the menu bar"));
+    }
+    let evs = rig.events().await;
+    let admitted = of(&evs, "SubagentAdmitted");
+    let budget = &admitted[0]["payload"]["payload"];
+    assert_eq!(budget["reserved_turns"], 4, "{budget}");
+    assert_eq!(budget["reserved_tool_calls"], 9, "{budget}");
+    assert_eq!(childs.len(), 4, "the child's turns");
+}
+
 /// QUAL-PX-176: a computer-use child that alternates commands and interface
 /// actions hears every step as one structured record - the tool and its
 /// status, the frame and snapshot it holds, the accessibility lines that
