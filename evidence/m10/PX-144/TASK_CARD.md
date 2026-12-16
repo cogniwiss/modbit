@@ -79,7 +79,24 @@ An earlier attack on the classifier ran an unshimmed `go env -w` and changed the
 
 Proof: `qual_px_144_a_command_that_does_run_here_changes_only_the_tests_own_files` approves `npm config set`, `go env -w` and `curl`, so that they do run through the real Core and broker, and finds the two settings in the test's files, the whole contained environment in each program and nothing inherited. With the classifier made to pass `npm config set`, then `go env -w`, the hidden-command test fails, names the one file in its temp directory each wrote, and the person's own settings files are unchanged (mutation-check.txt). No assertion was removed or weakened.
 
-Limits: it is containment by environment, not a sandbox. A command that names a real program by absolute path gets that program. On Windows a program in `System32` is found before the `PATH`, so there `curl` would be the real one, with a proxy where nothing listens. The ignored live test in live_core.rs that asks about `curl http://127.0.0.1:9/` is not contained; it names no configuration command.
+Limits: it is containment by environment, not a sandbox. A command that names a real program by absolute path gets that program. On Windows a program that no stand-in replaces is still found in `System32` when the `PATH` does not hold it, with a proxy where nothing listens (corrected below). The ignored live test in live_core.rs that asks about `curl http://127.0.0.1:9/` is not contained; it names no configuration command.
+
+## What runs on Windows is what was resolved (2026-12-16)
+
+A review read in the Rust 1.97.1 standard library (the pinned toolchain's own source, sys/process/windows.rs `search_paths`) that a Windows command whose `PATH` was not set on it is searched for in the broker's own directory, `System32` and the Windows directory before the inherited `PATH`. With `inherit_env` the broker did not set it. So a person's rule could be held to one program (PX-149 resolves in the `PATH`) and another could start, `curl` in the contained tests was the real one and not the stand-in, and a bare `bash` was WSL's launcher. A terminal took the registry's `PATH` instead (portable-pty 0.9.0). Now:
+
+- The broker sets `PATH` on every command, piped or in a terminal, inherited or not (`child_env`, broker.rs).
+- On Windows it starts the path `resolve_program` gives for the command's own `PATH` and directory, so one function answers both questions. Before, the system's search took only `.exe`, and a relative path against the broker's directory.
+- `resolve_program` on Windows takes `npm.cmd` before the `npm` beside it, which is a script for a POSIX shell, and skips an empty `PATH` entry (a `;` at the end), as Windows does; it took the repository's directory for it.
+- `Contained` leaves the system's directories out of its Windows `PATH`: of the programs it needs they hold only that `bash`. The hidden-install test now also asserts that `mytool` ran.
+
+Proof on macOS: unit tests of the parts, red first (mutation-check.txt); `px_149_what_starts_is_the_first_program_on_the_commands_path` (the real broker, piped and terminal); the broker's suite, px_144_run_modes and run_control also with the Windows branch switched on; clippy for x86_64-pc-windows-msvc, with a stub C compiler. Only a hosted Windows run shows that the stand-in `curl` and Git's `bash` are what start there, and that `npm.cmd` does.
+
+What can still differ on Windows:
+
+- A bare name the `PATH` does not hold: no rule covers it (PROGRAM_NOT_FOUND), but approved by a person, or run in a mode that does not ask, it still starts from the broker's directory, `System32` or the Windows directory when piped. In a terminal only a file of exactly that name in the broker's working directory would.
+- A name whose first match is a file Windows cannot start (a script without an extension, or a `.js`) is an error; before, a later `.exe` of that name ran, which is not the one the rule named.
+- Inside a script the shell searches by its own rules: Git's `bash` does not take `.cmd`, and a launcher of Git's may put its own directories first.
 
 ## Not proven
 

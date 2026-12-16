@@ -9,9 +9,9 @@
 //! changes nothing else.
 //!
 //! What this is not: a sandbox. A command that names a real program by its
-//! absolute path gets it. On Windows a program in `System32` (`curl.exe`) is
-//! found before the `PATH`; the proxy below, where nothing listens, is what
-//! keeps that one off the network.
+//! absolute path gets it. On Windows a program that no stand-in replaces is
+//! still found in `System32` when the `PATH` does not hold it; the proxy
+//! below, where nothing listens, is what such a one gets of the network.
 
 use std::path::{Path, PathBuf};
 
@@ -307,15 +307,31 @@ fn search_path(bin: &Path, real: &[&str]) -> String {
 #[cfg(windows)]
 fn search_path(bin: &Path, real: &[&str]) -> String {
     let parents = std::env::var_os("PATH").unwrap_or_default();
-    let dirs = std::env::split_paths(&parents).filter(|d| {
-        real.iter().any(|name| {
-            ["exe", "cmd"]
-                .iter()
-                .any(|e| d.join(format!("{name}.{e}")).is_file())
-        })
-    });
+    let system = std::env::var_os("SYSTEMROOT").map(PathBuf::from);
+    let dirs = holding(std::env::split_paths(&parents), real, system.as_deref());
     std::env::join_paths(std::iter::once(bin.to_path_buf()).chain(dirs))
         .unwrap()
         .into_string()
         .unwrap()
+}
+
+/// Those of `dirs` that hold one of the `real` programs for Windows, in order,
+/// and none under `system`: the only one of them there is `bash`, which is the
+/// launcher of WSL, runs nothing without a distribution and comes before Git's.
+pub fn holding(
+    dirs: impl Iterator<Item = PathBuf>,
+    real: &[&str],
+    system: Option<&Path>,
+) -> Vec<PathBuf> {
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let system = system.map(lower);
+    dirs.filter(|d| !system.as_ref().is_some_and(|s| lower(d).starts_with(s)))
+        .filter(|d| {
+            real.iter().any(|name| {
+                ["exe", "cmd"]
+                    .iter()
+                    .any(|e| d.join(format!("{name}.{e}")).is_file())
+            })
+        })
+        .collect()
 }

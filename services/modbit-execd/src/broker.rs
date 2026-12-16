@@ -4,6 +4,7 @@
 // PX-168 lint policy: this file spawns processes and baselined expect/unwrap sites; new ones need review.
 #![allow(clippy::disallowed_methods, clippy::expect_used)]
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -246,6 +247,72 @@ fn secret_bearing(name: &str) -> bool {
         || n == "MODBIT_GITHUB_TOKEN"
         || n == "GITHUB_TOKEN"
         || n == "GH_TOKEN"
+}
+
+/// What is set (`Some`) or removed (`None`) in a command's environment, in
+/// order, on top of this broker's own when the request inherits it and of
+/// nothing otherwise.
+fn child_env(req: &ExecRequest) -> Vec<(OsString, Option<OsString>)> {
+    let mut env = Vec::new();
+    // Also when it is inherited, where it says nothing new: Windows' `Command`
+    // searches its own directory and the system's before a `PATH` that was not
+    // set on it, and the ConPTY one takes the registry's `PATH` instead.
+    if let Some(p) = std::env::var_os("PATH") {
+        env.push(("PATH".into(), Some(p)));
+    }
+    if req.inherit_env {
+        // Inherited or not, no credential of this process reaches a child.
+        for (k, _) in std::env::vars_os() {
+            if secret_bearing(&k.to_string_lossy()) {
+                env.push((k, None));
+            }
+        }
+    } else {
+        #[cfg(windows)]
+        for k in ["SYSTEMROOT", "SystemRoot", "COMSPEC", "TEMP", "TMP"] {
+            if let Some(v) = std::env::var_os(k) {
+                env.push((k.into(), Some(v)));
+            }
+        }
+    }
+    for (k, v) in req.env.iter().filter(|(k, _)| !secret_bearing(k)) {
+        env.push((k.into(), Some(v.into())));
+    }
+    env
+}
+
+/// What to start for a command's first word: elsewhere the name, which the
+/// system looks up in the command's `PATH`; on Windows the path the policy
+/// resolved it to, because there `Command` completes a name only with `.exe`
+/// and takes a relative path against this broker's directory.
+fn program_for(program: &str, cwd: &Path, env: &[(OsString, Option<OsString>)]) -> String {
+    if cfg!(windows) {
+        resolved_program(program, cwd, env)
+    } else {
+        program.to_owned()
+    }
+}
+
+/// The file the policy says `program` is, in the command's own `PATH` and
+/// directory. A bare name that is not there stays a name: the system may know
+/// it, and no rule covers it (`PROGRAM_NOT_FOUND`).
+fn resolved_program(program: &str, cwd: &Path, env: &[(OsString, Option<OsString>)]) -> String {
+    let path = env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PATH" || cfg!(windows) && k.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, v)| v.as_ref())
+        .map(|v| v.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    modbit_policy::runmode::resolve_program(program, &cwd.to_string_lossy(), &path).unwrap_or_else(
+        || {
+            if program.contains(['/', '\\']) {
+                cwd.join(program).to_string_lossy().into_owned()
+            } else {
+                program.to_owned()
+            }
+        },
+    )
 }
 
 /// The value of a secret-bearing variable this broker's own environment
@@ -1924,7 +1991,8 @@ impl Broker {
                 "SECRET_IN_ENV: {why}; a command never carries a credential of this broker"
             );
         }
-        let mut cmd = tokio::process::Command::new(&req.argv[0]);
+        let env = child_env(req);
+        let mut cmd = tokio::process::Command::new(program_for(&req.argv[0], cwd, &env));
         cmd.args(&req.argv[1..])
             .current_dir(cwd)
             .stdout(std::process::Stdio::piped())
@@ -1936,27 +2004,13 @@ impl Broker {
         });
         if !req.inherit_env {
             cmd.env_clear();
-            // A minimal PATH keeps argv resolvable when the caller gave none.
-            if !req.env.contains_key("PATH")
-                && let Ok(p) = std::env::var("PATH")
-            {
-                cmd.env("PATH", p);
-            }
-            #[cfg(windows)]
-            for k in ["SYSTEMROOT", "SystemRoot", "COMSPEC", "TEMP", "TMP"] {
-                if let Ok(v) = std::env::var(k) {
-                    cmd.env(k, v);
-                }
-            }
-        } else {
-            // Inherited or not, no credential of this process reaches a child.
-            for (k, _) in std::env::vars() {
-                if secret_bearing(&k) {
-                    cmd.env_remove(&k);
-                }
-            }
         }
-        cmd.envs(req.env.iter().filter(|(k, _)| !secret_bearing(k)));
+        for (k, v) in env {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            };
+        }
         cmd.kill_on_drop(true);
         // Its own process group, so a cancel ends what the command started
         // too (a shell's child, a test runner's workers): a grandchild left
@@ -2110,32 +2164,18 @@ impl Broker {
                 pixel_height: 0,
             })
             .map_err(|e| anyhow::anyhow!("openpty: {e}"))?;
-        let mut cmd = CommandBuilder::new(&req.argv[0]);
+        let env = child_env(req);
+        let mut cmd = CommandBuilder::new(program_for(&req.argv[0], cwd, &env));
         cmd.args(&req.argv[1..]);
         cmd.cwd(cwd);
         if !req.inherit_env {
             cmd.env_clear();
-            if !req.env.contains_key("PATH")
-                && let Ok(p) = std::env::var("PATH")
-            {
-                cmd.env("PATH", p);
-            }
-            #[cfg(windows)]
-            for k in ["SYSTEMROOT", "SystemRoot", "COMSPEC", "TEMP", "TMP"] {
-                if let Ok(v) = std::env::var(k) {
-                    cmd.env(k, v);
-                }
-            }
-        } else {
-            // Inherited or not, no credential of this process reaches a child.
-            for (k, _) in std::env::vars() {
-                if secret_bearing(&k) {
-                    cmd.env_remove(&k);
-                }
-            }
         }
-        for (k, v) in req.env.iter().filter(|(k, _)| !secret_bearing(k)) {
-            cmd.env(k, v);
+        for (k, v) in env {
+            match v {
+                Some(v) => cmd.env(k, v),
+                None => cmd.env_remove(k),
+            }
         }
         let child = pair
             .slave
@@ -2613,5 +2653,73 @@ pub(crate) mod review_sandbox {
             operation: operation.to_owned(),
             excerpt,
         })
+    }
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::{ExecRequest, OsString, child_env, resolved_program};
+
+    fn path_set(req: &ExecRequest) -> Option<OsString> {
+        child_env(req)
+            .into_iter()
+            .rev()
+            .find(|(k, _)| k == "PATH")
+            .and_then(|(_, v)| v)
+    }
+
+    /// Windows' `Command` searches a child's `PATH` before the system
+    /// directories only when that `PATH` was set on the command.
+    #[test]
+    fn the_search_path_is_set_on_the_command_whether_or_not_it_inherits() {
+        let mut req = ExecRequest::default();
+        for inherit in [false, true] {
+            req.inherit_env = inherit;
+            assert_eq!(path_set(&req), std::env::var_os("PATH"), "{inherit}");
+        }
+        req.env.insert("PATH".into(), "/its/own".into());
+        assert_eq!(
+            path_set(&req),
+            Some("/its/own".into()),
+            "the call's own wins"
+        );
+    }
+
+    /// What starts is what the policy resolved: in the command's own `PATH`
+    /// and directory, not in the broker's.
+    #[test]
+    fn the_program_started_is_the_one_the_policy_resolves() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = format!("tool{}", std::env::consts::EXE_SUFFIX);
+        for d in ["a", "b"] {
+            std::fs::create_dir(dir.path().join(d)).unwrap();
+            std::fs::copy(
+                std::env::current_exe().unwrap(),
+                dir.path().join(d).join(&exe),
+            )
+            .unwrap();
+        }
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        let env = [
+            ("PATH".into(), Some(a.clone().into_os_string())),
+            ("PATH".into(), Some(b.clone().into_os_string())),
+        ];
+        let run = |token: &str| resolved_program(token, &a, &env);
+        let policy = |token: &str| {
+            modbit_policy::runmode::resolve_program(
+                token,
+                &a.to_string_lossy(),
+                &b.to_string_lossy(),
+            )
+        };
+        assert_eq!(Some(run("tool")), policy("tool"));
+        assert!(std::path::Path::new(&run("tool")).starts_with(&b));
+        assert_eq!(Some(run("./tool")), policy("./tool"));
+        assert!(std::path::Path::new(&run("./tool")).starts_with(&a));
+        // Not on the `PATH`: the name as given, for the platform to answer.
+        assert_eq!(policy("no-such-tool"), None);
+        assert_eq!(run("no-such-tool"), "no-such-tool");
+        // A path that names nothing stays under the command's directory.
+        assert!(std::path::Path::new(&run("./gone")).starts_with(&a));
     }
 }

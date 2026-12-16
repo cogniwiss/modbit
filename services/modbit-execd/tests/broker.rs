@@ -23,7 +23,12 @@ impl Execd {
     }
 
     fn spawn_with(dir: &Path, extra: &[&str]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_modbit-execd"))
+        Self::launch(Command::new(env!("CARGO_BIN_EXE_modbit-execd")), dir, extra)
+    }
+
+    /// Start `cmd`, which is the broker with its environment decided.
+    fn launch(mut cmd: Command, dir: &Path, extra: &[&str]) -> Self {
+        let mut child = cmd
             .arg("--data-dir")
             .arg(dir)
             .args(extra)
@@ -784,6 +789,51 @@ async fn hostile_arguments_reach_the_process_as_literal_tokens_and_nothing_insid
         !text.contains("HOME_SET=true") || std::env::var("HOME").is_err(),
         "environment is explicit"
     );
+}
+
+/// PX-149 on the process itself: what starts is the program the policy finds
+/// in the command's `PATH`, piped and in a terminal, when the environment is
+/// inherited too. `whoami` is also in Windows' `System32`, which the system's
+/// own search takes first. A path is taken against the command's directory,
+/// and a name that is nowhere is an error.
+#[tokio::test]
+async fn px_149_what_starts_is_the_first_program_on_the_commands_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first, work) = (dir.path().join("first"), dir.path().join("work"));
+    for (d, name) in [(&first, "whoami"), (&work, "here")] {
+        std::fs::create_dir(d).unwrap();
+        let name = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        std::fs::copy(child_bin(), d.join(name)).unwrap();
+    }
+    let parents = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::iter::once(first).chain(std::env::split_paths(&parents));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_modbit-execd"));
+    cmd.env("PATH", std::env::join_paths(path).unwrap());
+    let execd = Execd::launch(cmd, &dir.path().join("data"), &[]);
+
+    for (pty, inherit_env) in [(false, true), (false, false), (true, true), (true, false)] {
+        for program in ["whoami", "./here", "no-such-program"] {
+            let what = format!("{program}, pty {pty}, inherited {inherit_env}");
+            let mut c = execd.client().await;
+            let mut r = req(&what, "echo-args", &[]);
+            r.argv = vec![program.into(), "--".into(), "mine".into()];
+            r.cwd = work.to_string_lossy().into_owned();
+            r.pty = pty;
+            r.inherit_env = inherit_env;
+            c.exec(r).await.unwrap();
+            if program == "no-such-program" {
+                expect_code(&mut c, "EXEC_FAILED", &what).await;
+                continue;
+            }
+            let (_, out, _, exited) =
+                tokio::time::timeout(Duration::from_secs(60), run_to_exit(&mut c))
+                    .await
+                    .expect(&what);
+            let text = String::from_utf8_lossy(&out);
+            assert!(text.contains("args=[\"mine\"]"), "{what}: {text}");
+            assert_eq!(exited.exit_code, Some(3), "{what}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
