@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Density, PendingApprovalView, TaskFactsView, TranscriptRowView } from "../../shared/conversation-types.ts";
 import { delivered } from "../apps/delivered.ts";
-import { applyStreamEvent, dividerOffsetOf, reuseRows, seedStreams, splitTail, type LiveStreams, type StreamEventLike } from "./model.ts";
+import { applyStreamEvent, dividerOffsetOf, isTransientReadError, READ_RETRY_LIMIT, readRetryDelayMs, reuseRows, seedStreams, splitTail, type LiveStreams, type StreamEventLike } from "./model.ts";
 
 const PAGE = 500;
 const MAX_PAGES = 40;
@@ -67,6 +67,8 @@ export function useConversation(taskId: string | null, sessionId: string | null,
   const key = useRef({ taskId, density, sessionId });
   key.current = { taskId, density, sessionId };
   const firstLoad = useRef(true);
+  // REQ-PX-047: a read that failed while the Core restarted is read again (isTransientReadError).
+  const retry = useRef<{ timer: ReturnType<typeof setTimeout> | null; attempts: number }>({ timer: null, attempts: 0 });
 
   const load = useCallback(async () => {
     const { taskId: tid, density: d } = key.current;
@@ -112,8 +114,18 @@ export function useConversation(taskId: string | null, sessionId: string | null,
       setLoaded(true);
       setError(null);
       setRefreshedAt(Date.now());
+      retry.current.attempts = 0;
     } catch (e) {
-      setError((e as Error).message.replace(/^Error invoking remote method '[^']*': (Error: )?/, ""));
+      const message = (e as Error).message.replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
+      setError(message);
+      const r = retry.current;
+      if (key.current.taskId === tid && isTransientReadError(message) && r.timer === null && r.attempts < READ_RETRY_LIMIT) {
+        r.timer = setTimeout(() => {
+          r.timer = null;
+          void load();
+        }, readRetryDelayMs(r.attempts));
+        r.attempts += 1;
+      }
     } finally {
       inFlight.current = false;
       if (again.current) {
@@ -135,6 +147,8 @@ export function useConversation(taskId: string | null, sessionId: string | null,
   useEffect(() => {
     prevRows.current = [];
     firstLoad.current = true;
+    if (retry.current.timer) clearTimeout(retry.current.timer);
+    retry.current = { timer: null, attempts: 0 };
     setRows([]);
     setTail(null);
     setLoaded(false);
@@ -179,6 +193,8 @@ export function useConversation(taskId: string | null, sessionId: string | null,
       off();
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      if (retry.current.timer) clearTimeout(retry.current.timer);
+      retry.current.timer = null;
     };
   }, [taskId, refetch]);
 

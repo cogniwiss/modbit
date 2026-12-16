@@ -20,9 +20,10 @@
 # variables mean the provider's own production endpoint and catalog.
 name: live-providers
 
+# Manual only (owner decision 2026-12-15): the nightly schedule is off because
+# the ANTHROPIC_API_KEY secret is a placeholder with no credits. Dispatch this
+# run for a release candidate once real credentials are in place.
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

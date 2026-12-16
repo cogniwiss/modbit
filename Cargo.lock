@@ -2718,6 +2718,7 @@ dependencies = [
  "modbit-domain",
  "modbit-protocol",
  "prost",
+ "tempfile",
  "thiserror 2.0.20",
  "tokio",
 ]

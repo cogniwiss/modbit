@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { TranscriptRowView } from "../../shared/conversation-types.ts";
-import { INITIAL_FOLLOW, callStatus, toolVerb, unfinishedCalls, abortWords, applyStreamEvent, dividerOffsetOf, identityOf, messageIds, needsEyes, onDismiss, onJumpToBottom, onMessages, onScroll, pillText, presentAssistant, reuseRows, seedStreams, stallLevel, withDivider, withLiveOnly, elapsedWords, isPlanRow, planProgress, planSteps, tokenWords, turnStartMs, withPlanCard, type LiveStreams } from "./model.ts";
+import { INITIAL_FOLLOW, callStatus, toolVerb, unfinishedCalls, abortWords, applyStreamEvent, dividerOffsetOf, identityOf, messageIds, needsEyes, onDismiss, onJumpToBottom, onMessages, onScroll, pillText, presentAssistant, reuseRows, seedStreams, stallLevel, withDivider, withLiveOnly, elapsedWords, isPlanRow, planProgress, planSteps, tokenWords, turnStartMs, withPlanCard, isTransientReadError, readRetryDelayMs, READ_RETRY_LIMIT, READ_RETRY_MAX_MS, type LiveStreams } from "./model.ts";
 import { sameBlock, splitBlocks } from "./blocks.ts";
 import { DEFAULT_CONVERSATION_PREFS, parseConversationPrefs } from "./prefs.ts";
 
@@ -251,4 +251,18 @@ test("PX-200: the status line's clock and token count", () => {
   assert.equal(turnStartMs([u1, work, queued, tool("t2", "fs.read", { atMs: 9500 })]), 9000, "once work follows it, it is the turn's start");
   assert.equal(turnStartMs([work]), 2000, "no message on the page: the first thing with a time");
   assert.equal(turnStartMs([]), 0);
+});
+
+test("REQ-PX-047: a transcript read that failed during a Core restart is read again; other failures are not", () => {
+  // The two messages main's handlers produce while the Core restarts (seen on hosted Windows, perf-budgets.spec.ts:295).
+  assert.equal(isTransientReadError("CORE_UNAVAILABLE: the local Core is restarting; your last persisted state is shown"), true);
+  assert.equal(isTransientReadError("ProtocolError: DISCONNECTED: closed by client"), true);
+  assert.equal(isTransientReadError("BAD_ARGUMENT: task id must be 32 hex chars"), false);
+  assert.equal(isTransientReadError("UNKNOWN_TASK: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"), false);
+  assert.deepEqual([0, 1, 2, 3, 4, 10].map(readRetryDelayMs), [250, 500, 1000, 2000, 2000, 2000]);
+  // Bounded: the error stays on screen after about a minute of failed reads, and no delay exceeds the cap.
+  let total = 0;
+  for (let i = 0; i < READ_RETRY_LIMIT; i++) total += readRetryDelayMs(i);
+  assert.ok(total >= 30_000 && total <= 90_000, `retries span ${total} ms`);
+  assert.ok(readRetryDelayMs(READ_RETRY_LIMIT) <= READ_RETRY_MAX_MS);
 });
