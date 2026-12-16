@@ -28,7 +28,7 @@ A configuration file, for example:
 - "Alters policy, a ceiling or a verification contract" is refused by having no field for any of them, not by reading the words of a template. A template may say anything; the Capability Kernel, approvals and verification do not read prompts.
 - Where a listed entry stands next to a fixed one, the fixed part stays out of the surface: the runtime rules in the system segment, the labels that mark memory, retrieved text, hooks and repository instructions as data, the prediction notice, and a tool's effect tag.
 - "Approved bounds" of the repair policy: docs/28 section 5 approves values, not ranges. The approved values are read as ceilings: a configuration may stop a task sooner, never let it try longer. `reproduction_required` is a verification contract, so it is not a parameter.
-- A specialist profile may add guidance after the built-in instructions and lower its own budget. It may not change the instructions (they carry the rules for credentials and confirmations) or the tools.
+- A specialist profile may add guidance beside the built-in instructions and lower its own budget. It may not change the instructions (they carry the rules for credentials and confirmations) or the tools.
 - Reviewer isolation: a review task runs under the built-in configuration whatever the Core's is.
 - After the provider refuses a request as too long, the transcript is compacted at least as far as the built-in configuration would; the configured tail holds otherwise.
 - Operator environment variables and a task's or a model's own setting still win over the configuration where they exist today.
@@ -54,18 +54,29 @@ Review: two adversarial multi-agent rounds (12 agents); every confirmed finding 
 
 Regression: hosted CI run 48987642602 on the pull request's head fd46b3f3 passed all 19 checks, the Rust suites on Ubuntu, macOS and Windows and the desktop E2E on all three (the Windows desktop job on a rerun of an unrelated palette Escape race, fixed separately in #283). Merged to main as ab5b1db1 (#277).
 
+## Gap closure, 2026-12-16 (branch fix/px-230-236-gaps, local, macOS arm64)
+
+- **Raw bytes.** The stand-in now keeps each request body as it arrived. `fixtures/px_230/baseline_raw.json` is the text of the same requests from the build at `87650cd7`, recorded three times with one digest (`raw-baseline-2026-12-16.txt`); the default configuration's bodies are compared with it as strings, so key order, number form and white space count. The parsed recording made again at the same time is the committed one byte for byte.
+- **A defect, reproduced and fixed** (`reproduction-2026-12-16.txt`): a configuration's computer-use guidance was appended to the profile's instructions, which the state's 400-character string cap cuts long before their end, so no child's model ever read it. It is now an entry of its own in the child's capsule (`profile_guidance`, absent when there is none) shown in pieces the cap never cuts. Without guidance the capsule and the prompt are what they were.
+- `..._the_skill_budget_changes_only_the_skill_index`: 24 trusted skills; a lower budget gives exactly the index the skill crate builds for it, in the rules segment, and every other byte of every request is the same.
+- `..._the_compaction_percentages_decide_when_an_epoch_opens`: a 200 000-token window; the built-in percentages leave the transcript alone, a lower hard one compacts at the boundary on a smaller budget, a lower soft one starts a worker and leaves the hard budget; the requests before are the same.
+- `px_computer.rs::qual_px_230_a_tuned_specialist_reaches_the_child_that_runs` (fixture actuator): the whole guidance in every request of the child and in none of the parent's; a spawn that asks for 30 turns and 150 calls is admitted with the configured 4 and 9, and the child gets 4 turns.
+- `px_214_reviewer_findings.rs::qual_px_230_a_reviewer_runs_under_the_built_in_configuration`: a real isolated review on a Core with a configuration of its own, one entry of it for the reviewer's model; the solver's run and prompts are the configured ones, the reviewer's run names the built-in digest and its prompts are the built-in ones.
+- `apps/desktop/e2e/packaged-harness.spec.ts` (in the packaged suite): the Core the package carries, under the built-in harness, under one changed segment and refused under an entry outside the surface. Passed on an unsigned local macOS package.
+- The test file runs on Windows: the comparison with the recordings is ignored there (they hold the tool list of macOS and Linux), and the segment test compares with a run of the same build. **Not yet run on Windows**; the Windows path was exercised on macOS by forcing that branch once.
+- Mutations: 11 more, all caught (`mutation-check-2026-12-16.txt`), the QUAL's own (a widened surface) and two that change only the bytes of the body among them.
+
 ## Remaining gaps
 
-- **The skill budget and the compaction percentages are not proven on the real Core.** Their arithmetic is unit-tested and their wiring is read, not exercised: the first needs a trusted skill in the fixture, the second a transcript of tens of thousands of tokens.
-- **The computer-use guidance is proven where the profile is loaded, not in a child's prompt**; that needs an attached actuator.
+- **No hosted run of the closure above yet**, on any system; Windows has never run this file's tests.
+- **No Windows recording of the build before.** It needs that build on a Windows machine; until then byte identity on Windows rests on the shared compiler code.
+- **The built-in computer-use instructions are themselves clipped** at 400 of about 1 550 characters in the child's prompt, as they were before this row; the rules for credentials, hand-over and confirmations stand after the cut. The runtime enforces approvals regardless. Showing them whole changes a default prompt, so it belongs to PX-075, not here.
 - **Memory ranking has one version**, so that entry has one legal value today. The model's own `memory.query` tool does not read it.
 - **Some paths still set their own no-progress bound**: an automation and the cloud worker send 6.
-- **Not proven by a test of their own**: the deeper compaction after an overflow, a specialist's lowered budget as a ceiling on a spawn, the context specialist's and the program catalog's tool descriptions (the catalog's one-line summaries are fixed text), and the digest on a real reviewer's run (unit-tested).
-- **Byte identity is compared on the parsed request body**, which is what the stand-in records, so object key order on the wire is not compared.
-- **The tool list in the baseline is macOS's.** Hosted Linux and macOS ran the byte-identity comparison and passed; the test file is Unix only, so Windows did not run it.
+- **Not proven by a test of their own**: the deeper compaction after an overflow; the context specialist's and the program catalog's tool descriptions (the catalog's one-line summaries are fixed text).
 - Nothing writes a configuration yet: proposing, qualifying and publishing one is PX-231.
-- The test file is Unix only.
+- The reviewer case is in a Unix-only file (its checks run `sh`).
 
 ## Next safe action
 
-PX-230 is at REAL_TESTING (sealed 2026-12-13 with run:48987642602). E2E_PROVEN needs PX-E2E-230 on a packaged, production-equivalent build with an evidence bundle (doc 93), and the gaps above closed or accepted; the next build step is PX-231.
+PX-230 is at REAL_TESTING. Run the branch in hosted CI (Windows included, and the packaged job for PX-E2E-230), retain the run as `evidence.json`, then move the status through `graph.py`; the next build step is PX-231.
