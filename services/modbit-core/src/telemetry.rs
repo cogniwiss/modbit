@@ -30,12 +30,12 @@
 //! (`modbit_observability::health`); `GetComponentHealth` reports the last
 //! known state with its age and says whether this run has observed it yet.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
-use modbit_domain::{RunId, TaskId};
+use modbit_domain::{RunId, TaskId, TenantId};
 use modbit_event_store::{EventStore, StoredEvent};
 use modbit_observability::health::{HealthState, HealthStore};
 use modbit_observability::otlp::{
@@ -151,6 +151,8 @@ pub struct Telemetry {
 struct Active {
     queue: Arc<ExportQueue>,
     origin: String,
+    /// What this start decided never to export; empty when nothing.
+    withheld: String,
 }
 
 /// The totals of one request's accounting record.
@@ -1113,15 +1115,20 @@ fn write_place(data_dir: &Path, place: &Place) -> std::io::Result<()> {
 /// Where an exporting Core of boot `generation` goes on from, when the log
 /// ends at `tip`. After the boot that kept `kept` it is that place. Otherwise
 /// export was off in between, or that is not known: what was recorded since
-/// is an off period, and only what comes after `tip` leaves.
+/// is an off period, and only what comes after `tip` leaves. A log that is
+/// shorter than the place, or has not come as far as the boot that kept it,
+/// is not the log it was kept for: all of it is one, and the periods of the
+/// other are nothing here.
 fn resume_from(kept: Option<Place>, generation: u64, tip: u64) -> Place {
     let exporting = kept
         .as_ref()
         .is_some_and(|p| p.boot_generation.checked_add(1) == Some(generation) && p.offset <= tip);
     let mut place = kept.unwrap_or_default();
     if !exporting {
-        // A log shorter than the place is not the log it was kept for.
-        let after = if place.offset > tip { 0 } else { place.offset };
+        if place.offset > tip || place.boot_generation >= generation {
+            place = Place::default();
+        }
+        let after = place.offset;
         if after < tip {
             match place.off.last_mut() {
                 Some(last) if last.1 >= after => last.1 = last.1.max(tip),
@@ -1138,14 +1145,16 @@ fn resume_from(kept: Option<Place>, generation: u64, tip: u64) -> Place {
 /// recorded in an off period. The periods lie before this process began, so
 /// an answer holds for its life.
 struct Withheld {
+    tenant: TenantId,
     off: Vec<(u64, u64)>,
     requests: HashMap<TaskId, bool>,
     tasks: HashMap<TaskId, bool>,
 }
 
 impl Withheld {
-    fn new(off: Vec<(u64, u64)>) -> Self {
+    fn new(tenant: TenantId, off: Vec<(u64, u64)>) -> Self {
         Self {
+            tenant,
             off,
             requests: HashMap::new(),
             tasks: HashMap::new(),
@@ -1154,12 +1163,12 @@ impl Withheld {
 
     /// Whether this task itself has anything in an off period. A log that
     /// cannot be read is not a reason to send.
-    fn task(&mut self, core: &Core, store: &EventStore, t: &modbit_domain::task::Task) -> bool {
-        let off = &self.off;
+    fn task(&mut self, store: &EventStore, t: &modbit_domain::task::Task) -> bool {
+        let (tenant, off) = (&self.tenant, &self.off);
         *self.tasks.entry(t.task_id).or_insert_with(|| {
             off.iter().any(|period| {
                 store
-                    .task_recorded_in(&t.session_id, &t.task_id, &core.tenant_id, *period)
+                    .task_recorded_in(&t.session_id, &t.task_id, tenant, *period)
                     .unwrap_or(true)
             })
         })
@@ -1168,7 +1177,7 @@ impl Withheld {
     /// Whether the request `task` is part of has: the request, its subagents
     /// and theirs, and its reviews. Their costs are in each other's records
     /// and their spans hang off each other.
-    fn request(&mut self, core: &Core, store: &EventStore, task: TaskId) -> bool {
+    fn request(&mut self, store: &EventStore, task: TaskId) -> bool {
         if self.off.is_empty() {
             return false;
         }
@@ -1183,9 +1192,48 @@ impl Withheld {
             all.retain(|m| root_in(&parent_of, m.task_id) == root);
             Some(all)
         };
-        let withheld = members().is_none_or(|all| all.iter().any(|t| self.task(core, store, t)));
+        let withheld = members().is_none_or(|all| all.iter().any(|t| self.task(store, t)));
         self.requests.insert(task, withheld);
         withheld
+    }
+}
+
+/// Which tasks this tenant recorded anything for. Asked for every open task
+/// at every scan, with the store held, and the log has no index by task: each
+/// event is walked at most once for a task.
+struct Ours {
+    tenant: TenantId,
+    yes: HashSet<TaskId>,
+    /// Nothing of it up to this offset.
+    no_until: HashMap<TaskId, u64>,
+}
+
+impl Ours {
+    fn new(tenant: TenantId) -> Self {
+        Self {
+            tenant,
+            yes: HashSet::new(),
+            no_until: HashMap::new(),
+        }
+    }
+
+    /// Whether this tenant has anything of `t` in the log, which ends at `tip`.
+    fn has(&mut self, store: &EventStore, t: &modbit_domain::task::Task, tip: u64) -> bool {
+        if self.yes.contains(&t.task_id) {
+            return true;
+        }
+        let after = self.no_until.get(&t.task_id).copied().unwrap_or(0);
+        match store.task_recorded_in(&t.session_id, &t.task_id, &self.tenant, (after, tip)) {
+            Ok(true) => {
+                self.no_until.remove(&t.task_id);
+                self.yes.insert(t.task_id)
+            }
+            Ok(false) => {
+                self.no_until.insert(t.task_id, tip);
+                false
+            }
+            Err(_) => false,
+        }
     }
 }
 
@@ -1255,6 +1303,7 @@ pub(crate) async fn spawn(core: Arc<Core>) {
         .unwrap_or_else(|e| e.into_inner()) = Some(Active {
         queue: Arc::clone(&queue),
         origin: origin.clone(),
+        withheld: String::new(),
     });
     let weak: Weak<Core> = Arc::downgrade(&core);
     let redact: Redact = {
@@ -1332,13 +1381,44 @@ pub(crate) async fn spawn(core: Arc<Core>) {
         ));
         None
     });
+    let known = kept.as_ref().map_or(0, |p| p.off.len());
+    let last = kept.as_ref().and_then(|p| p.off.last().copied());
     let mut place = resume_from(kept, boot.boot_generation, tip);
-    if let Err(e) = write_place(&core.data_dir, &place) {
-        report(format!("{PLACE_FILE} cannot be written ({})", e.kind()));
+    if let Some((after, until)) = place.off.last().copied()
+        && (place.off.len() != known || last != Some((after, until)))
+    {
+        // On purpose, or because the Core before this one ended before its
+        // exporter began: which of them is not known, so it is said.
+        let what = format!(
+            "what was recorded before this start is not exported (log offsets {} to {until}: export was off, or is not known to have been on)",
+            after + 1
+        );
+        eprintln!("modbit-core: telemetry export: {what}");
+        if let Some(a) = core
+            .tools
+            .telemetry
+            .export
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            a.withheld = what;
+        }
     }
+    let cannot_keep = |e: &std::io::Error| format!("{PLACE_FILE} cannot be written ({})", e.kind());
+    let mut on_disk = match write_place(&core.data_dir, &place) {
+        Ok(()) => true,
+        Err(e) => {
+            let what = cannot_keep(&e);
+            eprintln!("modbit-core: telemetry export: {what}");
+            queue.set_place_error(&what);
+            false
+        }
+    };
     // The scanner: when a run ends, its spans are built and queued.
     tokio::spawn(async move {
-        let mut withheld = Withheld::new(place.off.clone());
+        let mut withheld = Withheld::new(core.tenant_id, place.off.clone());
+        let mut ours = Ours::new(core.tenant_id);
         let mut cursor = place.offset;
         loop {
             tokio::time::sleep(Duration::from_millis(
@@ -1348,9 +1428,10 @@ pub(crate) async fn spawn(core: Arc<Core>) {
             // Everything up to `cursor` has been queued; once none of it is
             // still held (it was sent, or its loss was counted) a restart may
             // go on from here.
-            if cursor != place.offset && queue.stats().queue_depth == 0 {
+            let settled = queue.stats().queue_depth == 0;
+            if !on_disk || (settled && cursor != place.offset) {
                 let next = Place {
-                    offset: cursor,
+                    offset: if settled { cursor } else { place.offset },
                     ..place.clone()
                 };
                 let dir = core.data_dir.clone();
@@ -1359,10 +1440,15 @@ pub(crate) async fn spawn(core: Arc<Core>) {
                     tokio::task::spawn_blocking(move || write_place(&dir, &next)).await
                 };
                 match written {
-                    Ok(Ok(())) => place = next,
+                    Ok(Ok(())) => {
+                        place = next;
+                        on_disk = true;
+                        queue.set_place_error("");
+                    }
                     // The one before it stands; tried again at the next scan.
                     Ok(Err(e)) => {
-                        queue.note_error(&format!("{PLACE_FILE} cannot be written ({})", e.kind()));
+                        on_disk = false;
+                        queue.set_place_error(&cannot_keep(&e));
                     }
                     Err(_) => {}
                 }
@@ -1383,9 +1469,7 @@ pub(crate) async fn spawn(core: Arc<Core>) {
                         "RunCompleted" | "RunFailed" | "RunCancelled" => (false, true),
                         _ => continue,
                     };
-                    if e.envelope.tenant_id != core.tenant_id
-                        || withheld.request(&core, &store, task)
-                    {
+                    if e.envelope.tenant_id != core.tenant_id || withheld.request(&store, task) {
                         continue;
                     }
                     if record {
@@ -1395,7 +1479,7 @@ pub(crate) async fn spawn(core: Arc<Core>) {
                         ended.extend(e.envelope.run_id.map(|run| (task, run)));
                     }
                 }
-                count_tasks(&core, &store, &mut withheld);
+                count_tasks(&core, &store, &mut withheld, &mut ours);
                 ended
             };
             for (task, run) in ended {
@@ -1446,13 +1530,12 @@ fn count_record(core: &Core, store: &EventStore, e: &StoredEvent, counted_before
 
 /// How many tasks run, wait to run, and wait for something else: this
 /// tenant's, and none that was there while export was off.
-fn count_tasks(core: &Core, store: &EventStore, withheld: &mut Withheld) {
+fn count_tasks(core: &Core, store: &EventStore, withheld: &mut Withheld, ours: &mut Ours) {
     use modbit_domain::task::{TaskState, WaitReason};
     let mut tasks = [0u64; 3];
+    let tip = store.last_offset().unwrap_or(0);
     for t in store.open_tasks().unwrap_or_default() {
-        let ours =
-            || store.task_recorded_in(&t.session_id, &t.task_id, &core.tenant_id, (0, u64::MAX));
-        if withheld.task(core, store, &t) || !ours().unwrap_or(false) {
+        if withheld.task(store, &t) || !ours.has(store, &t, tip) {
             continue;
         }
         tasks[match t.state {
@@ -1649,9 +1732,9 @@ async fn observe_components(core: &Arc<Core>) {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-        .map(|a| a.queue.stats());
-    if let Some(st) = export {
-        let (state, detail) = if st.requests_failed > 0 && st.last_success_ms == 0 {
+        .map(|a| (a.queue.stats(), a.withheld.clone()));
+    if let Some((st, withheld)) = export {
+        let (state, mut detail) = if st.requests_failed > 0 && st.last_success_ms == 0 {
             (
                 HealthState::Down,
                 format!(
@@ -1661,11 +1744,16 @@ async fn observe_components(core: &Arc<Core>) {
             )
         } else if !st.last_error.is_empty() {
             (HealthState::Degraded, st.last_error.clone())
-        } else if st.requests_ok > 0 {
+        } else if st.last_success_ms > 0 {
+            // A collector that takes the metrics has been observed, also
+            // before a run has ended.
             (HealthState::Ok, format!("{} span(s) sent", st.spans_sent))
         } else {
             (HealthState::Unknown, "nothing exported yet".to_owned())
         };
+        if !withheld.is_empty() {
+            detail = format!("{detail}; {withheld}");
+        }
         t.observe("telemetry", state, &detail);
     }
 }
@@ -1751,6 +1839,13 @@ pub(crate) async fn component_health(core: &Core, env: wire::CommandEnvelope) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+    use modbit_domain::agent::{AgentBinding, AgentKind, AgentNode, AgentStatus};
+    use modbit_domain::event::{Actor, AggregateType};
+    use modbit_domain::run::{OwnerLocation, RunEvent};
+    use modbit_domain::session::SessionEvent;
+    use modbit_domain::task::TaskEvent;
+    use modbit_domain::{AgentId, SessionId};
+    use modbit_event_store::{AppendRequest, NewEvent};
 
     #[test]
     fn the_origin_of_an_endpoint_never_carries_a_credential() {
@@ -1840,6 +1935,28 @@ mod tests {
             resume_from(Some(place(90, 4, &[])), 5, 30),
             place(30, 5, &[(0, 30)])
         );
+        // Its periods are offsets of that log: they say nothing of this one,
+        // neither to withhold what is still to come nor to leave out a part
+        // of what is there.
+        for off in [&[(0, 90)][..], &[(20, 40)], &[(5, 10), (50, 90)]] {
+            assert_eq!(
+                resume_from(Some(place(90, 4, off)), 5, 30),
+                place(30, 5, &[(0, 30)]),
+                "{off:?}"
+            );
+        }
+        assert_eq!(
+            resume_from(Some(place(90, 4, &[(0, 90)])), 1, 0),
+            place(0, 1, &[])
+        );
+        // Nor is a log that has not come as far as the boot that kept the
+        // place the one it was kept for, however long it is.
+        for generation in [1, 3, 4] {
+            assert_eq!(
+                resume_from(Some(place(10, 4, &[(0, 10)])), generation, 30),
+                place(30, generation, &[(0, 30)])
+            );
+        }
     }
 
     #[test]
@@ -1855,6 +1972,178 @@ mod tests {
         assert_eq!(read_place(dir.path()), Ok(Some(place)));
         std::fs::write(dir.path().join(PLACE_FILE), "").unwrap();
         assert!(read_place(dir.path()).is_err());
+    }
+
+    /// A log on the real store, with one session.
+    struct Log {
+        _dir: tempfile::TempDir,
+        store: EventStore,
+        session: SessionId,
+    }
+
+    const US: TenantId = TenantId::from_bytes([1; 16]);
+    const THEM: TenantId = TenantId::from_bytes([2; 16]);
+
+    impl Log {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let store = EventStore::open(dir.path()).unwrap();
+            let mut log = Self {
+                _dir: dir,
+                store,
+                session: SessionId::new(),
+            };
+            let created = SessionEvent::SessionCreated {
+                tenant_id: US,
+                user_id: modbit_domain::UserId::new(),
+                space_id: modbit_domain::SpaceId::new(),
+            };
+            let at = (AggregateType::Session, *log.session.as_bytes());
+            log.add(US, None, at, ("SessionCreated", &created));
+            log
+        }
+
+        /// Append one event and say at which offset it is.
+        fn add(
+            &mut self,
+            tenant: TenantId,
+            task: impl Into<Option<TaskId>>,
+            (aggregate_type, aggregate_id): (AggregateType, [u8; 16]),
+            (name, event): (&str, &impl serde::Serialize),
+        ) -> u64 {
+            let payload = serde_json::to_value(event).unwrap();
+            let stored = self
+                .store
+                .append(AppendRequest {
+                    tenant_id: tenant,
+                    session_id: self.session,
+                    task_id: task.into(),
+                    run_id: None,
+                    turn_id: None,
+                    step_id: None,
+                    aggregate_type,
+                    aggregate_id,
+                    expected_sequence: None,
+                    events: vec![NewEvent::new(name, payload, Actor::Core("test".into()))],
+                })
+                .unwrap();
+            stored.last().unwrap().offset
+        }
+
+        fn add_task(&mut self, tenant: TenantId) -> (TaskId, u64) {
+            let id = TaskId::new();
+            let created = TaskEvent::TaskCreated {
+                session_id: self.session,
+                goal_text: "a task".into(),
+                workspace_id: modbit_domain::WorkspaceId::new(),
+                workspace_root: None,
+                base_revision: None,
+                execution_profile: "local_trusted".into(),
+                policy_profile_id: None,
+                origin: modbit_domain::task::TaskOrigin::Desktop,
+            };
+            let at = (AggregateType::Task, *id.as_bytes());
+            let offset = self.add(tenant, id, at, ("TaskCreated", &created));
+            (id, offset)
+        }
+
+        fn task(&self, id: TaskId) -> modbit_domain::task::Task {
+            self.store.task(&id).unwrap().unwrap()
+        }
+    }
+
+    /// Only a subagent, or only a review, recorded anything while export was
+    /// off: the request it belongs to is withheld, with every other part of
+    /// it, and no other request is.
+    #[test]
+    fn a_request_is_withheld_when_only_its_subagent_or_its_review_ran_while_off() {
+        let mut log = Log::new();
+        let (request, _) = log.add_task(US);
+        let (subagent, subagent_at) = log.add_task(US);
+        let (review, review_at) = log.add_task(US);
+        let (other, other_at) = log.add_task(US);
+        let root = AgentId::new();
+        let node = AgentNode {
+            agent_id: AgentId::new(),
+            task_id: request,
+            parent_agent_id: Some(root),
+            root_agent_id: root,
+            depth: 1,
+            kind: AgentKind::Subagent,
+            status: AgentStatus::Running,
+            run_id: None,
+            capsule_ref: None,
+            binding: AgentBinding::default(),
+            idempotency_key: "k1".into(),
+            owns: vec![],
+            child_task_id: Some(subagent),
+        };
+        let at = (AggregateType::Task, *request.as_bytes());
+        let admitted = TaskEvent::AgentNodeCreated { node };
+        log.add(US, request, at, ("AgentNodeCreated", &admitted));
+        let run = RunId::new();
+        let at = (AggregateType::Run, *run.as_bytes());
+        let created = RunEvent::RunCreated {
+            task_id: request,
+            attempt: 1,
+            owner_location: OwnerLocation::Local,
+            kernel_lease_generation: 1,
+            harness_digest: String::new(),
+        };
+        log.add(US, request, at, ("RunCreated", &created));
+        let leg = RunEvent::ReviewLegActivated {
+            plan_id: "p".into(),
+            slot_id: "review".into(),
+            activation: 1,
+            endpoint: "openai".into(),
+            model: "gpt-5-mini".into(),
+            candidate_revision: 1,
+            gate_ref: String::new(),
+            env_id: String::new(),
+            review_task_id: review,
+            brief_ref: String::new(),
+            reserved_minor: 0,
+        };
+        log.add(US, request, at, ("ReviewLegActivated", &leg));
+
+        for (what, offset) in [("subagent", subagent_at), ("review", review_at)] {
+            for part in [request, subagent, review] {
+                let mut w = Withheld::new(US, vec![(offset - 1, offset)]);
+                assert!(w.request(&log.store, part), "only its {what} ran then");
+                assert!(!w.request(&log.store, other), "another request ({what})");
+            }
+        }
+        let mut w = Withheld::new(US, vec![(other_at - 1, other_at)]);
+        assert!(w.request(&log.store, other));
+        assert!(!w.request(&log.store, request));
+    }
+
+    /// Whose a task is, is asked of the log once: the answer is needed for
+    /// every open task at every scan, with the store held, and finding it
+    /// walks the session's events up to the task's first.
+    #[test]
+    fn whose_a_task_is_is_not_looked_for_again() {
+        let mut log = Log::new();
+        let (mine, _) = log.add_task(US);
+        let (theirs, _) = log.add_task(THEM);
+        let (mine, theirs) = (log.task(mine), log.task(theirs));
+        // A store without these events answers no to whoever asks it.
+        let empty = Log::new();
+        let mut ours = Ours::new(US);
+        assert!(!ours.has(&empty.store, &theirs, 0));
+        let tip = log.store.last_offset().unwrap();
+        assert!(ours.has(&log.store, &mine, tip));
+        assert!(ours.has(&empty.store, &mine, tip), "asked again");
+        // No is not for good, as a task handed over can be worked here; only
+        // what was recorded since is looked at.
+        assert!(!ours.has(&log.store, &theirs, tip));
+        let transition = TaskEvent::TaskCancelled;
+        let at = (AggregateType::Task, *theirs.task_id.as_bytes());
+        let now = log.add(US, theirs.task_id, at, ("TaskCancelled", &transition));
+        let mut asked_since = Ours::new(US);
+        assert!(!asked_since.has(&empty.store, &theirs, now));
+        assert!(!asked_since.has(&log.store, &theirs, now), "walked again");
+        assert!(ours.has(&log.store, &theirs, now));
     }
 
     #[test]

@@ -702,13 +702,30 @@ impl Runtime {
 /// Cancel, durably, a task that has no live loop: its non-terminal runs end
 /// `RunCancelled` with the request's accounting record, then the task
 /// `TaskCancelled`, in one transaction. The same record a loop writes when it
-/// ends cancelled, for a task nothing is running (a parked or suspended one). The caller has already decided the task is not running.
+/// ends cancelled, for a task nothing is running (a parked or suspended one).
+/// The caller has already decided the task is not running.
 pub(crate) fn cancel_without_loop(
     store: &mut EventStore,
     core: &Core,
     task: &Task,
     actor: &Actor,
 ) -> std::result::Result<(), modbit_event_store::Error> {
+    let parts = cancel_parts(store, core.tenant_id, task, actor);
+    let ev = store.append_all(parts, None)?;
+    if let Some(last) = ev.last() {
+        core.last_offset.send_replace(last.offset);
+    }
+    Ok(())
+}
+
+/// What [`cancel_without_loop`] appends, in order.
+pub(crate) fn cancel_parts(
+    store: &EventStore,
+    tenant_id: TenantId,
+    task: &Task,
+    actor: &Actor,
+) -> Vec<AppendRequest> {
+    // Newest first.
     let open: Vec<RunId> = store
         .runs_for_task(&task.task_id)
         .unwrap_or_default()
@@ -717,7 +734,7 @@ pub(crate) fn cancel_without_loop(
         .map(|r| r.run_id)
         .collect();
     let part = |run_id, aggregate_type, aggregate_id, event| AppendRequest {
-        tenant_id: core.tenant_id,
+        tenant_id,
         session_id: task.session_id,
         task_id: Some(task.task_id),
         run_id,
@@ -730,14 +747,14 @@ pub(crate) fn cancel_without_loop(
     };
     // REQ-EPR-010: this is the run's end, so the request's record rides in
     // the same append, as it does when a loop ends.
-    let record = open.last().and_then(|run| {
+    let record = open.first().and_then(|run| {
         let pending = crate::accounting::Pending {
             task_state: "Cancelled",
             stop: String::new(),
             review_pending: false,
         };
         let id = task.task_id;
-        crate::accounting::record_event(store, core.tenant_id, id, "RUN_END", Some(&pending), actor)
+        crate::accounting::record_event(store, tenant_id, id, "RUN_END", Some(&pending), actor)
             .map(|e| part(Some(*run), AggregateType::Task, *id.as_bytes(), e))
     });
     let mut parts: Vec<AppendRequest> = open
@@ -759,11 +776,7 @@ pub(crate) fn cancel_without_loop(
         *task.task_id.as_bytes(),
         cancelled,
     ));
-    let ev = store.append_all(parts, None)?;
-    if let Some(last) = ev.last() {
-        core.last_offset.send_replace(last.offset);
-    }
-    Ok(())
+    parts
 }
 
 /// Append events on several aggregates in one transaction under one lineage

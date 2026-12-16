@@ -423,6 +423,8 @@ struct Queued {
     /// Why the last metrics export failed; empty once one succeeds. Kept
     /// apart from the spans' own error, so neither hides the other.
     metric_error: String,
+    /// Why the exporter's place in the log is not kept; empty once it is.
+    place_error: String,
 }
 
 /// The bounded queue between the Core's span builder and the sender. One
@@ -476,9 +478,15 @@ impl ExportQueue {
     }
 
     /// Report a fault the sender does not see itself (the exporter's place
-    /// in the log could not be read or kept), until spans are next delivered.
+    /// in the log could not be read), until spans are next delivered.
     pub fn note_error(&self, error: &str) {
         self.inner().stats.last_error = error.to_owned();
+    }
+
+    /// Why the exporter's place in the log could not be kept, or nothing once
+    /// it is: no delivery says anything about that.
+    pub fn set_place_error(&self, error: &str) {
+        error.clone_into(&mut self.inner().place_error);
     }
 
     /// A copy of the counters.
@@ -486,8 +494,10 @@ impl ExportQueue {
     pub fn stats(&self) -> ExportStats {
         let q = self.inner();
         let mut st = q.stats.clone();
-        if st.last_error.is_empty() {
-            st.last_error.clone_from(&q.metric_error);
+        for other in [&q.place_error, &q.metric_error] {
+            if st.last_error.is_empty() {
+                st.last_error.clone_from(other);
+            }
         }
         st
     }
@@ -1008,6 +1018,21 @@ mod tests {
         assert!(q.stats().last_error.contains("refused 1 span"));
         q.inner().metric_error.clear();
         assert!(q.stats().last_error.contains("refused 1 span"));
+    }
+
+    #[test]
+    fn a_place_that_cannot_be_kept_is_a_fault_until_it_is_whatever_is_delivered() {
+        let q = ExportQueue::new(10);
+        q.set_place_error("the place: no space");
+        q.push(vec![span("s", vec![])]);
+        let b = q.take_batch(1).unwrap();
+        q.delivered(b.spans.len() as u64, Some(0));
+        assert_eq!(q.stats().last_error, "the place: no space");
+        q.inner().metric_error = "metrics: 503".into();
+        q.set_place_error("");
+        assert_eq!(q.stats().last_error, "metrics: 503");
+        q.inner().metric_error.clear();
+        assert_eq!(q.stats().last_error, "");
     }
 
     #[test]

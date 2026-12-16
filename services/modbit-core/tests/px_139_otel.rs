@@ -1844,6 +1844,24 @@ async fn resume(c: &mut Client, task: &Id, g: Option<u64>, id: u8) {
     );
 }
 
+/// The `telemetry` component as this process sees it from now on: not what the
+/// one before it left, nor a sample taken before the exporter had begun.
+async fn telemetry_observed(core: &CoreProcess) -> modbit_protocol::v1::ComponentHealthView {
+    let asked = health(core).await.now_ms;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let t = component(core, "telemetry").await;
+        if let Some(t) = t.as_ref().filter(|t| t.observed_at_ms > asked) {
+            return t.clone();
+        }
+        assert!(Instant::now() < deadline, "never observed: {t:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// What the `telemetry` component says when a start opened an off period.
+const WITHHELD_SAID: &str = "recorded before this start is not exported";
+
 /// On, then off, then on again (and once more) on one profile. What was
 /// recorded while export was off never leaves: not a run that ended then, not
 /// one suspended then that ends after export is on, in no span and in no
@@ -1903,6 +1921,9 @@ async fn nothing_of_an_off_period_leaves(off: impl Fn(&std::path::Path, bool), w
     let mut c = core.client().await;
     let waiting = || second.metric_value("modbit.tasks", "modbit.task.state", "waiting");
     eventually(30, "metrics", || waiting().is_some()).await;
+    // That something is withheld is said, by the process that found it.
+    let t = telemetry_observed(&core).await;
+    assert!(t.detail.contains(WITHHELD_SAID), "nobody is told: {t:?}");
     let waiting = waiting();
     resume(&mut c, &resumed, g, 0x31).await;
     let after = task_with_goal(&mut c, &session, g, &root, 0x32, "note four").await;
@@ -1933,6 +1954,8 @@ async fn nothing_of_an_off_period_leaves(off: impl Fn(&std::path::Path, bool), w
     let core = boot(&env(&second.base));
     let mut c = core.client().await;
     resume(&mut c, &resumed_later, g, 0x34).await;
+    let t = telemetry_observed(&core).await;
+    assert!(!t.detail.contains(WITHHELD_SAID), "said again: {t:?}");
     let last = task_with_goal(&mut c, &session, g, &root, 0x35, "note five").await;
     run_span(&second, &last).await;
     let total = total_of(&mut c, &last).await;
@@ -2446,6 +2469,121 @@ async fn qual_px_139_a_place_in_the_log_that_cannot_be_read_is_said_and_the_expo
     let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
     let t = component_in(&core, "telemetry", "DEGRADED").await;
     assert!(t.detail.contains("otlp-cursor.json"), "{t:?}");
+    let mut c = core.client().await;
+    let (next, _) = quick_task(&mut c, &session, g, &root, 0x14).await;
+    run_span(&collector, &next).await;
+    drop(repo);
+}
+
+/// A place in the log that could not be kept is a fault until it is kept, not
+/// until some later run happens to be exported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_139_a_place_that_is_kept_again_is_no_longer_a_fault() {
+    let (repo, root) = plain_repo(&[("notes.md", "notes\n")]);
+    let (base, _seen) = scripted_model(vec![plan(), complete()], vec![]).await;
+    let collector = CollectorProcess::start();
+    let dir = tempfile::tempdir().unwrap();
+    // The file is written beside its place first: a directory there makes
+    // every write fail.
+    let blocked = dir.path().join("otlp-cursor.json.tmp");
+    let recovered = async |core: &CoreProcess, what: &str| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let e = health(core).await.export.unwrap();
+            let t = component(core, "telemetry").await;
+            if e.last_error.is_empty() && t.as_ref().is_some_and(|t| t.state != "DEGRADED") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what}: kept again and still a fault: {t:?} {e:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    let mut core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x11).await;
+    std::fs::create_dir(&blocked).unwrap();
+    let (task, _) = quick_task(&mut c, &session, g, &root, 0x12).await;
+    run_span(&collector, &task).await;
+    let t = component_in(&core, "telemetry", "DEGRADED").await;
+    assert!(t.detail.contains("cannot be written"), "{t:?}");
+    std::fs::remove_dir(&blocked).unwrap();
+    recovered(&core, "in a running Core").await;
+    core.kill();
+
+    // The same when the first write of a start fails.
+    std::fs::create_dir(&blocked).unwrap();
+    let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let t = component_in(&core, "telemetry", "DEGRADED").await;
+    assert!(t.detail.contains("cannot be written"), "{t:?}");
+    std::fs::remove_dir(&blocked).unwrap();
+    recovered(&core, "at a start").await;
+    drop(repo);
+}
+
+/// The store was replaced and the exporter's place was not: the off periods
+/// in it are offsets of a log that is gone, and withhold nothing of this one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_139_an_off_period_of_a_log_that_is_gone_withholds_nothing() {
+    let (repo, root) = plain_repo(&[("notes.md", "notes\n")]);
+    let (base, _seen) = scripted_model(vec![plan(), complete()], vec![]).await;
+    let collector = CollectorProcess::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = spawn(dir.path(), &base, &[]);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x11).await;
+    for n in 0..3 {
+        quick_task(&mut c, &session, g, &root, 0x20 + 2 * n).await;
+    }
+    core.kill();
+    let mut core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    health(&core).await;
+    core.kill();
+    let kept = std::fs::read_to_string(dir.path().join("otlp-cursor.json")).unwrap();
+    let kept: Value = serde_json::from_str(&kept).unwrap();
+    assert!(kept["off"][0][1].as_u64().unwrap() > 100, "{kept}");
+
+    std::fs::remove_dir_all(dir.path().join("core")).unwrap();
+    let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x12).await;
+    let (task, _) = quick_task(&mut c, &session, g, &root, 0x30).await;
+    run_span(&collector, &task).await;
+    drop(repo);
+}
+
+/// A Core that died after it took its boot from the store and before it kept
+/// a place looks to the next one as a Core that did not export. What is then
+/// withheld is said at once, also when the last thing known of the exporter
+/// is that it was well, and the next runs are exported.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn qual_px_139_a_start_that_died_before_its_exporter_began_is_said() {
+    let (repo, root) = plain_repo(&[("notes.md", "notes\n")]);
+    let (base, _seen) = scripted_model(vec![plan(), complete()], vec![]).await;
+    let collector = CollectorProcess::start();
+    let dir = tempfile::tempdir().unwrap();
+    let mut core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x11).await;
+    let (first, _) = quick_task(&mut c, &session, g, &root, 0x12).await;
+    run_span(&collector, &first).await;
+    component_in(&core, "telemetry", "OK").await;
+    core.kill();
+    // What the Core had recorded since it last kept its place, ...
+    let file = dir.path().join("otlp-cursor.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    kept["offset"] = json!(kept["offset"].as_u64().unwrap() - 5);
+    std::fs::write(&file, kept.to_string()).unwrap();
+    // ... and the dead start, as far as it came.
+    modbit_event_store::EventStore::open(&dir.path().join("core"))
+        .unwrap()
+        .recover_on_start()
+        .unwrap();
+    let core = spawn(dir.path(), &base, &otlp_env(&collector.base));
+    let t = telemetry_observed(&core).await;
+    assert!(t.detail.contains(WITHHELD_SAID), "nobody is told: {t:?}");
     let mut c = core.client().await;
     let (next, _) = quick_task(&mut c, &session, g, &root, 0x14).await;
     run_span(&collector, &next).await;
