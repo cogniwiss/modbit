@@ -891,6 +891,10 @@ fn px_236_patterns_candidates_and_versions_stay_under_their_tenant_and_repositor
     let next = Maintainer::consolidate(&lb1, &sealed[3..4], 2).unwrap();
     assert_eq!(next[0].supersedes, Some(of(&b1).pattern_id));
     assert!(heads(&la1).contains(&of(&a1).pattern_id), "still a head");
+    // Tenant B's is now the latest revision of that claim, and no
+    // predecessor of tenant A's next one.
+    let next = Maintainer::consolidate(&operator, &sealed[..2], 3).unwrap();
+    assert_eq!(next[0].supersedes, Some(of(&a1).pattern_id));
 
     // A trace relabelled in memory is not the one that was sealed.
     let mut relabelled = sealed[0].clone();
