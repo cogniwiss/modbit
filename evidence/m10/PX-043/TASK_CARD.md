@@ -26,3 +26,8 @@
 
 - `evidence.json` and `ci-run-39873543897.json` in this directory
 - `head-of-line-2026-12-12.txt`: a ListTerminals waiting on a silent broker held every later command of the connection (Windows CI run 48909522158); fixed and proven by `terminal_stream.rs::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command`
+
+## Correction landed 2026-12-16 (cogniwiss/modbit#278)
+
+- A listing waiting on a silent broker holds no other command of the connection. Squash-merged to main as c553ea17 from head 4eb29a09; hosted run 49749798188 passed every job (`ci-run-49749798188.json`). Status unchanged (COMPLETE).
+- Still open, unchanged by this: agent terminals accept a client's typed input, against DR-PX-2026-10-03-007 (graph note of 2026-11-07; the build is PX-048's).

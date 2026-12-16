@@ -60,3 +60,28 @@
 - Built: `trace_of_run` ends a run's trace at the `TaskReturnedToWork` that follows the run's end and takes the record as of that event (`accounting::derive_until`), where no candidate of the run stands. Such a run is sealed `FAILED` when its candidate is sent back, instead of waiting for the review. A run whose candidate was not sent back is judged as before.
 - Proof: `services/modbit-core/tests/review_return_race.rs::a_returned_runs_trace_does_not_take_the_next_runs_result`, on the real Core; `mutation-check-2026-12-11.txt` (M7). The same file covers the review path's two corrections, on the EPR-007 card.
 - Landed 2026-12-14: merged to main as 569f79e6 (cogniwiss/modbit#285) from head 4180c7ba; hosted run 49093696205 passed all 19 jobs, `CI_COMPATIBLE summary` included. Status unchanged (COMPLETE).
+
+## Correction 2026-12-12: a reviewer's report is not its decision
+
+- Finding: `px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided` was intermittent: main CI run 48757224265 (rust CI_COMPATIBLE, ubuntu-latest, base 87650cd7) and about 1 run in 3 locally on macOS. It failed at the final assertion with `BLOCK: the trace says what the record says`, trace `VERIFIED`, record `verified_success:false, review_pending:false`.
+- Cause: a race in the product, not in the test. `review.report` appends `ReviewerResultRecorded` on the candidate while the reviewer is still running. The decision it leads to (`ReviewDecisionRecorded` ACCEPT or RETURN, a revision) is appended later, by `critique::conclude_review` once the review task has ended and its environment has been disposed. `accounting::derive` counted a reported leg as no longer pending. With no RETURN on the log yet, the request read `verified_success:true, final_outcome:"pass"`. If the trace producer ticked in that window, it sealed the BLOCKed candidate `VERIFIED`. The record then settled to FAILED, but the sealed trace stayed `VERIFIED`. Any other reader of the record in that window saw the same false pass.
+- Classification before: BROKEN-DRIFTED (evidence semantics). First missing link: `derive` treated a reviewer result as the review's conclusion.
+- Evidence tier: release-critical (evidence semantics). Canonical owner: `accounting::derive`, the one definition of a request's outcome (EPR-010).
+
+### Correction landed in #277 (28e462fa, merged as ab5b1db1)
+
+- Two corrections were made independently: PR #280 (aeba25a4) and #277. #277's is the one kept. In `accounting::derive`, `review_pending` also holds while the reviewer's report on the candidate's current revision has no review decision after it (the reviewer's own or a person's), unless the request is terminal. #277 adds the unit test `a_reported_review_is_pending_until_its_decision_is_recorded`. #280 merged main and dropped its own condition. It now carries only this real-Core proof.
+- No test assertion was changed. The producer and the reviewer are unchanged.
+
+### Proof (local, macOS arm64; real Core, real socket, real git repositories, real verification engine through `modbit-execd`, real isolated review, real lab; scripted model)
+
+All of it is in `flake-2026-12-12.txt`:
+- BEFORE: a temporary 1.5 s sleep in `conclude_review` before the decision is appended widens the window. The base code (87650cd7) then fails every run with the CI message.
+- The independent correction (aeba25a4), with the same delay: both `px_189_trace_outcome` tests pass, as do `px_214_reviewer_findings`, `px_220_delegation_outcome` (3) and `qual_epr_010_…`. Its mutation check (condition neutralised, delay kept) fails with `left: "VERIFIED"`. With the delay removed, 20 consecutive runs pass.
+- #277's correction (PR head 775f92ca), with the same delay: both `px_189_trace_outcome` tests pass. Its mutation check (`|| (!rec.request.terminal` → `|| (false && !rec.request.terminal`, delay kept) fails with `left: "VERIFIED" right: "FAILED"`, the CI symptom. So #277's version kills the race.
+- The probe delay and diagnostics were never committed.
+
+### Remaining gaps
+
+- If the Core stops between a reviewer's report and its decision, the request stays open until a person decides. `on_review_end` is not re-driven on restart (as before).
+- Local-run setup note: `cargo test -p modbit-core` alone does not build `modbit-execd`. Without it every verification command reads `exit=None no terminal broker attached`, and the reviewed test stalls before its review. CI builds the workspace, so CI is unaffected.

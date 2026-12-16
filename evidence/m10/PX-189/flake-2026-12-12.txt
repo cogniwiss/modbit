@@ -1,0 +1,87 @@
+PX-189 flake: px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided
+Base: main 87650cd7. Host: macOS arm64, 27.2.1. Real Core, modbit-execd built, scripted model.
+
+=== CI (main, run 48757224265, rust CI_COMPATIBLE ubuntu-latest): the intermittent failure
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (195560) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:591:9:
+assertion `left == right` failed: BLOCK: the trace says what the record says: {"candidate_revision":3,"escalations":0,"final_outcome":"partial","first_pass_success":false,"human_interventions":0,"repair_turns":0,"review_pending":false,"revisions":0,"stop":"","task_state":"ReadyForReview","terminal":false,"verification":"PASSED","verified_success":false}
+  left: "VERIFIED"
+ right: "FAILED"
+
+=== BEFORE: base code + a temporary 1500 ms sleep in critique::conclude_review before the decision is appended (deterministic reproduction; line 592 because a temporary one-line diagnostic was in the test, removed before commit)
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
+
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (78370578) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:592:9:
+assertion `left == right` failed: BLOCK: the trace says what the record says: {"candidate_revision":3,"escalations":0,"final_outcome":"partial","first_pass_success":false,"human_interventions":0,"repair_turns":0,"review_pending":false,"revisions":0,"stop":"","task_state":"ReadyForReview","terminal":false,"verification":"PASSED","verified_success":false}
+  left: "VERIFIED"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 9.75s
+
+exit=101
+
+=== AFTER: the independent correction (aeba25a4, superseded by #277) + the same 1500 ms sleep
+test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... ok
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 19.83s
+px189 exit=0
+test px_214_the_reviewers_findings_one_by_one_with_fix_and_dismiss ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.69s
+px214 exit=0
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.70s
+px220 exit=0
+test qual_epr_010_the_request_record_reconciles_to_provider_usage_and_keeps_legs_and_gates_apart ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 209 filtered out; finished in 5.80s
+epr010 exit=0
+
+=== MUTATION of the independent correction (delay 1500ms injected before conclude_review's decision; fix neutralised: '|| undecided_report' -> '|| false')
+(sed matched 1 line)
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
+
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (78423775) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:592:9:
+assertion `left == right` failed: BLOCK: the trace says what the record says: {"candidate_revision":3,"escalations":0,"final_outcome":"partial","first_pass_success":false,"human_interventions":0,"repair_turns":0,"review_pending":false,"revisions":0,"stop":"","task_state":"ReadyForReview","terminal":false,"verification":"PASSED","verified_success":false}
+  left: "VERIFIED"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 10.02s
+
+mutation exit=101
+=== RESTORED fix; removing the probe delay and the test diagnostics
+
+=== LOOP: the independent correction (aeba25a4), probe delay removed, 20 consecutive runs
+run 1 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.17s
+run 2 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.03s
+run 3 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 18.23s
+run 4 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 20.92s
+run 5 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.24s
+run 6 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.75s
+run 7 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.10s
+run 8 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.27s
+run 9 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 16.97s
+run 10 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.16s
+run 11 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.43s
+run 12 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.89s
+run 13 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.34s
+run 14 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.27s
+run 15 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.42s
+run 16 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 18.16s
+run 17 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.60s
+run 18 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.46s
+run 19 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.75s
+run 20 exit=0 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 17.79s
+LOOPDONE
+
+=== #277's correction (the one kept on main; PR head 775f92ca, merged as ab5b1db1), same 1500 ms sleep, then its mutation check
+=== #277 head 775f92ca + 1500 ms delay before conclude_review's decision
+test px_189_a_trace_is_verified_only_when_the_accounting_record_says_the_request_was ... ok
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.10s
+exit=0
+=== MUTATION: #277's report-without-decision clause neutralised ('|| (!rec.request.terminal' -> '|| (false && !rec.request.terminal'), delay kept
+sed matched: 1
+test px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided ... FAILED
+thread 'px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided' (78748920) panicked at services/modbit-core/tests/px_189_trace_outcome.rs:591:9:
+  left: "VERIFIED"
+ right: "FAILED"
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 9.95s
+exit=101
+=== restored
+(accounting.rs, critique.rs, skills.rs and px_189_trace_outcome.rs are byte-identical between 775f92ca and main's ab5b1db1: git diff --stat is empty.)
