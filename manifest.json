@@ -7,8 +7,8 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2646,
-    "docs_bytes": 2506932
+    "root_and_tooling": 2667,
+    "docs_bytes": 2516797
   },
   "sections": [
     {
@@ -212,8 +212,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Durable State, Memory, Compaction, and Checkpoints",
-      "bytes": 19293,
-      "sha256": "745dcbfb281579d4e4400b4cf3b2afb9deac57acc2e44d9cead81cf6c13e12bd"
+      "bytes": 19543,
+      "sha256": "ca76cc720da6a417520949022612758b9fd8b500eb0eec9ba5087ee270263976"
     },
     {
       "path": "docs/20_WORKSPACE_GIT_AND_TRUSTED_CODE_SURFACE.md",
@@ -248,8 +248,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Security, Policy, Capabilities, Secrets, and Effect Ledger",
-      "bytes": 20490,
-      "sha256": "5b46eabc1fe83deee7155bc40860a8d2e98d658d2810e40d3183c6ccce5c1364"
+      "bytes": 20729,
+      "sha256": "785dbcda2a18b0a49e4f4f4252f15328220265aa3bb8d2bd93916e4378de3429"
     },
     {
       "path": "docs/24_CLOUD_CONTROL_PLANE_AND_SYNC.md",
@@ -275,8 +275,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Skill Registry and Evolution Integration — Skill Evolution Without a Second Runtime",
-      "bytes": 11590,
-      "sha256": "e5b69188c09e95c66a4bb2b42549e00b5f55790b81c163d29f892c62d6a1eec3"
+      "bytes": 12435,
+      "sha256": "8509b13e025b4da3fa22bca8afbad489d8a3f828d2fa9609e466f48f85d9469c"
     },
     {
       "path": "docs/27_EXECUTION_POLICY_ROUTER_AND_VERIFIED_ORCHESTRATION.md",
@@ -347,8 +347,8 @@
       "section": "implementation",
       "section_title": "Implementation specifications",
       "title": "Observability, Cost, and Operations Data",
-      "bytes": 15216,
-      "sha256": "9ac96f0babd8de75c4be5d65028bd8c22cda17da27d89ad2dee53dc07192affd"
+      "bytes": 23747,
+      "sha256": "cc25f499dcfd5d6791c808ff5004d2ab9c7e9211c0e29445722c942a976fe788"
     },
     {
       "path": "docs/35_DEPENDENCY_AND_BINDING_DECISIONS.md",
@@ -3614,6 +3614,46 @@
       "sha256": "18e0c1e992f67fb06a0d0c7e1a12108e37da67337609c7c5d37a7e071f19fbad"
     },
     {
+      "path": "evidence/m10/PX-139/TASK_CARD.md",
+      "bytes": 16571,
+      "sha256": "9652fd6c8764e22be0f15609fa501e100ae0373c2746f596107349112314b755"
+    },
+    {
+      "path": "evidence/m10/PX-139/local-gates-2026-12-16.txt",
+      "bytes": 11952,
+      "sha256": "4f837aa6a498c417399c1727982eae069c79b78bd327ae848d5f1ff7822258f1"
+    },
+    {
+      "path": "evidence/m10/PX-139/mutation-check-2026-12-16.txt",
+      "bytes": 25529,
+      "sha256": "60b63877e17a95fc57c590c5232a1f5a01c54957ebd9e22a8fc5441896344684"
+    },
+    {
+      "path": "evidence/m10/PX-139/new-tests-on-the-old-source.txt",
+      "bytes": 3770,
+      "sha256": "1e922eaf6f499343e07e93aeae63c2ba6e12235080dcba7ff19469a521605457"
+    },
+    {
+      "path": "evidence/m10/PX-139/otelcol-config.yaml",
+      "bytes": 317,
+      "sha256": "b1cbccc7cb1aaf71e9d94008c0326ca2b5c8c427a53e9b06373c7ab902a26bab"
+    },
+    {
+      "path": "evidence/m10/PX-139/pre-ci-tests-on-the-reviewed-source.txt",
+      "bytes": 2265,
+      "sha256": "8ce6c30e0fbf05c475456f7f79bd014fb026d98f8e20c8ad71b8b6be0d174da8"
+    },
+    {
+      "path": "evidence/m10/PX-139/review-tests-on-the-reviewed-source.txt",
+      "bytes": 6373,
+      "sha256": "d83b22f343359389d3c64eb60ed9f36342d17189bf5f7f388978aada2e40a0d1"
+    },
+    {
+      "path": "evidence/m10/PX-139/second-review-tests-on-the-reviewed-source.txt",
+      "bytes": 2795,
+      "sha256": "bdd2495f61c77d492a77a9263c1cf7dcbc72fa3c9fb93dfd1474186d25880732"
+    },
+    {
       "path": "evidence/m10/PX-141/TASK_CARD.md",
       "bytes": 2464,
       "sha256": "3e8bc5d9905e441fe8619147a9619f8cfc95dc0e8a707235ddb9765744e23326"
@@ -3755,8 +3795,8 @@
     },
     {
       "path": "evidence/m10/PX-144/TASK_CARD.md",
-      "bytes": 1148,
-      "sha256": "39f25d8e0b67ca36a2d4d95f6213ebe457ee1fa912b39f47ba2a43ce6167a751"
+      "bytes": 21996,
+      "sha256": "8dfb2ebcd1b6e309d0f5dfe1e1588050bac273d76e250d4711f1a2aba6e2bf51"
     },
     {
       "path": "evidence/m10/PX-144/live-approvals-run-1.json",
@@ -3774,9 +3814,29 @@
       "sha256": "074ebd11d88dec3b16204212a8a0f90b2502417f997fcbeec4bb0223d32b6d89"
     },
     {
+      "path": "evidence/m10/PX-144/mutation-check.txt",
+      "bytes": 80667,
+      "sha256": "482946b09ff99ba1ab03edd7102eac73fcd84d172b6ba82ed15d82e9f43617d0"
+    },
+    {
       "path": "evidence/m10/PX-145/TASK_CARD.md",
-      "bytes": 1313,
-      "sha256": "40df26a5a73126102e31b0b3b1f2b6e58f7d4e8cb2dc0358e083e3c0cba31811"
+      "bytes": 3694,
+      "sha256": "b277fcdcdb23aee51c14b3b69d9690bdafe6f75db80569f1f962221a0db76ae5"
+    },
+    {
+      "path": "evidence/m10/PX-145/linked-directory-red.txt",
+      "bytes": 1502,
+      "sha256": "0cb941903ad34b36904cc518c2220670d441a51607e15c1b07a83fc05889130e"
+    },
+    {
+      "path": "evidence/m10/PX-145/linked-paths-and-run-modes-tests.txt",
+      "bytes": 1236,
+      "sha256": "fbe5399de14008f219565f0c50aa732746e891dc280ae2cdc724f0bd4d352f11"
+    },
+    {
+      "path": "evidence/m10/PX-145/linked-siblings-red.txt",
+      "bytes": 5734,
+      "sha256": "4783d330c4bdc4d1d67c8057be425c73fdfb9c336509b3b339dea199cc6d068e"
     },
     {
       "path": "evidence/m10/PX-145/live-desktop-run-1.json",
@@ -3802,6 +3862,11 @@
       "path": "evidence/m10/PX-145/live-desktop-run-5.json",
       "bytes": 757,
       "sha256": "62a8b1be0c876cb0bae373249d5169128cf6a51f5385b64eedf6a981cbccea80"
+    },
+    {
+      "path": "evidence/m10/PX-145/mutation-check.txt",
+      "bytes": 6121,
+      "sha256": "16470d97657d074bebba29a644e0e971c27699c56e7228fe0c05ebd820c66851"
     },
     {
       "path": "evidence/m10/PX-145/rust-tests.txt",
@@ -3880,8 +3945,8 @@
     },
     {
       "path": "evidence/m10/PX-149/TASK_CARD.md",
-      "bytes": 1336,
-      "sha256": "84d63c6657bc80cf54229b1540b68eb65eecdcf277df9c97f1578b0ba77f3134"
+      "bytes": 1710,
+      "sha256": "81ddf58c0aaed2de2ab1faa750560c107af917c7edb15be7ce32e16065057f7e"
     },
     {
       "path": "evidence/m10/PX-149/ci-per-os-42384475339.txt",
@@ -6680,13 +6745,28 @@
     },
     {
       "path": "evidence/m11/PX-220/TASK_CARD.md",
-      "bytes": 6031,
-      "sha256": "3c5e97a40e27815d90e0ce9cd6776aa59e1fb7e91af3c58b27d76dda82f84d69"
+      "bytes": 17732,
+      "sha256": "4ab385b8d006ac88ff8ee09d4010c4be3b2ee2c2430602632633a0c09d45b72b"
     },
     {
       "path": "evidence/m11/PX-220/mutation-check-2026-12-10.txt",
       "bytes": 3499,
       "sha256": "350252c225b31de37c09a53d654053fbe84ec71cce93ffec5435fd26984b9056"
+    },
+    {
+      "path": "evidence/m11/PX-220/mutation-check-2026-12-16-pre-ci.txt",
+      "bytes": 9602,
+      "sha256": "e3661505a6d3d25c049ff4ab42fc33252cfabe48eb7c5c0af46b37abcec584b1"
+    },
+    {
+      "path": "evidence/m11/PX-220/mutation-check-2026-12-16.txt",
+      "bytes": 16899,
+      "sha256": "2cedd1ec06ae234d26fc1cb7bd0932d122dd41eb27c277fbbe2bd7abbfbe45ac"
+    },
+    {
+      "path": "evidence/m11/PX-220/reproduction-2026-12-16.txt",
+      "bytes": 3036,
+      "sha256": "9245d50e8b7c473a93ca690beb7f2f0aa950457afcafa8d0252daa9e481d8655"
     },
     {
       "path": "evidence/m11/PX-223/TASK_CARD.md",
@@ -6710,13 +6790,28 @@
     },
     {
       "path": "evidence/m11/PX-230/TASK_CARD.md",
-      "bytes": 9854,
-      "sha256": "2c0618fcd65ced9a1f24f7906e09542f9e9848a917536c439e09e77cbb4f8045"
+      "bytes": 12483,
+      "sha256": "f13759edbdebce91f9311af28a41835a2e81382e69e001e26a16f5ae9c28f216"
     },
     {
       "path": "evidence/m11/PX-230/mutation-check-2026-12-11.txt",
       "bytes": 7320,
       "sha256": "7f01cbbc6cddefa1aec4c575edfc54e9dde9563f87e581f8fb79ed2393f50ffa"
+    },
+    {
+      "path": "evidence/m11/PX-230/mutation-check-2026-12-16.txt",
+      "bytes": 1958,
+      "sha256": "734336546b7edcdd2d9cf722441e0080bbfd59f56e6e065f3924816abda54faf"
+    },
+    {
+      "path": "evidence/m11/PX-230/raw-baseline-2026-12-16.txt",
+      "bytes": 1501,
+      "sha256": "e23b529616a92e4cf02a5bed5d5b001461050ab14966cbcad1a622b115819f7d"
+    },
+    {
+      "path": "evidence/m11/PX-230/reproduction-2026-12-16.txt",
+      "bytes": 970,
+      "sha256": "38855656a24484e336031e8fd61ec166b9002750eb4e999c069804e8140f6f69"
     },
     {
       "path": "evidence/m11/PX-232/TASK_CARD.md",
@@ -6730,8 +6825,8 @@
     },
     {
       "path": "evidence/m11/PX-236/TASK_CARD.md",
-      "bytes": 12256,
-      "sha256": "8b9cd9e4d703dcf8188056ccadc6ef5cc83fe7c9e376b615e9b99a402933398f"
+      "bytes": 16527,
+      "sha256": "458380e893e055dc13ada9b4da235de5be99f3fc6677f1cc50f40770ca0b7ce3"
     },
     {
       "path": "evidence/m11/PX-236/mutation-check-2026-12-10.txt",
@@ -6739,9 +6834,19 @@
       "sha256": "3cac8bad8d6ec84f811b81435dfd65ac25e31580b65a300697109861cad527d2"
     },
     {
+      "path": "evidence/m11/PX-236/mutation-check-2026-12-16.txt",
+      "bytes": 6480,
+      "sha256": "da8b71f97e180da4f64258c53acec809c41c3a39e6f3832b9df083140eaf48a4"
+    },
+    {
       "path": "evidence/m11/PX-236/reproduction-2026-12-10.txt",
       "bytes": 2347,
       "sha256": "5c408d0b10f3f6305cb69ae48922405f1a6369c981d9639fdcf1c1aa155f58a4"
+    },
+    {
+      "path": "evidence/m11/PX-236/reproduction-2026-12-16.txt",
+      "bytes": 2244,
+      "sha256": "bb6e1563dcb726bbbb74e4a90b18e5333d5ea88789c59ecc65ed140fc9b54f00"
     },
     {
       "path": "evidence/m2/IMP-EV-0011/TASK_CARD.md",
@@ -14105,8 +14210,8 @@
     },
     {
       "path": "tools/build_manifest.py",
-      "bytes": 14871,
-      "sha256": "b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7"
+      "bytes": 14905,
+      "sha256": "664f27568b0fdb60d486e31663c6eab8a3b6be18db7df4a3edcaa2aa75148b53"
     },
     {
       "path": "tools/check_dossier.py",
