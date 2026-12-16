@@ -25,3 +25,4 @@
 ## Evidence
 
 - `evidence.json` and `ci-run-39873543897.json` in this directory
+- `head-of-line-2026-12-12.txt`: a ListTerminals waiting on a silent broker held every later command of the connection (Windows CI run 48909522158); fixed and proven by `terminal_stream.rs::px_043_a_listing_waiting_on_a_silent_broker_holds_no_other_command`

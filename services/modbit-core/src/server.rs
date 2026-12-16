@@ -1237,6 +1237,42 @@ async fn delivering_events(
     }
 }
 
+/// Commands a connection answers beside its ordered line: reads that wait on
+/// a process outside the Core (the terminal broker) and touch no state of the
+/// connection. The Core answers a connection's other commands one at a time,
+/// in the order it read them; one of these waiting on a broker that answers
+/// nothing would hold every later command, store-only reads included (Windows
+/// CI run 48909522158: `ListTerminals` at the head, the change set and the
+/// evidence receipts waiting behind it). Its ack names its command id, which
+/// is how every client matches an ack to its command.
+fn answered_beside_the_line(command_type: &str) -> bool {
+    command_type == "ListTerminals"
+}
+
+/// How many such commands of one connection may wait at once; one more is
+/// refused by name rather than queued without bound.
+const MAX_BESIDE_THE_LINE: usize = 8;
+
+/// Write a command's ack. REQ-EV-0017: a rejection is error text on its way to
+/// a person; whatever produced it, it leaves redacted.
+async fn write_ack(
+    core: &Core,
+    stream: &mut tokio::io::WriteHalf<BoxedStream>,
+    mut ack: CommandAck,
+) -> Result<()> {
+    if !ack.error_message.is_empty() {
+        ack.error_message = core.tools.redactor().error_text(&ack.error_message);
+    }
+    write_frame(
+        stream,
+        &SurfaceFrame {
+            body: Some(Body::CommandAck(ack)),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn serve_frames(
     core: &Arc<Core>,
@@ -1252,6 +1288,11 @@ async fn serve_frames(
     terms: &mut crate::terminal_stream::Terminals,
     terms_rx: &mut crate::terminal_stream::TerminalQueue,
 ) -> Result<()> {
+    // Commands answered beside the connection's ordered line (see
+    // [`answered_beside_the_line`]), each with the command id it answers.
+    let mut beside: tokio::task::JoinSet<CommandAck> = tokio::task::JoinSet::new();
+    let mut beside_ids: std::collections::HashMap<tokio::task::Id, Option<wire::Id>> =
+        std::collections::HashMap::new();
     loop {
         // Drain any events the subscriber has not seen yet, in bounded batches.
         if let Some((session, after)) = subscription.as_mut() {
@@ -1287,6 +1328,23 @@ async fn serve_frames(
                 }
                 Some(Err(e)) => return Err(e.into()),
             },
+            // A command answered beside the line has its answer.
+            done = beside.join_next_with_id(), if !beside.is_empty() => {
+                let ack = match done {
+                    Some(Ok((id, ack))) => {
+                        beside_ids.remove(&id);
+                        ack
+                    }
+                    Some(Err(e)) => reject(
+                        beside_ids.remove(&e.id()).flatten(),
+                        "INTERNAL",
+                        format!("the command did not finish: {e}"),
+                    ),
+                    None => continue,
+                };
+                write_ack(core, stream, ack).await?;
+                None
+            }
             // PX-043: a slice of a terminal stream this connection attached to.
             f = terms_rx.recv() => {
                 if let Some(f) = f {
@@ -1368,9 +1426,27 @@ async fn serve_frames(
                     _ if env.command_type == "UnwatchBrowserView" => {
                         unwatch_browser_view(core, env, views).await
                     }
-                    // PX-043 / PX-099: the terminal registry and stream.
-                    _ if env.command_type == "ListTerminals" => {
-                        crate::terminal_stream::list_terminals(core, env).await
+                    // PX-043: the registry asks the broker; it is answered beside the
+                    // line, so a broker that is slow or silent holds no other command.
+                    _ if answered_beside_the_line(&env.command_type) => {
+                        if beside.len() >= MAX_BESIDE_THE_LINE {
+                            reject(
+                                env.command_id.clone(),
+                                "BROKER_UNAVAILABLE",
+                                format!(
+                                    "{MAX_BESIDE_THE_LINE} earlier `{}` commands of this connection are still waiting on the broker",
+                                    env.command_type
+                                ),
+                            )
+                        } else {
+                            let cid = env.command_id.clone();
+                            let c = Arc::clone(core);
+                            let handle = beside.spawn(async move {
+                                crate::terminal_stream::list_terminals(&c, env).await
+                            });
+                            beside_ids.insert(handle.id(), cid);
+                            continue;
+                        }
                     }
                     _ if env.command_type == "AttachTerminal" => {
                         crate::terminal_stream::attach_terminal(core, env, terms).await
@@ -1420,19 +1496,7 @@ async fn serve_frames(
                     }
                     _ => handle_command(core, env).await,
                 };
-                // REQ-EV-0017: a rejection is error text on its way to a
-                // person; whatever produced it, it leaves redacted.
-                let mut ack = ack;
-                if !ack.error_message.is_empty() {
-                    ack.error_message = core.tools.redactor().error_text(&ack.error_message);
-                }
-                write_frame(
-                    stream,
-                    &SurfaceFrame {
-                        body: Some(Body::CommandAck(ack)),
-                    },
-                )
-                .await?;
+                write_ack(core, stream, ack).await?;
             }
             Some(Body::Subscribe(SubscribeEvents {
                 session_id,

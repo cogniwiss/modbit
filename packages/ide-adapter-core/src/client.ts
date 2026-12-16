@@ -490,8 +490,9 @@ export class CoreClient {
   }
 
   /**
-   * The command an ack answers: the one it names (`command_id`), not merely the oldest. The Core answers in the order it read, but a
-   * client must not rest a result's type on that: an ack taken by the wrong command decodes as another message (a lease generation
+   * The command an ack answers: the one it names (`command_id`), not merely the oldest. The Core answers most commands in the order it
+   * read them, but one that waits on the terminal broker (`ListTerminals`) is answered beside that line, so a later read can be answered
+   * first; and a client must not rest a result's type on order anyway: an ack taken by the wrong command decodes as another message (a lease generation
    * read from someone else's reply; a UTF-8 error in a string that was never one). An ack that names no pending command is not
    * given to any; an ack without an id (none today) falls back to the oldest.
    */
@@ -505,7 +506,6 @@ export class CoreClient {
       console.error(`modbit-client: an ack for command ${id.slice(0, 8)} matches no pending command (pending: ${this.pending.map((p) => p.type).join(", ") || "none"}); ignored`);
       return undefined;
     }
-    if (at > 0) console.error(`modbit-client: ack out of order: ${this.pending[at]!.type} answered while ${this.pending.slice(0, at).map((p) => p.type).join(", ")} still pending`);
     return this.pending.splice(at, 1)[0];
   }
 
