@@ -87,14 +87,14 @@ Regression: `cargo fmt --all --check`, `cargo clippy --locked --workspace --all-
 
 ## 2026-12-16 - corrections before CI
 
-A review of the merged branch at 781af1aa found four defects. Each was first shown by a failing test.
+A review of the merged branch at 781af1aa found four defects. The first three were first shown by a failing test. The `CancelTask` cases were not reached on the old source, because an earlier case in the same test (the parked child's recorded time) failed first; their failure was shown by restoring the old handler (mutation "item 4: CancelTask does not settle the child" in `mutation-check-2026-12-16-pre-ci.txt`).
 
 | Defect | Shown by | Now |
 |---|---|---|
 | When the reviewer a risky change requires could not be started (no sandbox: always on Windows; also no reviewer slot), the child's envelope said a review was pending; its record said none was, and that the child passed | `..._a_child_whose_required_review_cannot_run_does_not_close_its_node` | `review_pending` holds only when `ReviewLegActivated` is in the batch. `accounting::derive` states `review_unmet` from the gate on the log, so the record written with the end, the record derived later and the envelope agree. The envelope is not verified and the node is BLOCKED, naming the missing review |
 | `..._a_completed_child_under_review_...` needs a running reviewer and could not pass on Windows | the same run with `MODBIT_REVIEW_SANDBOX_DISABLE=1`: `review_pending` false, expected true | On Windows it asserts the unmet outcome, as `surface_protocol.rs` does for its reviewer tests. The new test asserts that outcome on every system |
 | The record of a suspended run that is cancelled stated the time to its suspension (1170 ms recorded, 1446 ms in the envelope) | `the_record_of_a_cancelled_suspended_run_ends_at_the_cancel` and the parked child in `..._a_cancelled_child_...` | `Pending::at` is when a run that ends now ends, and it wins. A reader of a run already over (`skills.rs`) passes `None` and reads the end from the log |
-| A client's `CancelTask` on a parked child left no CANCELLED envelope; its nodes stayed PARKED and ACTIVE | two new cases in `..._a_cancelled_child_...` | The handler settles the child through `settle_without_loop`. Proven with the parent running, and with a Core killed between the cancel and the envelope: the repeated command settles it while the parent is not running. A child that has its result keeps it |
+| A client's `CancelTask` on a parked child left no CANCELLED envelope; its nodes stayed PARKED and ACTIVE | two new cases in `..._a_cancelled_child_...`, failing with the old handler restored (see above) | The handler settles the child through `settle_without_loop`. Proven with the parent running, and with a Core killed between the cancel and the envelope: the repeated command settles it while the parent is not running. A child that has its result keeps it |
 
 Unchanged on purpose: `verified_success` and `final_outcome` of a request still speak of its checks. `px_136_paired.rs` asserts on Windows that a top-level request whose review could not run is a verified success. `review_unmet` stands beside them, and a person's ACCEPT at that revision, or a reviewer's decision, clears it. The specification does not say what an unmet review means for a delegation; the stricter reading was taken.
 
