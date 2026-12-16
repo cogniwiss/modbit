@@ -1308,11 +1308,7 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
         let mut open: Vec<(TaskId, modbit_domain::RunId, String)> = Vec::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            let (mut due, decided, moved): (
-                Vec<(TaskId, modbit_domain::RunId, String)>,
-                Vec<(TaskId, u64)>,
-                bool,
-            ) = {
+            let (mut due, decided, moved) = {
                 let store = core.store.lock().await;
                 let batch = store.read_all_after(cursor, 1_000).unwrap_or_default();
                 if let Some(last) = batch.last() {
@@ -1321,7 +1317,7 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                 // REQ-PX-236: a log admitted from another tenant (a handoff)
                 // keeps its origin on its envelopes, and what ran there is
                 // that tenant's to learn from.
-                let ended = batch
+                let ended: Vec<(TaskId, modbit_domain::RunId, String)> = batch
                     .iter()
                     .filter(|e| e.envelope.tenant_id == core.tenant_id)
                     .filter(|e| {
@@ -1338,7 +1334,7 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                         ))
                     })
                     .collect();
-                let decided = batch
+                let decided: Vec<(TaskId, u64)> = batch
                     .iter()
                     .filter(|e| e.envelope.tenant_id == core.tenant_id)
                     .filter(|e| {
@@ -1424,15 +1420,13 @@ fn completed_before(
             .iter()
             .filter(|e| e.envelope.tenant_id == core.tenant_id && e.envelope.task_id == Some(task))
     };
-    let end = mine()
-        .filter(|e| e.offset < at)
-        .filter(|e| {
-            matches!(
+    let end = mine().rfind(|e| {
+        e.offset < at
+            && matches!(
                 e.envelope.event_type.as_str(),
                 "RunCompleted" | "RunFailed" | "RunCancelled"
             )
-        })
-        .next_back()?;
+    })?;
     if end.envelope.event_type != "RunCompleted" {
         return None;
     }
