@@ -279,6 +279,10 @@ pub struct AgentExecutionCapsule {
     /// Domain context from the profile's body.
     #[serde(default)]
     pub profile_context: String,
+    /// REQ-PX-230: what the harness configuration adds to the profile's own
+    /// instructions. Absent from a capsule without any, as before it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile_guidance: String,
 }
 
 /// The typed result a child hands back (docs/14 "Agent-to-agent

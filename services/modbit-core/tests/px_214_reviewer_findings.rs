@@ -702,3 +702,120 @@ async fn px_214_the_reviewers_findings_one_by_one_with_fix_and_dismiss() {
     let stale = fix(&mut c, &task, "f1", &digest, g).await.unwrap_err();
     assert_eq!(stale.0, "RESULT_CHANGED", "{stale:?}");
 }
+
+/// QUAL-PX-230: a Core under a configuration of its own still judges with the
+/// built-in one. The solver's requests and run are the configured harness's;
+/// the reviewer's requests carry none of it and its run names the built-in
+/// digest.
+#[tokio::test]
+async fn qual_px_230_a_reviewer_runs_under_the_built_in_configuration() {
+    use modbit_skills::harness::Harness;
+    const MINE: &str = "You are a configured harness.";
+    let key = SigningKey::from_bytes(&[43u8; 32]);
+    let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
+    let (_repo, root) = plain_repo(&[
+        ("src/auth/login.py", LOGIN),
+        ("db/migrations/001_init.sql", "create table t (id int);\n"),
+        ("check.sh", "grep -q 'validated' src/auth/login.py\n"),
+        (
+            ".modbit/verification.json",
+            "{\"commands\": [{\"id\": \"gate\", \"argv\": [\"sh\", \"check.sh\"]}]}",
+        ),
+    ]);
+    let hold = tempfile::tempdir().unwrap();
+    let (base, seen) = model(hold.path().join("never")).await;
+    let config = hold.path().join("harness.json");
+    let doc = json!({
+        "schema_version": 1, "version": "t",
+        "prompt": {
+            "system": format!("{MINE}\n{{runtime_rules}}"),
+            "state_heading": "Configured state:",
+        },
+        // Also where a profile is for the reviewer's own model.
+        "models": {"gpt-5": {"prompt": {"state_heading": "Configured for the judge:"}}},
+    });
+    std::fs::write(&config, doc.to_string()).unwrap();
+    let config = config.to_string_lossy().into_owned();
+    let dir = tempfile::tempdir().unwrap();
+    let env: Vec<(&str, &str)> = vec![
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_REGISTRY_KEYS", keys.as_str()),
+        ("MODBIT_HARNESS_CONFIG", config.as_str()),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    let view: ModelRegistryView = cmd(
+        &mut c,
+        "ActivateModelRegistry",
+        ActivateModelRegistry {
+            signed_json: signed_registry(&key),
+            expected_generation: String::new(),
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(view.active, "{view:?}");
+    let (session, g) = session_with_lease(&mut c, 0x71).await;
+    let task = create_task(&mut c, &session, g, &root, 0x72, "local_trusted", "x").await;
+    let start = StartTask {
+        task_id: Some(task.clone()),
+        max_turns: 20,
+        max_no_progress_turns: 4,
+        ..Default::default()
+    };
+    let _: TaskRunStarted = cmd(&mut c, "StartTask", start, g).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let evs = loop {
+        let evs = replay(&core, &session).await;
+        if !of(&evs, "ReviewerResultRecorded").is_empty() {
+            break evs;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no review result: {:?}",
+            status(&mut c, &task).await
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    };
+
+    let built_in = Harness::built_in();
+    let digests = |of_candidate: bool| -> Vec<String> {
+        evs.iter()
+            .filter(|e| e["event_type"] == "RunCreated")
+            .filter(|e| (e["task_id"] == hex_id(&task).as_str()) == of_candidate)
+            .map(|e| {
+                e["payload"]["payload"]["harness_digest"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect()
+    };
+    let (solver, reviewer) = (digests(true), digests(false));
+    assert!(!solver.is_empty() && solver.iter().all(|d| d != built_in.digest()));
+    assert_eq!(reviewer, [built_in.digest()], "the reviewer's own run");
+
+    let own = built_in.base().prompt.state_heading.as_str();
+    let (mut judged, mut solved) = (0, 0);
+    for b in seen.lock().unwrap().iter() {
+        let m = b["messages"].as_array().unwrap();
+        let system = m[0]["content"].as_str().unwrap();
+        let state = m.last().unwrap()["content"].as_str().unwrap();
+        if b["messages"].to_string().contains("[REVIEW BRIEF]") {
+            judged += 1;
+            assert!(
+                system.starts_with("You are Modbit, a coding agent"),
+                "{system}"
+            );
+            assert!(state.starts_with(own), "{state}");
+        } else {
+            solved += 1;
+            assert!(system.starts_with(MINE), "{system}");
+            assert!(state.starts_with("Configured state:"), "{state}");
+        }
+    }
+    assert!(judged >= 2 && solved >= 5, "{judged} {solved}");
+}

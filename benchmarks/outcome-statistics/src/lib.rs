@@ -197,6 +197,9 @@ impl Aggregate {
     }
 }
 
+/// How far a snapshot travels (`modbit_domain::learning`, by label).
+pub const LEARNING_SCOPE: &str = "TENANT";
+
 /// An immutable snapshot, addressed by its own digest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
@@ -206,6 +209,11 @@ pub struct Snapshot {
     pub stats_version: String,
     /// The tenant these observations belong to.
     pub tenant_id: String,
+    /// REQ-PX-236: the learning scope, by label. Observations are of one
+    /// tenant's sessions, so it is [`LEARNING_SCOPE`]; empty in a snapshot
+    /// written before it, whose digest holds.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub learning_scope: String,
     /// The versions that produced the observations, as `(name, value)` pairs:
     /// build, repository revision, environment, registry generation.
     pub source_versions: Vec<(String, String)>,
@@ -319,6 +327,14 @@ pub fn wilson(successes: u32, n: u32) -> (f64, f64) {
     )
 }
 
+fn mean(successes: u32, n: u32) -> f64 {
+    if n == 0 {
+        0.0
+    } else {
+        f64::from(successes) / f64::from(n)
+    }
+}
+
 fn digest_of(parts: &[&str]) -> String {
     let mut h = Sha256::new();
     for p in parts {
@@ -385,11 +401,7 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
             key_id,
             samples: n,
             successes,
-            mean: if n == 0 {
-                0.0
-            } else {
-                f64::from(successes) / f64::from(n)
-            },
+            mean: mean(successes, n),
             interval: wilson(successes, n),
             mean_cost_minor,
             unknown_cost_samples: n - u32::try_from(known.len()).unwrap_or(0),
@@ -404,6 +416,7 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
         schema_version: STATS_SCHEMA_VERSION,
         stats_version: m.stats_version.to_owned(),
         tenant_id: m.tenant_id.to_owned(),
+        learning_scope: LEARNING_SCOPE.to_owned(),
         source_versions: m.source_versions.clone(),
         source_digests,
         created_at_ms: m.created_at_ms,
@@ -412,19 +425,54 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
         note: NOTE.to_owned(),
         digest: String::new(),
     };
-    snapshot.digest = digest_of(&[
-        &snapshot.schema_version.to_string(),
-        &snapshot.stats_version,
-        &snapshot.tenant_id,
-        &serde_json::to_string(&snapshot.source_versions).unwrap_or_default(),
-        &snapshot.source_digests.join(","),
-        &snapshot.samples.to_string(),
-        &serde_json::to_string(&snapshot.aggregates).unwrap_or_default(),
-    ]);
+    snapshot.digest = snapshot.content_digest();
     Ok(snapshot)
 }
 
 impl Snapshot {
+    /// What [`Self::digest`] must be for this content.
+    fn content_digest(&self) -> String {
+        let schema = self.schema_version.to_string();
+        let versions = serde_json::to_string(&self.source_versions).unwrap_or_default();
+        let sources = self.source_digests.join(",");
+        let samples = self.samples.to_string();
+        let aggregates = serde_json::to_string(&self.aggregates).unwrap_or_default();
+        let mut parts: Vec<&str> = vec![
+            &schema,
+            &self.stats_version,
+            &self.tenant_id,
+            &versions,
+            &sources,
+            &samples,
+            &aggregates,
+        ];
+        if !self.learning_scope.is_empty() {
+            parts.push(&self.learning_scope);
+        }
+        digest_of(&parts)
+    }
+
+    /// Whether the content is what the digest names; one written before the
+    /// learning scope verifies as it did. The means and intervals follow from
+    /// the counts, and are taken from them: read back from JSON, a fraction
+    /// may be the neighbouring one.
+    #[must_use]
+    pub fn verifies(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-12;
+        let mut derived = self.clone();
+        for (d, a) in derived.aggregates.iter_mut().zip(&self.aggregates) {
+            d.mean = mean(a.successes, a.samples);
+            d.interval = wilson(a.successes, a.samples);
+            if !near(d.mean, a.mean)
+                || !near(d.interval.0, a.interval.0)
+                || !near(d.interval.1, a.interval.1)
+            {
+                return false;
+            }
+        }
+        self.digest == derived.content_digest()
+    }
+
     /// The observation for a key, when there is one.
     #[must_use]
     pub fn get(&self, key: &StatKey) -> Option<&Aggregate> {
@@ -458,9 +506,10 @@ impl Snapshot {
     /// Whether these observations belong to a tenant.
     ///
     /// # Errors
-    /// The snapshot belongs to another tenant.
+    /// The snapshot belongs to another tenant, or to none.
     pub fn for_tenant(&self, tenant_id: &str) -> Result<&Self, StatsRefused> {
-        if self.tenant_id != tenant_id {
+        let own_scope = ["", LEARNING_SCOPE].contains(&self.learning_scope.as_str());
+        if self.tenant_id != tenant_id || tenant_id.is_empty() || !own_scope {
             return Err(StatsRefused::WrongTenant {
                 expected: tenant_id.to_owned(),
                 found: self.tenant_id.clone(),

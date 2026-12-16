@@ -1,0 +1,18 @@
+{
+  "pattern_id": "0b06d893654f71ffbeb140970e5a7c7e6b651b09faac2301728b851e018babf7",
+  "claim": "in agent-run tasks, `read-before-edit` accompanies verified completion",
+  "supporting": [
+    "47515893205c609fa0aff6b164c785c81860bfddfeb059621d962e920fa015c7",
+    "d0ca29732d0abfefe9ee878dca01d1f6a8807f59d170d368ce6054223ac9f983"
+  ],
+  "contradicting": [],
+  "scope": "agent-run",
+  "confidence_bp": 10000,
+  "created_revision": 1,
+  "updated_revision": 1,
+  "maintainer_version": "maintainer-1",
+  "tags": [
+    "read-before-edit"
+  ],
+  "supersedes": null
+}

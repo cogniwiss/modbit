@@ -1,0 +1,28 @@
+{
+  "trace_id": "83446c7bf55a6ea43bc83e6a761f464419da0bcfd7192d1bdb3c503d8fc35754",
+  "trace": {
+    "task": "t-unbound",
+    "task_class": "public-drill",
+    "repository_revision": "rev-1",
+    "model_config": "openai/gpt-5",
+    "instruction_manifest_hash": "",
+    "tool_capability_snapshot_hash": "",
+    "environment_revision": "",
+    "evidence_refs": [
+      "events:t-unbound:0..40"
+    ],
+    "observations": [
+      "read-before-edit"
+    ],
+    "outcome": "VERIFIED",
+    "verification_result": "PASSED",
+    "cost": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tool_calls": 0,
+      "wall_ms": 0
+    },
+    "redaction_status": "REDACTED"
+  },
+  "sealed_at_ms": 1000
+}

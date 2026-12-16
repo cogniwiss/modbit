@@ -1,7 +1,9 @@
 //! PX-230 (QUAL-PX-230) on the real Core: the harness configuration.
 //!
 //! Every request a scripted provider received from the build before the
-//! change is committed in `fixtures/px_230/baseline.json`; under the default
+//! change is committed twice: as parsed values in
+//! `fixtures/px_230/baseline.json`, and as the text of each request body on
+//! the wire in `fixtures/px_230/baseline_raw.json`. Under the default
 //! configuration the Core must send the same bytes, request for request.
 //!
 //! Real: the `modbit-core` binary and its socket, the SQLite store, real Git
@@ -12,7 +14,10 @@
 //! the repository was made in and the hashes over them — is replaced by a
 //! placeholder that keeps its identity inside the run (`<uuid-2>` is the same
 //! id in every request). Nothing else is normalised.
-#![cfg(unix)]
+//!
+//! The recordings carry the tool list of macOS and Linux. Windows offers
+//! another one, so there the comparison with the build before is ignored and
+//! the other tests compare with a run of this build's built-in configuration.
 
 mod px_common;
 
@@ -21,13 +26,14 @@ use std::collections::BTreeMap;
 use modbit_protocol::client::Client;
 use modbit_protocol::v1::{
     Id, MemoryPromoted, MemoryProposed, PromoteMemory, ProposeMemory, RepositoryTrusted,
-    RespondToQuestion, StartTask, TaskRunStarted, TrustRepository,
+    RespondToQuestion, SkillTrustResult, StartTask, TaskRunStarted, TrustRepository, TrustSkill,
 };
 use prost::Message;
 use px_common::*;
 use serde_json::{Value, json};
 
 const BASELINE: &str = include_str!("fixtures/px_230/baseline.json");
+const BASELINE_RAW: &str = include_str!("fixtures/px_230/baseline_raw.json");
 const MODEL: &str = "gpt-5-mini";
 
 /// One scenario: a name, what the Core's environment adds, the repository,
@@ -37,6 +43,26 @@ struct Scenario {
     env: Vec<(&'static str, &'static str)>,
     files: Vec<(&'static str, String)>,
     tasks: Vec<(&'static str, Vec<Value>)>,
+    /// Skills in the operator's profile, trusted by the person: name and
+    /// description.
+    skills: Vec<(String, String)>,
+    model: &'static str,
+    /// What the provider says it counted, of every request.
+    counted: u64,
+}
+
+impl Default for Scenario {
+    fn default() -> Self {
+        Self {
+            name: "",
+            env: vec![],
+            files: vec![],
+            tasks: vec![],
+            skills: vec![],
+            model: MODEL,
+            counted: 1_000,
+        }
+    }
 }
 
 fn calls(name: &str, args: Value) -> Value {
@@ -118,6 +144,7 @@ fn scenarios() -> Vec<Scenario> {
                     ],
                 ),
             ],
+            ..Scenario::default()
         },
         // A check that fails after the first edit: the repair loop.
         Scenario {
@@ -147,6 +174,7 @@ fn scenarios() -> Vec<Scenario> {
                     done(),
                 ],
             )],
+            ..Scenario::default()
         },
         // The program-only tool surface.
         Scenario {
@@ -154,6 +182,7 @@ fn scenarios() -> Vec<Scenario> {
             env: vec![("MODBIT_TOOL_PROJECTION", "exec_only")],
             files: repo(),
             tasks: vec![("Read the parser", vec![plan(), done()])],
+            ..Scenario::default()
         },
         // A transcript that passes the compaction budget, far enough that the
         // boundary itself compacts and no worker's timing decides when.
@@ -178,6 +207,7 @@ fn scenarios() -> Vec<Scenario> {
                     done(),
                 ],
             )],
+            ..Scenario::default()
         },
     ]
 }
@@ -185,17 +215,20 @@ fn scenarios() -> Vec<Scenario> {
 /// What one scenario's Core sent and recorded.
 struct Run {
     requests: Vec<Value>,
+    /// The bodies as they were on the wire, ids and clocks replaced.
+    raw: Vec<String>,
     events: Vec<Value>,
     dir: tempfile::TempDir,
 }
 
 async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
+    let counted = s.counted;
     let scripts: Vec<(String, Vec<Value>)> = s
         .tasks
         .iter()
         .map(|(g, script)| (format!("Task goal: {g}"), script.clone()))
         .collect();
-    let (base, seen) = scripted_model_metered(
+    let (base, seen, raw) = scripted_model_raw(
         std::sync::Arc::new(move |body, _| {
             let text = body["messages"].to_string();
             let step = body["messages"]
@@ -229,7 +262,7 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         }),
         // The state names the provider's own count of the last request; a count
         // of bytes would carry the length of this run's paths and clocks.
-        Some(std::sync::Arc::new(|_| 1_000)),
+        Some(std::sync::Arc::new(move |_| counted)),
     )
     .await;
     let dir = tempfile::tempdir().unwrap();
@@ -247,6 +280,22 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 1).await;
     trust(&mut c, &session, g, &root).await;
+    for (name, description) in &s.skills {
+        let d = dir.path().join("skills").join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        let text = format!(
+            "---\nname: {name}\nversion: 1.0.0\ndescription: {description}\n---\nThe body of {name}.\n"
+        );
+        std::fs::write(d.join("SKILL.md"), text).unwrap();
+        let content_hash = modbit_skills::load_package(&d).unwrap().content_hash;
+        let trusted = TrustSkill {
+            name: name.clone(),
+            content_hash,
+            task_id: None,
+        };
+        let env = envelope(rand_id(), "TrustSkill", trusted.encode_to_vec());
+        let _: SkillTrustResult = Client::result(&c.command(env).await.unwrap()).unwrap();
+    }
     for (i, (goal, _)) in s.tasks.iter().enumerate() {
         let n = 10 + 2 * u8::try_from(i).unwrap();
         let task = create_task(&mut c, &session, g, &root, n, "local_trusted", goal).await;
@@ -255,13 +304,14 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         if i == 1 {
             remember(&mut c, &task, g).await;
         }
-        start_task(&mut c, &task, g, n + 1, MODEL).await;
+        start_task(&mut c, &task, g, n + 1, s.model).await;
         let st = wait_task(&mut c, &task, 120).await;
         assert!(!st.loop_alive, "{} / {goal}: still running", s.name);
     }
     let events = replay(&core, &session).await;
     for e in &events {
-        if e["event_type"] == "CompactionStarted" {
+        // The long transcript is about when one starts, not what it leaves.
+        if e["event_type"] == "CompactionStarted" && s.name != "long" {
             let mode = &e["payload"]["payload"]["mode"];
             assert_eq!(
                 mode, "SYNC_FALLBACK",
@@ -271,15 +321,32 @@ async fn run(s: &Scenario, extra: &[(&str, &str)]) -> Run {
         }
     }
     let mut names = Names::default();
-    let data = dir.path().to_string_lossy();
+    // Windows may name the temporary directory by its short form, and the
+    // Core by the long one.
+    let data = if cfg!(windows) {
+        let long = dir.path().canonicalize().unwrap();
+        long.to_string_lossy()
+            .trim_start_matches(r"\\?\")
+            .to_owned()
+    } else {
+        dir.path().to_string_lossy().into_owned()
+    };
     let requests = seen
         .lock()
         .unwrap()
         .iter()
         .map(|b| normalise(b, &root, &data, &mut names))
         .collect();
+    let mut names = Names::default();
+    let raw = raw
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| normalise_text(b, &root, &data, &mut names))
+        .collect();
     Run {
         requests,
+        raw,
         events,
         dir,
     }
@@ -350,11 +417,24 @@ struct Names {
 
 /// Replace what differs between two runs of one build.
 fn normalise(body: &Value, root: &str, data: &str, names: &mut Names) -> Value {
+    serde_json::from_str(&normalise_text(&body.to_string(), root, data, names)).unwrap()
+}
+
+/// [`normalise`] on the text of a body, which keeps everything else of it:
+/// the order of keys, the form of numbers and strings, white space.
+fn normalise_text(body: &str, root: &str, data: &str, names: &mut Names) -> String {
     let Names { ids, counts } = names;
-    let mut text = body
-        .to_string()
-        .replace(root, "<root>")
-        .replace(data, "<data>");
+    let mut text = body.to_owned();
+    for (path, name) in [(root, "<root>"), (data, "<data>")] {
+        // As JSON holds it (once, and once more inside a string of JSON),
+        // and with the separators a tool shows; one form outside Windows.
+        let once = path.replace('\\', "\\\\");
+        let twice = once.replace('\\', "\\\\");
+        let slashes = path.replace('\\', "/");
+        for form in [twice.as_str(), &once, &slashes] {
+            text = text.replace(form, name);
+        }
+    }
     // Longest identifiers first; each pattern is a run of one alphabet with
     // fixed lengths between boundaries.
     for (kind, shape) in [
@@ -385,7 +465,7 @@ fn normalise(body: &Value, root: &str, data: &str, names: &mut Names) -> Value {
         }
         text = out;
     }
-    serde_json::from_str(&text).unwrap()
+    text
 }
 
 fn replace_hex(
@@ -476,24 +556,105 @@ fn expanded(v: &Value) -> BTreeMap<String, Vec<Value>> {
         .collect()
 }
 
-/// Re-records the baseline. It was run once, on the build before the change;
-/// it is not how the test is kept green.
+/// The raw bodies of every scenario, each cut where one object of a list ends
+/// and the next begins, with each distinct piece held once. Joining the
+/// pieces gives the text back byte for byte.
+fn interned_raw(scenarios: BTreeMap<&str, Vec<String>>) -> Value {
+    use sha2::Digest;
+    let mut parts: BTreeMap<String, String> = BTreeMap::new();
+    let mut requests = BTreeMap::new();
+    for (name, bodies) in scenarios {
+        let bodies: Vec<Vec<String>> = bodies
+            .iter()
+            .map(|b| {
+                b.split_inclusive("},")
+                    .map(|p| {
+                        let key = hex::encode(sha2::Sha256::digest(p.as_bytes()))[..16].to_owned();
+                        parts.insert(key.clone(), p.to_owned());
+                        key
+                    })
+                    .collect()
+            })
+            .collect();
+        requests.insert(name, bodies);
+    }
+    json!({"parts": parts, "requests": requests})
+}
+
+/// Undo [`interned_raw`].
+fn baseline_raw() -> BTreeMap<String, Vec<String>> {
+    let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
+    let requests: BTreeMap<String, Vec<Vec<String>>> =
+        serde_json::from_value(v["requests"].clone()).unwrap();
+    requests
+        .into_iter()
+        .map(|(name, bodies)| {
+            let text = |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
+            (name, bodies.into_iter().map(text).collect())
+        })
+        .collect()
+}
+
+/// The text of `got` is the text of `want`; the first difference is shown.
+fn same_text(what: &str, got: &[String], want: &[String]) {
+    assert_eq!(got.len(), want.len(), "{what}: requests");
+    for (i, (g, w)) in got.iter().zip(want).enumerate() {
+        if g == w {
+            continue;
+        }
+        let at = g
+            .bytes()
+            .zip(w.bytes())
+            .position(|(a, b)| a != b)
+            .unwrap_or(g.len().min(w.len()));
+        let near = |s: &str| {
+            let b = &s.as_bytes()[at.saturating_sub(80)..(at + 80).min(s.len())];
+            String::from_utf8_lossy(b).into_owned()
+        };
+        panic!(
+            "{what}: request {i} differs at byte {at}\n sent: {}\n before: {}",
+            near(g),
+            near(w)
+        );
+    }
+}
+
+/// Records the baselines: the parsed requests in the file `PX230_RECORD`
+/// names, their text in the one `PX230_RECORD_RAW` names. Each was recorded
+/// on the build before the change; it is not how the test is kept green.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "writes the baseline; run only on the build it describes"]
 async fn record_the_baseline() {
     let path = std::env::var("PX230_RECORD").expect("PX230_RECORD names the file to write");
-    let mut all = BTreeMap::new();
+    let path_raw = std::env::var("PX230_RECORD_RAW").expect("PX230_RECORD_RAW names the file");
+    let (mut all, mut raw) = (BTreeMap::new(), BTreeMap::new());
     for s in scenarios() {
-        all.insert(s.name, run(&s, &[]).await.requests);
+        let r = run(&s, &[]).await;
+        all.insert(s.name, r.requests);
+        raw.insert(s.name, r.raw);
     }
-    let text = serde_json::to_string_pretty(&interned(all)).unwrap() + "\n";
-    std::fs::write(path, text).unwrap();
+    for (path, v) in [(path, interned(all)), (path_raw, interned_raw(raw))] {
+        std::fs::write(path, serde_json::to_string_pretty(&v).unwrap() + "\n").unwrap();
+    }
 }
 
 const CONFIG_ENV: &str = "MODBIT_HARNESS_CONFIG";
 
 fn baseline() -> BTreeMap<String, Vec<Value>> {
     expanded(&serde_json::from_str(BASELINE).unwrap())
+}
+
+/// What the built-in configuration sends for the named scenarios: the
+/// recording, or on Windows a run of this build.
+async fn built_in_sends(names: &[&str]) -> BTreeMap<String, Vec<Value>> {
+    if !cfg!(windows) {
+        return baseline();
+    }
+    let mut out = BTreeMap::new();
+    for s in scenarios().iter().filter(|s| names.contains(&s.name)) {
+        out.insert(s.name.to_owned(), run(s, &[]).await.requests);
+    }
+    out
 }
 
 /// The requests of `got` are `want`, byte for byte; the first difference is
@@ -565,10 +726,24 @@ fn object(dir: &std::path::Path, digest: &str) -> Option<Vec<u8>> {
 /// and the store has the configuration under it. A document that says
 /// nothing but its name changes nothing either.
 #[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(
+    windows,
+    ignore = "the recording of the build before has the tool list of macOS and Linux"
+)]
 async fn qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent() {
     use sha2::Digest;
     let want = baseline();
+    let want_raw = baseline_raw();
     assert!(want.values().map(Vec::len).sum::<usize>() >= 30);
+    // The two recordings are of the same requests.
+    assert!(want.keys().eq(want_raw.keys()));
+    for (name, bodies) in &want_raw {
+        let parsed: Vec<Value> = bodies
+            .iter()
+            .map(|b| serde_json::from_str(b).unwrap())
+            .collect();
+        assert_eq!(&parsed, &want[name], "{name}");
+    }
     // It covers what it is said to: rules and the repository's instructions
     // (of a trusted repository), memory, an epoch, the program-only surface.
     for (scenario, text) in [
@@ -590,6 +765,7 @@ async fn qual_px_230_the_default_configuration_sends_what_the_build_before_it_se
         for env in [&[][..], &[(CONFIG_ENV, named.as_str())][..]] {
             let r = run(&s, env).await;
             same(s.name, &r.requests, &want[s.name]);
+            same_text(s.name, &r.raw, &want_raw[s.name]);
             let digest = run_digest(&r.events);
             let kept = object(r.dir.path(), &digest).expect("the configuration is kept");
             assert_eq!(hex::encode(sha2::Sha256::digest(&kept)), digest);
@@ -637,7 +813,7 @@ fn rewritten(
 /// nothing else anywhere.
 #[tokio::test(flavor = "multi_thread")]
 async fn qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_names() {
-    let want = baseline();
+    let want = built_in_sends(&["coding", "exec_only", "compaction"]).await;
     let all = scenarios();
     let scenario = |n: &str| all.iter().find(|s| s.name == n).unwrap();
     let base = &want["coding"];
@@ -839,6 +1015,125 @@ async fn qual_px_230_a_changed_configuration_changes_exactly_the_segment_it_name
         mine > theirs || kept(&r.requests, mine) > kept(base, theirs),
         "{mine} {theirs}"
     );
+}
+
+fn configured(dir: &tempfile::TempDir, context: Value) -> String {
+    written(
+        dir,
+        &json!({"schema_version": 1, "version": "t", "context": context}),
+    )
+}
+
+/// The skill budget decides what the index says of the trusted skills, in
+/// the rules segment of every request, and nothing else anywhere.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_230_the_skill_budget_changes_only_the_skill_index() {
+    use modbit_skills::index::{IndexEntry, build};
+    let coding = scenarios().into_iter().find(|s| s.name == "coding");
+    let s = Scenario {
+        name: "skills",
+        // Descriptions that share no word with a goal: none is selected, and
+        // the index keeps the order of the names.
+        skills: (0..24)
+            .map(|i| {
+                let what = "quarterly ledger reconciliation and invoice archival ".repeat(4);
+                (format!("ledger-{i:02}"), what.trim().to_owned())
+            })
+            .collect(),
+        ..coding.unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let want = run(&s, &[]).await;
+    let path = configured(&dir, json!({"skill_budget_tokens": 120}));
+    let got = run(&s, &[(CONFIG_ENV, &path)]).await;
+    let entries: Vec<IndexEntry> = s
+        .skills
+        .iter()
+        .map(|(name, description)| IndexEntry {
+            name: name.clone(),
+            description: description.clone(),
+        })
+        .collect();
+    let (full, tight) = (build(&entries, 2_000), build(&entries, 120));
+    assert!(
+        full.omitted == 0 && tight.omitted > 0 && tight.omitted < 24,
+        "{full:?} {tight:?}"
+    );
+    let want = rewritten(&want.requests, |i, _| i == 1, &full.text, &tight.text);
+    same("skill budget", &got.requests, &want);
+}
+
+/// The compaction percentages are of the model's window: a lower hard one
+/// compacts at the boundary where the built-in one leaves the transcript
+/// alone, a lower soft one starts a worker there and leaves the hard budget
+/// where it was. Every request before that is the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_230_the_compaction_percentages_decide_when_an_epoch_opens() {
+    const FILES: [&str; 8] = [
+        "src/a.rs", "src/b.rs", "src/c.rs", "src/d.rs", "src/e.rs", "src/f.rs", "src/g.rs",
+        "src/h.rs",
+    ];
+    let mut script = vec![calls(
+        "plan.update",
+        json!({"outcome": "read", "expected_files": []}),
+    )];
+    script.extend(FILES.map(|f| calls("fs.read", json!({"path": f}))));
+    script.push(done());
+    let s = Scenario {
+        name: "long",
+        files: FILES
+            .iter()
+            .enumerate()
+            .map(|(n, f)| {
+                let body = (0..700).map(|i| format!("pub fn f{n}_{i}() -> u32 {{ {i} }}\n"));
+                (*f, body.collect())
+            })
+            .collect(),
+        tasks: vec![("Read every module", script)],
+        // A window small enough to fill: 200 000 tokens.
+        model: "o3-mini",
+        counted: 30_000,
+        ..Scenario::default()
+    };
+    let started = |r: &Run| {
+        let mut e = r
+            .events
+            .iter()
+            .filter(|e| e["event_type"] == "CompactionStarted");
+        e.next().map(|e| e["payload"]["payload"].clone())
+    };
+    let want = run(&s, &[]).await;
+    assert!(started(&want).is_none(), "the built-in one leaves it alone");
+    assert_eq!(want.requests.len(), FILES.len() + 2);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut budgets = vec![];
+    for (hard, soft, mode) in [(20, 20, "SYNC_FALLBACK"), (85, 10, "ASYNC")] {
+        let what = format!("hard {hard} soft {soft}");
+        let path = configured(
+            &dir,
+            json!({"compaction_hard_percent": hard, "compaction_soft_percent": soft}),
+        );
+        let got = run(&s, &[(CONFIG_ENV, &path)]).await;
+        let p = started(&got).unwrap_or_else(|| panic!("{what}: no epoch"));
+        assert_eq!(p["mode"], mode, "{what}: {p}");
+        assert_eq!(p["budget_source"], "MODEL_WINDOW", "{what}: {p}");
+        assert_eq!(p["window_tokens"], 200_000, "{what}: {p}");
+        let epoch = got
+            .requests
+            .iter()
+            .position(|r| {
+                !r["messages"][2]
+                    .to_string()
+                    .contains("(no compaction epoch)")
+            })
+            .unwrap_or_else(|| panic!("{what}: no epoch reached a request"));
+        assert!(epoch > 1, "{what}: {epoch}");
+        same(&what, &got.requests[..epoch], &want.requests[..epoch]);
+        budgets.push(p["budget_tokens"].as_u64().unwrap());
+    }
+    // 20 and 85 percent of what is left of the window, less the prompt.
+    assert!(budgets[0] < 36_000 && budgets[1] > 110_000, "{budgets:?}");
 }
 
 /// Parameters the prompt does not show directly reach the run that uses

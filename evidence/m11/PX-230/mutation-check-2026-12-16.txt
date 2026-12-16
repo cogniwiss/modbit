@@ -1,0 +1,14 @@
+PX-230 mutation check, 2026-12-16 (15019df2, macOS arm64). Each mutation was applied in a worktree of its own, the Core rebuilt, the named tests run, the source restored and touched.
+
+killed   the surface accepts an unknown entry (QUAL-PX-230's own) | crates/skills/src/harness.rs | qual_px_230_a_configuration_outside_the_surface_is_refused_whole
+killed   a key of the request body moves (same value, other bytes) | crates/providers/src/gateway.rs | qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the request body is spaced (same value, other bytes) | crates/providers/src/gateway.rs | qual_px_230_the_default_configuration_sends_what_the_build_before_it_sent
+killed   the skill budget is the built-in one | services/modbit-core/src/skills.rs | qual_px_230_the_skill_budget_changes_only_the_skill_index
+killed   the hard percent is the built-in one | services/modbit-core/src/compaction_model.rs | qual_px_230_the_compaction_percentages_decide_when_an_epoch_opens
+killed   the soft percent is the built-in one | services/modbit-core/src/compaction_model.rs | qual_px_230_the_compaction_percentages_decide_when_an_epoch_opens
+killed   the guidance is not in the child's state | services/modbit-core/src/runtime.rs | qual_px_230_a_tuned_specialist_reaches_the_child_that_runs
+killed   the guidance is one string, which the cap clips (the defect) | services/modbit-core/src/agent_profiles.rs | qual_px_230_a_tuned_specialist_reaches_the_child_that_runs
+killed   a specialist's lower budget is no ceiling | services/modbit-core/src/spawn.rs | qual_px_230_a_tuned_specialist_reaches_the_child_that_runs
+killed   a reviewer's run names the Core's digest | services/modbit-core/src/harness_config.rs | qual_px_230_a_reviewer_runs_under_the_built_in_configuration
+killed   a reviewer is tuned | services/modbit-core/src/harness_config.rs | qual_px_230_a_reviewer_runs_under_the_built_in_configuration
+11 mutations; not killed: 0

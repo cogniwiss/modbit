@@ -1,0 +1,20 @@
+PX-230: the raw baseline (services/modbit-core/tests/fixtures/px_230/baseline_raw.json)
+
+Recorded on the build before the harness configuration, 87650cd72d3b3b9f84edf0e286e7d0db23535db2, in a temporary
+worktree that was removed afterwards; macOS arm64. git status there before and after recording:
+   M services/modbit-core/tests/px_common/mod.rs
+  ?? services/modbit-core/tests/fixtures/px_230/
+  ?? services/modbit-core/tests/px_230_harness_configuration.rs
+No product file was changed. One line of the test file was altered there for it to compile: `t.harness_version.clone()`
+became `String::new()` in the outcome-key test, a field that build does not have; that test was not run.
+modbit-core binary sha256 a37291186e5f32d1168623672f67630343241216914174c038ade5ea00eca038
+
+  PX230_RECORD=b<n>.json PX230_RECORD_RAW=r<n>.json cargo test --locked -p modbit-core \
+    --test px_230_harness_configuration -- --ignored --exact record_the_baseline        (three times, 1 passed each)
+
+  e910148f9961189af6ef7428e6cd463c146d0f36846dd36a7eeff57e324ed078  b1.json b2.json b3.json
+  e910148f9961189af6ef7428e6cd463c146d0f36846dd36a7eeff57e324ed078  baseline.json (committed 2026-12-13, unchanged)
+  d7a3ee4466cb784553d56e7b318a0abca8fb824d60a85e6cf49bc02978257ac3  r1.json r2.json r3.json
+  d7a3ee4466cb784553d56e7b318a0abca8fb824d60a85e6cf49bc02978257ac3  baseline_raw.json (committed)
+
+The parsed recording made again is the committed one byte for byte, and the raw one parses to it request for request.

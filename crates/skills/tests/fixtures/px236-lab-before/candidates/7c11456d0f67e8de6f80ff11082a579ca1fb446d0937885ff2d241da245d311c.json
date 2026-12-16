@@ -1,0 +1,27 @@
+{
+  "candidate_id": "7c11456d0f67e8de6f80ff11082a579ca1fb446d0937885ff2d241da245d311c",
+  "base_name": "house",
+  "base_version": "1.0.0",
+  "base_content_hash": "43eb6f276f6cee285aa0b89a5576beb715255abc2d8ab71a9e08c8038d676c2f",
+  "patch": {
+    "file": "SKILL.md",
+    "before_hash": "5311fb004cb45fb421a74f26be8ffa948a9167d19eb71c40eee3940478a1d9b0",
+    "after": "---\nname: house\nversion: 1.0.1\ndescription: d\n---\nbody\n- Always: read-before-edit (o).\n"
+  },
+  "purpose": "PURPOSE: in public-drill tasks, `read-before-edit` accompanies verified completion — 1 of 1 traces support it",
+  "motivating_patterns": [
+    "6f4ce0a3fe45782064f596acfb600b1c6b4487890704013255033eff37b767a5"
+  ],
+  "motivating_traces": [
+    "83446c7bf55a6ea43bc83e6a761f464419da0bcfd7192d1bdb3c503d8fc35754"
+  ],
+  "expected_behavior_change": "adds one instruction: - Always: read-before-edit (o).",
+  "required_tools": [],
+  "capability_ceiling": [],
+  "target_task_classes": [
+    "public-drill"
+  ],
+  "proposer_config": "template-proposer-1",
+  "created_at_ms": 2000,
+  "proposed_version": "1.0.1"
+}

@@ -1,0 +1,28 @@
+{
+  "candidate_id": "7d60e7a901ba1b83783d9fecb95c096c940eb691b21fada5ef10db003cd7f91c",
+  "base_name": "house",
+  "base_version": "1.0.0",
+  "base_content_hash": "43eb6f276f6cee285aa0b89a5576beb715255abc2d8ab71a9e08c8038d676c2f",
+  "patch": {
+    "file": "SKILL.md",
+    "before_hash": "5311fb004cb45fb421a74f26be8ffa948a9167d19eb71c40eee3940478a1d9b0",
+    "after": "---\nname: house\nversion: 1.0.1\ndescription: d\n---\nbody\n- Always: read-before-edit (o).\n"
+  },
+  "purpose": "PURPOSE: in agent-run tasks, `read-before-edit` accompanies verified completion — 2 of 2 traces support it",
+  "motivating_patterns": [
+    "0b06d893654f71ffbeb140970e5a7c7e6b651b09faac2301728b851e018babf7"
+  ],
+  "motivating_traces": [
+    "47515893205c609fa0aff6b164c785c81860bfddfeb059621d962e920fa015c7",
+    "d0ca29732d0abfefe9ee878dca01d1f6a8807f59d170d368ce6054223ac9f983"
+  ],
+  "expected_behavior_change": "adds one instruction: - Always: read-before-edit (o).",
+  "required_tools": [],
+  "capability_ceiling": [],
+  "target_task_classes": [
+    "agent-run"
+  ],
+  "proposer_config": "template-proposer-1",
+  "created_at_ms": 2001,
+  "proposed_version": "1.0.1"
+}

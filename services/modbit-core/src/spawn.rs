@@ -143,6 +143,7 @@ pub(crate) async fn spawn(
     let mut profile_name = String::new();
     let mut narrowed_tools: Vec<String> = Vec::new();
     let mut profile_context = String::new();
+    let mut profile_guidance = String::new();
     let mut lowered: (Option<u32>, Option<u32>) = (None, None);
     if let Some(name) = req.spec.profile.clone().filter(|n| !n.trim().is_empty()) {
         let roots = crate::agent_profiles::roots(core, parent);
@@ -152,14 +153,16 @@ pub(crate) async fn spawn(
         };
         // REQ-PX-230: tuned for the model the child will run on, which is
         // the profile's own where the gateway serves it.
-        let mut loaded = load(&req.binding.model);
+        let mut tuned_for = req.binding.model.clone();
+        let mut loaded = load(&tuned_for);
         if let Ok(Some(p)) = &loaded
             && core
                 .gateway
                 .capability(&req.binding.endpoint, p.model.trim())
                 .is_some()
         {
-            loaded = load(p.model.trim());
+            tuned_for = p.model.trim().to_owned();
+            loaded = load(&tuned_for);
         }
         let profile = match loaded {
             Ok(Some(p)) => p,
@@ -255,6 +258,11 @@ pub(crate) async fn spawn(
         }
         profile_name = profile.name.clone();
         profile_context = profile.context.clone();
+        crate::agent_profiles::guidance(
+            &profile.name,
+            &core.harness.for_model(&tuned_for).specialists,
+        )
+        .clone_into(&mut profile_guidance);
         if profile.name == crate::agent_profiles::COMPUTER_USE {
             // What the parent recorded about the environment is the child's
             // starting context - the parent's word, not the child's finding.
@@ -941,6 +949,7 @@ pub(crate) async fn spawn(
         profile: profile_name.clone(),
         narrowed_tools: narrowed_tools.clone(),
         profile_context: profile_context.clone(),
+        profile_guidance: profile_guidance.clone(),
     };
     // The same change again, now that the worktree and ticket are held: the
     // validated graph can only have moved if a sibling's node did, and a

@@ -235,11 +235,31 @@ mod tests {
         s.computer_use.max_tool_calls = 999;
         let t = load(&[], COMPUTER_USE, &s).unwrap().unwrap();
         assert_eq!(t.tools, own.tools);
-        assert_eq!(
-            t.context,
-            format!("{}\n\nPrefer the menu bar.", own.context)
-        );
+        assert_eq!(t.context, own.context);
+        let said = crate::agent_profiles::guidance;
+        assert_eq!(said(COMPUTER_USE, &s), "Prefer the menu bar.");
+        assert_eq!(said("another", &s), "");
         assert_eq!((t.max_turns, t.max_tool_calls), (10, own.max_tool_calls));
+    }
+
+    /// The longest guidance the surface takes is shown whole: no piece is
+    /// clipped, none is left out, and nothing is lost between two.
+    #[test]
+    fn guidance_reaches_the_state_whole() {
+        use crate::agent_profiles::guidance_pieces;
+        for text in [
+            "Prefer the menu bar.".to_owned(),
+            "word ".repeat(819),
+            "x".repeat(4_096),
+            format!("{} {}", "y".repeat(210), "é".repeat(1_900)),
+        ] {
+            let pieces = guidance_pieces(&text);
+            let state = serde_json::json!({ "g": pieces });
+            assert_eq!(modbit_prompt_compiler::bound_state(&state), state);
+            let bare = |s: &str| s.split_whitespace().collect::<String>();
+            assert_eq!(bare(&pieces.concat()), bare(&text));
+        }
+        assert!(guidance_pieces("").is_empty());
     }
 
     #[test]

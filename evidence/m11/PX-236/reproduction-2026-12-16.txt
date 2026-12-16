@@ -1,0 +1,16 @@
+PX-236: three ways one tenant's work taught another, reproduced on the real Core before any change.
+# git 15019df2 + services/modbit-core/tests/px_236_learning_tenants.rs, before any product change
+# cargo test --locked -p modbit-core --test px_236_learning_tenants
+test qual_px_236_two_tenants_in_one_lab_learn_apart ... FAILED
+test qual_px_236_one_tenants_statistics_teach_another_tenant_nothing ... FAILED
+test qual_px_236_an_admitted_handoff_brings_no_learning_across ... FAILED
+thread 'qual_px_236_two_tenants_in_one_lab_learn_apart' (1345852) panicked at services/modbit-core/tests/px_236_learning_tenants.rs:390:9:
+assertion `left == right` failed: a pattern over two tenants' runs: EvolutionPattern { pattern_id: "ece9cf246e3d5f0b039cd2691cf89e1881138f050110b117ae12257c98d86eb7", claim: "in agent-run tasks, `uses:fs.read` accompanies verified completion", supporting: ["53043da3caaca6065849220c379529fb94f835ffaa7c7dc53b6db577e7048f7f", "703f0e78e17eaf2132efda5708081c70dde3606906106529ddde5fe599c6bed2"], contradicting: [], scope: "agent-run", confidence_bp: 10000, created_revision: 1, updated_revision: 1, maintainer_version: "maintainer-1", tags: ["uses:fs.read"], supersedes: None }
+  left: 2
+ right: 1
+thread 'qual_px_236_one_tenants_statistics_teach_another_tenant_nothing' (1345851) panicked at services/modbit-core/tests/px_236_learning_tenants.rs:320:5:
+tenant B's snapshot was derived from tenant A's baseline: OutcomeStatisticsView { materialized: true, stats_version: "stats-b", snapshot_digest: "39311260b8011d190168e7ac3d3e9f68c8d2b1390ef7735a463154bdd1c0e3a5", snapshot_ref: "532308d0d714813ea460122550d3506eb493c190342093e2aa00c941b7340b4a", source_digests: ["199c37d4ea639a627004ae1d402c6e26050a41ab0e9b5d4781b0384272f41392"], source_versions: ["build=48368c0f05f5f8301a7226c3158e3c475faaa8350cedcc80f5854a25236cf14c", "repository_revision=r1", "environment=1c407212bea69d8d4a26c6c44b64924be327cd5f1e0824553925712d5a1384c5", "accounting=request-a
+thread 'qual_px_236_an_admitted_handoff_brings_no_learning_across' (1345850) panicked at services/modbit-core/tests/px_236_learning_tenants.rs:230:17:
+  left: 2
+ right: 1
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.95s
