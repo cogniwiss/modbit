@@ -157,11 +157,18 @@ test("PX-073: every denied DevTools-protocol domain and method is refused typed 
     expect(await facts()).toEqual(before);
     expect(site.hits.length, "nothing was fetched").toBe(hits);
 
-    // Before any attach: with the debugger detached the refusal comes without attaching it.
-    const attached = () => app.evaluate(({ webContents }, id) => webContents.fromId(id)!.debugger.isAttached(), view.webContentsId);
-    await app.evaluate(({ webContents }, id) => webContents.fromId(id)!.debugger.detach(), view.webContentsId);
-    for (const [m, p] of methods) expect(await raw(m, p), `${m}, detached`).toMatchObject({ ok: false, code: "CDP_DENIED" });
-    expect(await attached()).toBe(false);
+    // Before any attach: with the debugger detached each refusal comes without attaching it. Detach, call and look happen in one step of
+    // the main process per method: the Core's own reading of the page may attach it again at any other moment.
+    const detached = (method: string, params: Record<string, unknown>) =>
+      app.evaluate(async ({ webContents }, [id, wcId, m, p]) => {
+        const d = webContents.fromId(wcId as number)!.debugger;
+        if (d.isAttached()) d.detach();
+        const r = await (globalThis as unknown as { __modbitRawCdp(i: string, m: string, p: object): Promise<{ ok: boolean; code?: string }> }).__modbitRawCdp(id as string, m as string, p as object);
+        return { ok: r.ok, code: r.code, attached: d.isAttached() };
+      }, [bsid, view.webContentsId, method, params] as const);
+    for (const [m, p] of methods) expect(await detached(m, p), `${m}, detached`).toEqual({ ok: false, code: "CDP_DENIED", attached: false });
+    // A method that is not denied gets as far as the detached debugger and fails there: the refusals above are the list's, and come first.
+    expect(await detached("Runtime.evaluate", { expression: "1" })).toEqual({ ok: false, code: "CDP", attached: false });
     const log = await ui.evaluate(() => window.modbit.browserLog());
     expect(log.filter((l) => l.kind === "cdp-denied").length).toBe(2 * methods.length);
     await closeApp(app);

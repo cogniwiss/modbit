@@ -21,15 +21,26 @@ No request between the Core and the host could set or end an emulation. The rest
 
 - `browser.emulate {width, height, device_scale_factor?, mobile?}` or `{reset: true}` (`crates/tools/src/browser_feedback.rs`): an agent input under the lease, the emergency stop, the unknown-outcome latch and the origin gate. `HostRequest::Emulate`, `HostRequest::EndEmulation`, `HostResponse::Emulated` (`crates/browser`); the new typed refusal `EMULATION_HELD_BY_USER` escalates to the person. The cloud browser answers `UNSUPPORTED`.
 - The Core notes that a turn emulated before the request is sent and, at the one point every run's end passes (`runtime.rs`, beside the computer runtime's `end_run`), tells the host (`BrowserSessions::end_turn`, 5 s bound).
-- The host (`browser-emulation.ts`, `browser.ts`): metrics and touch only, applied in order, painted at a scale that fits the view; input and captures follow the scale; the agent's is dropped at the turn's end and when the Core is replaced; the person's is never touched by either. A page that does not take it back within 3 s loses its DevTools session, and the emulation with it.
+- The host (`browser-emulation.ts`, `browser.ts`): metrics and touch only, applied in order, painted at a scale that fits the view; input and captures follow the scale; the agent's is dropped at the turn's end and when the Core is replaced; the person's is never touched by either. Every change waits for the page at most 3 s. A page that does not take it back by then loses its DevTools session and the emulation with it, and a new session is attached at once; a page held by a dialog keeps its session and gives the viewport back when the person answers. A viewport the page has not taken yet is shown as such; the agent's is withdrawn and refused (`BROWSER_TIMEOUT` or `MODAL_BLOCKING`).
 - The Browser panel: a viewport picker, whose viewport is in force, and Reset, over one new channel (`browser:setEmulation`; bounds checked by the host; preload pin, pinned bridge list and pane-window refusal updated).
-- The deny list gains the device-metrics and touch methods (TypeScript and Rust), so a raw rung cannot replace the person's viewport.
+- The deny list gains the device-metrics and touch methods, and the protocol's other names for what the list denies: the deprecated `Page` and `Network` aliases, visible size and page scale, touch from the mouse, cookie controls, and the headers and navigator overrides that carry a user agent or cookies (TypeScript and Rust), so a raw rung cannot replace the person's viewport or the user agent.
 
 ## Defects found by the new tests and fixed
 
 - A camera or microphone request was named to the agent only as "media"; it is now "camera" or "microphone".
 - A view loading its first page (nothing committed yet) was not seen as loading and could be reclaimed; the host now tracks the main-frame navigation from its start.
 - An empty `MODBIT_BROWSER_HIDDEN_VIEW_CAP` was read as a cap of 0 (every hidden view reclaimed); empty now means unset, the shipped six.
+
+## Found in review after 4b6a7caa and fixed
+
+The first two were reproduced on the real app and Core; `review-fix-red-2026-12-16.txt` is the new tests on the reviewed product (both emulation cases and the deny-list unit test fail).
+
+- **A page dialog open at the turn's end left the session stuck on `MODAL_BLOCKING`** (a regression of this branch). The dialog holds the page, so the 3 s fallback cut the DevTools session and nobody heard the dialog close. The session is no longer cut while a dialog is open. Every path that lets a session go now passes one function that forgets the dialog with it (a reclaimed view had the same gap), and the fallback attaches a new session at once, so a dialog, console line or request of the page is not missed.
+- **Setting a viewport had no bound.** On a page that hung for 25 s the person's set took 24.5 s and the Reset waited behind it. Both directions now have the 3 s bound. A window resized over a page that hangs queued one refit, and so one such wait, per step: now at most one refit waits, and it reads the size when it runs.
+- **Aliases passed the deny list** (`Network.setUserAgentOverride`, `Page.setDeviceMetricsOverride` and others). The unit test now takes every command of the published protocol that reaches cookies, the cache, file inputs, navigation, history, the user agent or the viewport and requires it denied.
+- **The sign-out check passed over files it could not read.** They are now reported. After the app is closed every file of the partition has to be read and hold nothing. Before the wipe, a cookie database that Windows keeps locked is vouched for by Chromium's own cookie store.
+- The deny-list case looked only once, at its end, whether the debugger had stayed detached, and the Core's own page reading could attach it meanwhile. It now looks after every single refusal.
+- Docs 52 said every denied method is sent; it now says which are.
 
 ## Verification
 
@@ -39,6 +50,7 @@ macOS arm64, Node 26, Electron 45.7.0, Playwright. The model is the repository's
 - The sign-out case first asserted that a cancelled download's body is in no file of the partition before sign-out. Chromium's HTTP cache holds the response it fetched, so that line was removed as a wrong expectation of the test. What stays: no file is kept as a download, and after sign-out nothing of the site, that body included, is in the partition.
 - Final tree: hardening, boundary, emulation and workers specs (`browser-e2e-final-2026-12-16.txt`). Neighbours, before the last assertion was added, 24/24 (`neighbours-e2e-2026-12-16.txt`).
 - Packaged build (unsigned, release Core and execd inside): hardening, boundary and emulation, 16/16 (`packaged-e2e-2026-12-16.txt`); all three are now in `PACKAGED_SUBSET`. `browser-hardening.spec.ts` gained one assertion after that run; the product did not change.
+- After the review fixes: `review-fix-e2e-2026-12-16.txt` (hardening, boundary, emulation, workers and the neighbouring browser specs), and M17 to M25 in `review-fix-mutation-check-2026-12-16.txt`, all caught; M18 is the reviewed defect itself. The two new emulation cases hold a real `confirm()` across the end of a turn and hang a real page for 30 s. The same three PX-073 specs on a package built from the fixed tree (unsigned): 18/18 in the last of three runs; the failures of the first two, one a race in the deny-list spec and two from a person using the Mac, are in `review-fix-packaged-e2e-2026-12-16.txt`.
 - Core: `qual_px_073_an_emulation_is_an_agent_input_the_host_is_told_to_revert_when_the_turn_ends_however_it_ends` (finished while the person holds control; cancelled inside the turn; a turn that emulated nothing).
 - Mutations (`mutation-check-2026-12-16.txt`): all 19 caught. M6 (a task selects another task's view) survived the first pass: `describe` refuses it again, so only the reclaim order moved. `browser-hardening.spec.ts` now asserts that order, and M6, M6b and M6c are caught.
 - Changed fixture: QUAL-PX-230 compares every default request with a recording, and registering a tool adds its name to the index of deferred tools in that text. The recording is untouched; `TOOLS_ADDED` in `px_230_harness_configuration.rs` names this one insertion and its record, and the comparison is still byte for byte.
@@ -49,6 +61,9 @@ macOS arm64, Node 26, Electron 45.7.0, Playwright. The model is the repository's
 
 ## Limitations
 
+- The person's Reset under an open dialog was not run on its own: it takes the same function as the turn's end, which was.
+- In the dialog case the person's answer comes through Playwright, not a deliberate click on the native box. The native box is on screen too, so someone at the keyboard during the run can answer it and fail the test.
+- While a dialog or a hung script holds the page, the panel can already say the viewport is the page's own although the page is laid out again only once it answers.
 - Linux and Windows have not run; the specs are written for them and CI must show it. The package is unsigned.
 - The host is told of a turn's end when the run ends; an app that is killed outright takes the emulation with its process.
 - The person's viewport lives as long as the app's session; it is not stored.
