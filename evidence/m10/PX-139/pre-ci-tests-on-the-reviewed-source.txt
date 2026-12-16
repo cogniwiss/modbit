@@ -1,22 +1,22 @@
 Two findings of the review before CI, reproduced before the fixes, 2026-12-16, macOS arm64, 18 cores.
 
 1. A subagent span is closed at the child's first envelope. The new tests, with telemetry.rs of 781af1aa: 2 of 2 fail for
-the reported reason.
+the reported reason. Run again on the test file as committed in 4aeecd19; a draft of it had failed the same way before the fix.
 
 ## R0 the reviewed source (781af1aa): the span is closed at the first envelope
    test filter: last_envelope
    exit 101 KILLED
-    panicked at services/modbit-core/tests/px_139_otel.rs:1757:9: | assertion `left == right` failed: parked, then cancelled: Object {
+    panicked at services/modbit-core/tests/px_139_otel.rs:1769:9: | assertion `left == right` failed: parked, then cancelled: Object {
        left: Some(String("PARKED"))
        right: Some(String("CANCELLED"))
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 5.22s
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.95s
 ## R0 the reviewed source (781af1aa): the span is closed at the first envelope
    test filter: brought_back
    exit 101 KILLED
-    panicked at services/modbit-core/tests/px_139_otel.rs:1875:5: | assertion `left == right` failed: Object {
+    panicked at services/modbit-core/tests/px_139_otel.rs:1887:5: | assertion `left == right` failed: Object {
        left: Some(String("PARKED"))
        right: Some(String("OPEN"))
-    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.09s
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.59s
 
 With the span taken from the last envelope the first test still failed: the child's run ended 22 ms after its subagent
 span, because an event recorded on the run after its terminal event (the capacity ticket going back) counted as its end.

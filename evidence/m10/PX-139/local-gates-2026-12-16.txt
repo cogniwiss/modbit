@@ -133,7 +133,8 @@ exit 0  cargo test --locked -p modbit-core --bins --test px_139_otel --test cont
         130, 28 (2 ignored), 20 and 7 passed, 0 failed. The rest of the Core's suites were not run again.
 
 The two fault tests and the whole file, 4 test threads. "starved" is everything at background QoS (taskpolicy -b) beside 8 CPU
-hogs, where the test of 781af1aa failed 2 of 2 (pre-ci-tests-on-the-reviewed-source.txt):
+hogs, where the test of 781af1aa failed 2 of 2 (pre-ci-tests-on-the-reviewed-source.txt). The test binary of these
+runs is byte for byte the one built from the test file as committed in 4aeecd19:
 
 new tests, starved 1: exit 0 108s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 107.38s'] load 14
 new tests, starved 2: exit 0 122s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 121.57s'] load 12

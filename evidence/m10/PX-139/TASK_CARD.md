@@ -72,7 +72,7 @@ Tests seen failing first: `second-review-tests-on-the-reviewed-source.txt`. Muta
 
 ## Review before CI (2026-12-16): 2 findings
 
-Reproduced first: `pre-ci-tests-on-the-reviewed-source.txt`. Mutations: round 5.
+Reproduced first: `pre-ci-tests-on-the-reviewed-source.txt`. Mutations: round 5. Both were run again on the test file as committed (4aeecd19).
 
 | Was | Now |
 |---|---|
