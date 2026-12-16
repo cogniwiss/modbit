@@ -963,3 +963,55 @@ $ cargo test --locked -p modbit-core --test px_144_run_modes
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 47.72s
 $ cargo test --locked -p modbit-core --test run_control
 test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.05s
+
+PX-144 / PX-149 program lookup on Windows, 2026-12-16, macOS arm64, rustc 1.97.1, parent commit 781af1aa. Paths shortened to <tmp>. No Windows machine was used.
+
+=== TESTS FIRST (the two lookups as at 781af1aa)
+$ cargo test -p modbit-policy --lib with_pathext
+exit 101: left Some("<tmp>/node/npm"), right Some("<tmp>/node/npm.CMD")
+$ cargo test -p modbit-execd --bins program
+exit 101: the_search_path_is_set_on_the_command_whether_or_not_it_inherits: left None, right Some(<the PATH>), inherited
+          the_program_started_is_the_one_the_policy_resolves: left Some("tool"), right Some("<tmp>/b/tool")
+$ cargo test -p modbit-core --test px_144_run_modes contained_path   (the system's directories kept)
+exit 101: left [<tmp>/Windows/System32, <tmp>/windows/SYSTEM32, <tmp>/Git/bin], right [<tmp>/Git/bin]
+
+=== MUTATION: PATH is set only when nothing is inherited
+exit 101, the_search_path_is_set_on_the_command_whether_or_not_it_inherits: left None
+=== MUTATION: the first PATH set wins instead of the last
+exit 101, the_program_started_is_the_one_the_policy_resolves: left <tmp>/a/tool, right <tmp>/b/tool
+=== MUTATION: a missing relative path is not put under the command's directory
+exit 101, the_program_started_is_the_one_the_policy_resolves: run("./gone").starts_with(&a)
+=== MUTATION: the bare name comes before the extensions
+exit 101, with_pathext_...: left <tmp>/node/npm, right <tmp>/node/npm.CMD
+=== MUTATION: an empty PATH entry is the working directory on Windows too
+exit 101, with_pathext_...: left Some("<tmp>/repo/mine.EXE"), right None
+=== MUTATION: the broker starts /usr/bin/false for `bash`, as a WSL launcher without a distribution would fail
+exit 101, qual_px_144_autonomous_asks_for_a_hidden_install_fetch_or_deletion: it ran: left "", right "build\n" (it passed before that assertion)
+          qual_px_144_autonomous_asks_for_what_a_script_hides_in_an_argument_or_an_expansion: web/y.js does not exist
+
+=== THE WINDOWS BRANCH SWITCHED ON HERE (the broker starts the resolved path; only for this run)
+modbit-execd 16 + 18 + 6 + 1 + 4 + 1 + 6 passed; px_144_run_modes 8 passed; run_control 30 passed
+
+=== RESTORED (touched, binaries rebuilt)
+modbit-policy, modbit-tools and modbit-execd: every suite ok; px_144_run_modes 8, run_control 30, terminal_stream 16 passed
+cargo fmt --all --check; cargo clippy --locked --workspace --all-targets -- -D warnings; tools/lint_policy.sh: exit 0
+cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings: exit 0 (C build scripts given a stub compiler that writes empty objects; nothing linked or run)
+
+PX-144 batch files in a Windows terminal, 2026-12-16, macOS arm64, rustc 1.97.1, parent commit 13a6894a. No Windows machine was used.
+
+=== TEST FIRST (terminal_refusal present and refusing nothing)
+$ cargo test --locked -p modbit-execd --bins program_tests
+exit 101, a_windows_terminal_hands_cmd_exe_nothing_it_would_act_on: npm.CMD "a&calc.exe"
+
+=== MUTATIONS of terminal_refusal, the same test, each exit 101
+a batch file is not told from another program:  npm.CMD "a&calc.exe"
+dots and spaces at the end of the name kept:    x.Cmd. . "a&calc.exe"
+the extension compared with its case:           npm.CMD "a&calc.exe"
+`%` allowed:                                    npm.CMD "a%calc.exe"
+the program's own path not looked at:           r&d/npm.cmd
+a name that stands for no file allowed:         npm
+
+=== THE WINDOWS BRANCH SWITCHED ON HERE (and the broker test told so; only for this run)
+modbit-execd broker 19, program_tests 3, px_144_run_modes 8, run_control 30, terminal_stream 16 passed
+without the refusal: exit 101, px_144_an_argument_of_a_batch_file_never_becomes_a_second_command: expected BATCH_ARGUMENT_REFUSED, got Started
+without the code in the answer's list: exit 101, the same test: left EXEC_FAILED, right BATCH_ARGUMENT_REFUSED

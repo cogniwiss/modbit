@@ -543,6 +543,8 @@ async fn qual_px_144_autonomous_asks_for_a_hidden_install_fetch_or_deletion() {
     set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
     let asked = run(&mut c, &session, &t, g).await;
     assert!(asked.is_empty(), "{asked:?}");
+    let ran = std::fs::read_to_string(root_dir.join("mytool.log")).unwrap_or_default();
+    assert_eq!(ran, "build\n", "it ran");
 }
 
 /// An option or an operand of a command beside the install that names a program,
@@ -659,6 +661,26 @@ async fn qual_px_144_autonomous_asks_for_what_a_script_hides_in_an_argument_or_a
     assert!(root_dir.join("web/y.js").exists());
     let ran = std::fs::read_to_string(root_dir.join("mytool.log")).unwrap();
     assert!(ran.ends_with("still here\n"), "{ran}");
+}
+
+/// How [`Contained`] makes its `PATH` on Windows: the directories that hold the
+/// real programs, without the system's, whose `bash` is the launcher of WSL.
+#[test]
+fn the_contained_path_on_windows_has_gits_bash_and_not_the_systems() {
+    let root = tempfile::tempdir().unwrap();
+    let windows = root.path().join("Windows");
+    let dirs =
+        ["Windows/System32", "windows/SYSTEM32", "Git/bin", "empty"].map(|d| root.path().join(d));
+    for d in &dirs {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for d in &dirs[..3] {
+        std::fs::write(d.join("bash.exe"), "").unwrap();
+    }
+    let holding =
+        |system| px_common::contained::holding(dirs.clone().into_iter(), &["bash"], system);
+    assert_eq!(holding(Some(&windows)), [dirs[2].clone()]);
+    assert_eq!(holding(None), dirs[..3], "the premise: the system has one");
 }
 
 /// The tests above hand a real Core commands that change a person's settings,
