@@ -492,7 +492,6 @@ async fn qual_px_236_an_admitted_handoff_brings_no_learning_across() {
     let import = |admitted_handoff| ImportMirroredEvents {
         events: log.events.clone(),
         admitted_handoff,
-        ..Default::default()
     };
     let refused = b
         .call::<MirroredEventsImported>("ImportMirroredEvents", import(false), None)
