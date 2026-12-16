@@ -583,16 +583,31 @@ fn interned_raw(scenarios: BTreeMap<&str, Vec<String>>) -> Value {
 
 /// Undo [`interned_raw`].
 fn baseline_raw() -> BTreeMap<String, Vec<String>> {
-    let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
-    let requests: BTreeMap<String, Vec<Vec<String>>> =
-        serde_json::from_value(v["requests"].clone()).unwrap();
-    requests
-        .into_iter()
-        .map(|(name, bodies)| {
-            let text = |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
-            (name, bodies.into_iter().map(text).collect())
-        })
-        .collect()
+    let mut all: BTreeMap<String, Vec<String>> = {
+        let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
+        let requests: BTreeMap<String, Vec<Vec<String>>> =
+            serde_json::from_value(v["requests"].clone()).unwrap();
+        requests
+            .into_iter()
+            .map(|(name, bodies)| {
+                let text =
+                    |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
+                (name, bodies.into_iter().map(text).collect())
+            })
+            .collect()
+    };
+    // The same declared insertions as in `baseline`, in the bytes.
+    for (before, with) in TOOLS_ADDED {
+        let mut changed = 0;
+        for body in all.values_mut().flatten() {
+            assert!(!body.contains(with), "already recorded: {with}");
+            let new = body.replace(before, with);
+            changed += usize::from(new != *body);
+            *body = new;
+        }
+        assert!(changed > 0, "not in the recording: {before}");
+    }
+    all
 }
 
 /// The text of `got` is the text of `want`; the first difference is shown.
