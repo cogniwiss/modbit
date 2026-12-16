@@ -1,0 +1,31 @@
+Two findings of the review before CI, reproduced before the fixes, 2026-12-16, macOS arm64, 18 cores.
+
+1. A subagent span is closed at the child's first envelope. The new tests, with telemetry.rs of 781af1aa: 2 of 2 fail for
+the reported reason.
+
+## R0 the reviewed source (781af1aa): the span is closed at the first envelope
+   test filter: last_envelope
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1757:9: | assertion `left == right` failed: parked, then cancelled: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("CANCELLED"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 5.22s
+## R0 the reviewed source (781af1aa): the span is closed at the first envelope
+   test filter: brought_back
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1875:5: | assertion `left == right` failed: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("OPEN"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.09s
+
+With the span taken from the last envelope the first test still failed: the child's run ended 22 ms after its subagent
+span, because an event recorded on the run after its terminal event (the capacity ticket going back) counted as its end.
+
+2. The test of a hung, refusing or vanished collector fails under CPU starvation. The test of 781af1aa, everything
+at background QoS (taskpolicy -b) with 8 CPU hogs, against the fixed Core:
+
+old test, starved 1: exit 101 129s ['test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 128.27s'] load 13
+    panicked at services/modbit-core/tests/px_139_otel.rs:921:5: | a hung collector delayed the run: 35.90s against 31.57s
+old test, starved 2: exit 101 121s ['test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 121.18s'] load 15
+    panicked at services/modbit-core/tests/px_139_otel.rs:431:9: | a hung, then refusing collector holds the store: [1.878274167s, 1.852035584s, 1.590801791s, 1.524571958s]
+old test, starved passed 0 of 2

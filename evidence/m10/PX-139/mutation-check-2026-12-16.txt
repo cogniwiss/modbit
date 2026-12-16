@@ -275,3 +275,54 @@ on this source.
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:2718:5: | assertion `left == right` failed
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 7.22s
+
+Round 5, for the two findings before CI (subagent spans; the fault test under load). All killed. N12b and R4 are the
+two ways a run could wait for the exporter: the store's lock held during the send, and a run end that waits for it. Each
+is bounded by the request timeout, which is 2 s in the first test and an hour in the second. With R4 the first test passed
+its hung phase and failed in the next: while the collector hangs, batches given up on empty the queue, so some runs do
+not wait. The second test does not depend on that.
+
+## R1 the first envelope is kept, later ones are ignored
+   test filter: last_envelope
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1757:9: | assertion `left == right` failed: parked, then cancelled: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("CANCELLED"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 13.34s
+## R2 a child that ran again after its envelope is still closed by it
+   test filter: brought_back
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1875:5: | assertion `left == right` failed: Object {
+       left: Some(String("PARKED"))
+       right: Some(String("OPEN"))
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 4.52s
+## R3 what is recorded after a run's terminal event prolongs the run
+   test filter: last_envelope
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1768:13: | parked, resumed and completed: the child's run is not within its subagent span: Object {
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 10.78s
+## N12 again: the scanner holds the store's lock for 2 s for every ended run
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a hung collector holds the store: [1.96, 1.95, 1.95, 1.95, 1.95] against [0.20, 0.12, 0.27, 0.23, 0.14] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 16.97s
+## N12b the store's lock is held during the send: until the spans are settled, one request timeout at most
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a hung collector holds the store: [1.97, 1.96, 1.97, 1.97, 1.96] against [0.01, 0.11, 0.13, 0.14, 0.20] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 15.90s
+## N12b the store's lock is held during the send: until the spans are settled, one request timeout at most
+   test filter: send_never
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1001:10: | a run or the store waits for the exporter: Elapsed(())
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 302.89s
+## R4 a run end waits for the exporter: until its spans are settled, one request timeout at most
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:533:9: | a refusing collector delays every run: [2.70, 2.95, 2.66, 2.67, 2.95] against [0.64, 0.88, 0.59, 0.61, 0.88] without export (s)
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 33.20s
+## R4 a run end waits for the exporter: until its spans are settled, one request timeout at most
+   test filter: send_never
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:369:5: | TaskStatus { state: "ReadyForReview", wait_reason: "", run_state: "Completed", loop_alive: true, last_offset: 75, attention_reason: "", failure_class: "", failure_code: "", retryable: false, user_action: "", recovery_path: "", evidence_refs: [], diagnostic_fea
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 29 filtered out; finished in 122.19s
