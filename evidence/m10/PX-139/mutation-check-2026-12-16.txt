@@ -3,92 +3,92 @@ services/modbit-core/tests/px_139_otel.rs, and restores and touches the source.
 
 Round 1. M1b, M1c and M10 survived; M1c and M10 led to a stricter assertion and a new test (round 2).
 
-## M1 prompt text exported (goal on the run span, key allow-listed, word check off) 
-   test filter: a_parent_with_two_children 
+## M1 prompt text exported (goal on the run span, key allow-listed, word check off)
+   test filter: a_parent_with_two_children
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:709:13: | create src/a/a.txt left the Core in /v1/traces
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.56s
-## M1b same goal text pushed under a key that is not on the allow-list 
-   test filter: a_parent_with_two_children 
+## M1b same goal text pushed under a key that is not on the allow-list
+   test filter: a_parent_with_two_children
    exit 0 SURVIVED
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 6.49s
-## M1c goal text put under an allow-listed word key 
-   test filter: a_parent_with_two_children 
+## M1c goal text put under an allow-listed word key
+   test filter: a_parent_with_two_children
    exit 0 SURVIVED
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.55s
-## M2 children left out of the exported subtree cost 
-   test filter: a_parent_with_two_children 
+## M2 children left out of the exported subtree cost
+   test filter: a_parent_with_two_children
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:587:5: | assertion `left == right` failed
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.69s
-## M3 a request's records are summed in the cost metric 
-   test filter: ran_twice 
+## M3 a request's records are summed in the cost metric
+   test filter: ran_twice
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:355:5: | timed out waiting for the request's cost, once
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 33.36s
-## M4 'nothing observed yet' replaces the previous run's state 
-   test filter: last_known_state 
+## M4 'nothing observed yet' replaces the previous run's state
+   test filter: last_known_state
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1116:13: | assertion `left == right` failed: ComponentHealthView { name: "provider:openai", state: "UNKNOWN", detail: "no request has completed", observed_at_ms: 1797409531431, age_ms: 2, observed_this_run: true }
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 4.31s
-## M5 an idle provider is restamped at every sample 
-   test filter: last_known_state 
+## M5 an idle provider is restamped at every sample
+   test filter: last_known_state
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1102:5: | restamped with no observation: ComponentHealthView { name: "provider:openai", state: "OK", detail: "3 request(s), none failed", observed_at_ms: 1797409555082, age_ms: 294, observed_this_run: true }
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 5.86s
-## M6 a partial success counts as sent 
-   test filter: partial_success 
+## M6 a partial success counts as sent
+   test filter: partial_success
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1266:5: | assertion `left == right` failed: TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:58792", disabled_reason: "", spans_queued: 6, spans_sent: 6, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 1, requests_failed: 0, metric_exports_ok: 3, metric
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 2.76s
-## M7 the log position is kept before delivery 
-   test filter: undelivered 
+## M7 the log position is kept before delivery
+   test filter: undelivered
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:355:5: | timed out waiting for the undelivered run after the restart
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 33.76s
-## M8 an unreadable policy file is skipped 
-   test filter: only_policy_names 
+## M8 an unreadable policy file is skipped
+   test filter: only_policy_names
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1221:9: | TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:59471", disabled_reason: "", spans_queued: 0, spans_sent: 0, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 0, requests_failed: 0, metric_exports_ok: 0, metric_exports_failed: 0, queue_depth: 0
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 4.11s
-## M9 a person's or repository's layer may name the endpoint 
-   test filter: only_policy_names 
+## M9 a person's or repository's layer may name the endpoint
+   test filter: only_policy_names
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1205:9: | TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:59702", disabled_reason: "", spans_queued: 0, spans_sent: 0, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 0, requests_failed: 0, metric_exports_ok: 4, metric_exports_failed: 0, queue_depth: 0
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 4.60s
-## M10 an open subagent is not exported 
-   test filter: orphan 
+## M10 an open subagent is not exported
+   test filter: orphan
    exit 0 SURVIVED
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 3.81s
-## M11 a batch given up on is not counted as lost 
-   test filter: hung_refusing 
+## M11 a batch given up on is not counted as lost
+   test filter: hung_refusing
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:858:9: | the loss was never counted: TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:60031", disabled_reason: "", spans_queued: 6, spans_sent: 0, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 0, requests_failed: 3, metric_exports_ok: 0, metric_export
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 10 filtered out; finished in 63.68s
 
 Round 2, after the tests were tightened. M1b survives because the allow-list drops the key: nothing leaves.
 
-## M1 prompt text exported (goal on the run span, key allow-listed, word check off) 
-   test filter: a_parent_with_two_children 
+## M1 prompt text exported (goal on the run span, key allow-listed, word check off)
+   test filter: a_parent_with_two_children
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:709:13: | create src/a/a.txt left the Core in /v1/traces
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 5.29s
-## M1b same goal text pushed under a key that is not on the allow-list 
-   test filter: a_parent_with_two_children 
+## M1b same goal text pushed under a key that is not on the allow-list
+   test filter: a_parent_with_two_children
    exit 0 SURVIVED
     test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 11 filtered out; finished in 6.11s
-## M1c goal text put under an allow-listed word key 
-   test filter: a_parent_with_two_children 
+## M1c goal text put under an allow-listed word key
+   test filter: a_parent_with_two_children
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:717:9: | {"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"modbit-core"}},{"key":"telemetry.sdk.name","value":{"stringValue":"modbit"}},{"key":"modbit.core.boot_generation","value":{"intValue":"1"}}]},"scopeSpans":[{"scope":{"name":"mo
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 11.49s
-## M2 children left out of the exported subtree cost 
-   test filter: a_parent_with_two_children 
+## M2 children left out of the exported subtree cost
+   test filter: a_parent_with_two_children
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:587:5: | assertion `left == right` failed
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 5.61s
-## M10 an open subagent is not exported 
-   test filter: outlives_its_parents 
+## M10 an open subagent is not exported
+   test filter: outlives_its_parents
    exit 101 KILLED
     panicked at services/modbit-core/tests/px_139_otel.rs:1417:10: | the open subagent span
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 2.94s
@@ -192,3 +192,86 @@ that survived the reviewers' check: one whole request timeout under the store's 
    exit 101 KILLED
     panicked at services/modbit-core/src/telemetry.rs:1871:9: | assertion `left == right` failed
     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.00s
+
+Round 4, for the second review (source and tests of d7e44b3c; P2, P5 and P6 with the
+tests of 16ed6496). 14 of 14 killed. On a first pass two checks were
+not good enough: P2 survived, because the place it was tried on already had the off period that the mutation should have
+lost (a case without one was added), and P5 had been written so that a success still cleared the fault (it is now what the
+reviewed source did). P2, P5 and P6 are shown from the second pass. N12, the two-second hold of the store's lock, was run again
+on this source.
+
+## P1 another log's off periods are kept
+   test filter: whoever_comes_next
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:1942:13: | assertion `left == right` failed: [(0, 90)]
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.00s
+## P1b the same, on the real Core
+   test filter: log_that_is_gone
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:355:5: | timed out waiting for the task's run span
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 66.08s
+## P2 a log that has not reached the boot of the place is taken for its own
+   test filter: whoever_comes_next
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:1959:13: | assertion `left == right` failed: what the other log had exported is not known of this one
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.00s
+## P3 a yes is looked for again at every scan
+   test filter: not_looked_for_again
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:2136:9: | asked again
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.03s
+## P4 a no is walked from the start again
+   test filter: not_looked_for_again
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:2145:9: | walked again
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.03s
+## P5 only the next span delivery clears the fault of the place
+   test filter: kept_again
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:2505:13: | at a start: kept again and still a fault: Some(ComponentHealthView { name: "telemetry", state: "DEGRADED", detail: "otlp-cursor.json cannot be written (is a directory)", observed_at_ms: 1797431715825, age_ms: 69, observed_this_run: true }) TelemetryExportView
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 27.34s
+## P6 a start's failed first write is not tried again
+   test filter: kept_again
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:2505:13: | at a start: kept again and still a fault: Some(ComponentHealthView { name: "telemetry", state: "DEGRADED", detail: "otlp-cursor.json cannot be written (is a directory)", observed_at_ms: 1797431766734, age_ms: 73, observed_this_run: true }) TelemetryExportView
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 29.82s
+## P7 an opened off period is not said
+   test filter: died_before
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:2586:5: | nobody is told: ComponentHealthView { name: "telemetry", state: "OK", detail: "0 span(s) sent", observed_at_ms: 1797431422184, age_ms: 17, observed_this_run: true }
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 6.17s
+## P8 only delivered spans are an observation of the exporter
+   test filter: died_before
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:1857:9: | never observed: Some(ComponentHealthView { name: "telemetry", state: "OK", detail: "6 span(s) sent", observed_at_ms: 1797431443055, age_ms: 30221, observed_this_run: false })
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 35.27s
+## P9 the cancel record names the oldest open run
+   test filter: names_the_newest_open_run
+   exit 101 KILLED
+    panicked at services/modbit-core/src/accounting.rs:2640:9: | assertion `left == right` failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.03s
+## P10 a request is withheld for its own events alone
+   test filter: only_its_subagent_or_its_review
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:2112:17: | only its subagent ran then
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.09s
+## P11 reviews are not members of their request
+   test filter: only_its_subagent_or_its_review
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:2112:17: | only its subagent ran then
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.09s
+## P12 subagents are not members of their request
+   test filter: only_its_subagent_or_its_review
+   exit 101 KILLED
+    panicked at services/modbit-core/src/telemetry.rs:2112:17: | only its subagent ran then
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 126 filtered out; finished in 0.53s
+## N12 again: the scanner holds the store's lock for 2 s for every ended run
+   test filter: hung_refusing
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:430:9: | a hung, then refusing collector holds the store: [1.969480875s, 1.952448958s, 1.953375125s, 1.952744584s, 1.992229958s, 1.958010042s, 1.960588916s, 1.954377416s]
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 45.53s
+## P13 children left out of the exported subtree cost, read back from otelcol-contrib 0.166.0
+   test filter: opentelemetry_projects (ignored; run by name)
+   exit 101 KILLED
+    panicked at services/modbit-core/tests/px_139_otel.rs:2718:5: | assertion `left == right` failed
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 26 filtered out; finished in 7.22s

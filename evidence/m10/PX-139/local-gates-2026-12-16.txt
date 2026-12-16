@@ -85,3 +85,38 @@ test qual_px_139_with_export_off_nothing_is_sent ... ok
 test qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves ... ok
 test qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves ... ok
 test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+
+After the second review's fixes, on commit 16ed6496:
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo build --locked -p modbit-execd -p modbit-core
+exit 0  architecture-lint (dependencies, spawns, credentials, modules, locked against main b8240349)
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy -p modbit-event-store
+exit 0  cargo test --locked -p modbit-core --test px_139_otel : 25 passed, 0 failed, 1 ignored
+exit 0  cargo test --locked -p modbit-core --no-fail-fast : 813 passed, 0 failed, 30 ignored.
+
+Only the ignored test below, comments and documents changed after that; fmt, clippy and px_139_otel were run again on the
+result (exit 0, 25 passed, 2 ignored).
+
+The OpenTelemetry project's collector. An earlier version of the card said it was not on this machine; the local
+image grafana/otel-lgtm@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1 contains it. Nothing was
+downloaded (--pull=never), and the container was removed afterwards. With otelcol-config.yaml of this directory and an
+empty directory OUT:
+
+docker run -d --rm --pull=never --name px139-otelcol -p 127.0.0.1:14318:4318 -v "$PWD/otelcol-config.yaml:/cfg.yaml:ro" \
+  -v "$OUT:/out" --entrypoint /otel-lgtm/otelcol-contrib/otelcol-contrib <image> --config /cfg.yaml
+MODBIT_TEST_OTELCOL=http://127.0.0.1:14318 MODBIT_TEST_OTELCOL_OUT="$OUT/otlp.jsonl" \
+  cargo test --locked -p modbit-core --test px_139_otel -- --ignored opentelemetry_projects
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 6.18s   (and again, in 5.61s)
+
+What it decoded and wrote:
+43 spans, 1 trace: {'modbit.model_request': 15, 'modbit.turn': 15, 'modbit.tool_call': 5, 'modbit.verification_run': 3, 'modbit.run': 3, 'modbit.subagent': 2}
+  modbit.run d670278b06307cd3 parent e560c93015803789 cost 235 children 0 subtree 235
+  modbit.run 7ed675892c52b32c parent 5b086c7f6f3e4758 cost 235 children 0 subtree 235
+  modbit.subagent e560c93015803789 parent 5bb0cfe1f8e3b3a8 cost 235 children None subtree None
+  modbit.subagent 5b086c7f6f3e4758 parent a931ff83e1e4811c cost 235 children None subtree None
+  modbit.run 399d8672fcafd6e0 parent - cost 1173 children 470 subtree 1643

@@ -1,0 +1,38 @@
+The tests added for the second review, before the fixes, 2026-12-16, macOS arm64. Each fails for the reported reason.
+
+Real Core, source of b6883d83 (tests/px_139_otel.rs): 3 of 3 fail.
+
+qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves
+    nobody is told: ComponentHealthView { name: "telemetry", state: "UNKNOWN", detail: "nothing exported yet", observed_at_ms: 1797430344072, age_ms: 212, observed_this_run: true }
+qual_px_139_a_place_that_is_kept_again_is_no_longer_a_fault
+    in a running Core: kept again and still a fault: Some(ComponentHealthView { name: "telemetry", state: "DEGRADED", detail: "otlp-cursor.json cannot be written (is a directory)", observed_at_ms: 1797430361964, age_ms: 57, observed_this_run: true }) TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:52766", disabled_r
+qual_px_139_an_off_period_of_a_log_that_is_gone_withholds_nothing
+    timed out waiting for the task's run span
+
+Unit tests, on b6883d83 with two seams cut and no change of behaviour (`Withheld` takes the tenant instead of the Core;
+`cancel_parts` is `cancel_without_loop` without its append): 3 of 4 fail.
+
+telemetry::tests::an_off_period_is_kept_whoever_comes_next
+    assertion `left == right` failed: [(0, 90)]
+      left: Place { offset: 30, boot_generation: 5, off: [(0, 90)] }
+     right: Place { offset: 30, boot_generation: 5, off: [(0, 30)] }
+accounting::tests::the_record_of_a_cancel_without_a_loop_names_the_newest_open_run
+    assertion `left == right` failed
+      left: [Some(RunId(01a27f35-0798-7f63-ad02-59a9509bb6b8))]
+     right: [Some(RunId(01a27f35-079a-7c11-962e-9de939d5debb))]
+telemetry::tests::whose_a_task_is_is_not_looked_for_again
+    asked again
+
+The fourth, a_request_is_withheld_when_only_its_subagent_or_its_review_ran_while_off, passes there: the code was right and
+had no test. Mutations P10, P11 and P12 are its negative proof.
+
+Found while fixing the fifth item: a start whose previous process had left `telemetry` OK said nothing of itself until a run
+was delivered, because only delivered spans counted as an observation. On the fixes without that one:
+
+qual_px_139_a_start_that_died_before_its_exporter_began_is_said panicked at services/modbit-core/tests/px_139_otel.rs:1857:9:
+never observed: Some(ComponentHealthView { name: "telemetry", state: "OK", detail: "6 span(s) sent", observed_at_ms: 1797430908673, age_ms: 30115, observed_this_run: false })
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 25 filtered out; finished in 33.25s
+
+`count_tasks`, 20 open tasks whose first events follow 50,000 others in one session, with the store held, dev build
+(a throwaway measurement, not a committed test): the first scan 210 ms, which is what every scan cost before; the second
+and third 4 and 3 microseconds.
