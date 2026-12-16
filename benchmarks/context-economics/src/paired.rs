@@ -1296,7 +1296,8 @@ fn trial_body(
             final_outcome: view.final_outcome.clone(),
         });
     }
-    let _ = record;
+    // A review the Core could not get is left to a person.
+    rec.needed_person |= record["request"]["review_unmet"] == true;
     rec.verified_success = rec.core_verified && rec.oracle_pass && rec.check_untouched;
     // The outcome statistics this run's legs produced.
     let lease = rt.block_on(link.lease(&id_of(&t.session)?))?;

@@ -497,9 +497,9 @@ pub(crate) struct RequestOutcome {
     /// The Acceptance Gate requires an independent review of the standing
     /// candidate, none has decided it and none is under way: it could not be
     /// started, or ended without a report. The obligation stands for a
-    /// person, and until it is met the request is open and not verified,
-    /// whatever its checks showed (the owner's decision of 2026-12-16);
-    /// `verification` says what they showed.
+    /// person, and until it is met the request is not verified, whatever its
+    /// checks showed (the owner's decision of 2026-12-16), and it is open
+    /// when they passed. `verification` says what they showed.
     #[serde(default)]
     pub review_unmet: bool,
 }
@@ -1468,7 +1468,11 @@ pub(crate) fn derive_until(
     );
     rec.request.final_outcome = if task_state == "Cancelled" {
         "cancelled"
-    } else if rec.request.review_pending || rec.request.review_unmet {
+    } else if rec.request.review_pending
+        // A person's ACCEPT can make it a pass. A candidate whose checks did
+        // not pass is refused one, so it is what it is now.
+        || (rec.request.review_unmet && verification == "PASSED" && !gate_rejects)
+    {
         "open"
     } else if rec.request.verified_success {
         "pass"
@@ -1964,7 +1968,11 @@ pub(crate) fn derive_until(
             && let Ok(r) = serde_json::from_str::<Value>(&json)
         {
             let outcome = s(&r["request"]["final_outcome"]);
-            if !outcome.is_empty() && outcome != "open" {
+            // A replay that ended owing a review it cannot have is over:
+            // nobody reviews a scratch copy. It is observed as it stands,
+            // open and not verified.
+            let over = outcome != "open" || r["request"]["review_unmet"] == true;
+            if !outcome.is_empty() && over {
                 obs.status = "OBSERVED".into();
                 obs.final_outcome = Some(outcome);
                 obs.verified_success = r["request"]["verified_success"].as_bool();
@@ -2950,6 +2958,17 @@ mod tests {
             assert_eq!(r.first_pass_success, !unmet, "{why}: {r:?}");
             let outcome = if unmet { "open" } else { "pass" };
             assert_eq!(r.final_outcome, outcome, "{why}: {r:?}");
+            // Checks that did not pass are not a person's to accept.
+            let mut unchecked = fixture();
+            unchecked
+                .append(
+                    unchecked.tenant,
+                    AggregateType::Run,
+                    true,
+                    vec![gate(true, "INCONCLUSIVE", 3)],
+                )
+                .unwrap();
+            assert_eq!(request(&unchecked, &ready).final_outcome, "partial");
             // A reviewer that starts with the run's end is under way.
             let started = Pending {
                 review_pending: true,

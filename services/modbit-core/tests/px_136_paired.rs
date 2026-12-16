@@ -328,6 +328,7 @@ async fn a_direct_run_and_a_critique_run_are_scored_and_the_review_leg_is_a_pric
     // A request whose required review could not run is not verified (the
     // owner's decision of 2026-12-16): it waits for a person.
     assert_eq!(critique.verified_success, !cfg!(windows), "{critique:?}");
+    assert_eq!(critique.needed_person, cfg!(windows), "{critique:?}");
     // Every run id, the registry and the statistics snapshots are recorded.
     assert!(
         b.runs

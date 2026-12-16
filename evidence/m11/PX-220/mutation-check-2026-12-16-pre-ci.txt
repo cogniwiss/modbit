@@ -98,3 +98,15 @@ KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_dec
 KILLED accounting::tests::a_required_review_nobody_decided_is_unmet_until_someone_does (8 passed, 1 failed)
 --- the lab holds a trace only for a pending review
 KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides (2 passed, 1 failed)
+
+=== AFTER THE INDEPENDENT REVIEW OF THAT CHANGE (2026-12-16), macOS arm64
+--- a replay owing a review reads as running
+KILLED qual_epr_011_a_replay_owing_a_review_it_cannot_have_is_observed_as_it_stands (surface_protocol)
+--- an unmet review opens a request whose checks did not pass
+KILLED accounting::tests::a_required_review_nobody_decided_is_unmet_until_someone_does (8 passed, 1 failed)
+--- a decision seals nothing
+KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides (2 passed, 1 failed)
+--- a decision seals again what was sealed
+KILLED px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided (2 passed, 1 failed)
+--- a run waiting for a person is sealed at its end
+KILLED px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides (2 passed, 1 failed)

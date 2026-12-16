@@ -45621,6 +45621,152 @@ fn repo_state(root: &std::path::Path) -> String {
     )
 }
 
+/// A replay of a risky change owes a review, and its reviewer ends without a
+/// report (the scripted model never files one). Nobody will decide about a scratch copy, so the replay
+/// is observed as it stands, with its cost: open, and not verified.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_epr_011_a_replay_owing_a_review_it_cannot_have_is_observed_as_it_stands() {
+    use ed25519_dalek::SigningKey;
+    use modbit_protocol::v1::{CounterfactualReplayView, ReplayCounterfactual, TaskRunStarted};
+    use serde_json::json;
+    let key = SigningKey::from_bytes(&[82u8; 32]);
+    let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
+    let (_repo, root) = plain_repo(&[
+        ("notes.txt", "line 1\n"),
+        (
+            "src/auth/login.py",
+            "def login(u, p):\n    return u == 'a'\n",
+        ),
+        ("check.sh", "grep -q '^line 1' notes.txt\n"),
+        (
+            ".modbit/verification.json",
+            "{\"commands\": [{\"id\": \"notes\", \"argv\": [\"sh\", \"check.sh\"]}]}",
+        ),
+    ]);
+    let script = |path: &str, content: &str| {
+        vec![
+            json!({"calls": [{"name": "plan.update", "args": {"outcome": "change it", "expected_files": [path]}}]}),
+            json!({"calls": [{"name": "fs.read", "args": {"path": path}}]}),
+            json!({"calls": [{"name": "change.apply", "args": {"path": path, "op": "replace", "content": content}}]}),
+            json!({"calls": [{"name": "task.complete", "args": {"summary": "changed", "self_review": {"findings": []}}}]}),
+        ]
+    };
+    let (base, _seen) = scripted_model_reactive(
+        vec![],
+        vec![],
+        None,
+        None,
+        vec![],
+        false,
+        vec![
+            (
+                "gpt-5-mini".to_owned(),
+                script("notes.txt", "line 1 by the request\n"),
+            ),
+            (
+                "gpt-5".to_owned(),
+                script(
+                    "src/auth/login.py",
+                    "def login(u, p):\n    return u == 'a' and p\n",
+                ),
+            ),
+        ],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("admin-config.json"),
+        r#"{"permissions": {"eval.replay": "ALLOW"}}"#,
+    )
+    .unwrap();
+    let env: Vec<(&str, &str)> = vec![
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_REGISTRY_KEYS", keys.as_str()),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    activate_registry(
+        &mut c,
+        &accounting_registry(
+            "registry-no-report",
+            &key,
+            &[("gpt-5-mini", 25, 5, 200), ("gpt-5", 125, 25, 1_000)],
+        ),
+    )
+    .await;
+    let (session, _) = create_session(&mut c, id16(0x21)).await;
+    let g = lease_for(&session);
+    let task = create_task_with_profile(&mut c, &session, g, &root, 0x22, "local_trusted").await;
+    let _: TaskRunStarted =
+        Client::result(&c.command(start_task(&task, 0x23, g)).await.unwrap()).unwrap();
+    wait_for_state(&mut c, &task, "ReadyForReview", 180).await;
+    let alternative = task_events(&core, &session, &task)
+        .await
+        .into_iter()
+        .find(|(_, ty, _)| ty == "RoutingDecisionRecorded")
+        .and_then(|(_, _, d)| {
+            d["candidates"]
+                .as_array()?
+                .iter()
+                .find(|k| k["bindings"] == json!(["openai/gpt-5"]) && k["hard_eligible"] == true)
+                .and_then(|k| k["plan_id"].as_str().map(str::to_owned))
+        })
+        .expect("a plan of the other model");
+    let ack = c
+        .command(envelope_fenced(
+            id16(0x24),
+            "ReplayCounterfactual",
+            ReplayCounterfactual {
+                task_id: Some(task.clone()),
+                plan_id: alternative,
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let v: CounterfactualReplayView = Client::result(&ack).unwrap();
+    let replay_task = v.replay_task_id.clone().unwrap();
+    let st = wait_for_state(&mut c, &replay_task, "ReadyForReview", 180).await;
+    assert_eq!(st.state, "ReadyForReview", "{st:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let (recorded, own) = request_outcome(&mut c, &replay_task).await;
+        if own["request"]["review_unmet"] == true && recorded.final_outcome == "open" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the premise, a review that ended without a report: {}",
+            own["request"]
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // The replay is read from its recorded outcome, written after the
+    // reviewer's end.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let record = loop {
+        let (_, record) = request_outcome(&mut c, &task).await;
+        if record["counterfactual"]["observed_label"] == "OBSERVED"
+            || std::time::Instant::now() > deadline
+        {
+            break record;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let cf = &record["counterfactual"];
+    let r0 = &cf["replays"][0];
+    assert_eq!(r0["status"], "OBSERVED", "{cf:#}");
+    assert_eq!(r0["final_outcome"], "open", "{cf:#}");
+    assert_eq!(r0["verified_success"], false, "{cf:#}");
+    assert!(r0["total_minor"].as_u64().is_some(), "{cf:#}");
+    assert_eq!(cf["observed_label"], "OBSERVED", "{cf:#}");
+    assert_eq!(cf["observed_minor"], r0["total_minor"]);
+}
+
 /// QUAL-EPR-011 / EPR-E2E-011 / EPR-FI-011 (REQ-EPR-011; docs/38
 /// "CounterfactualReplay") on the real Core, the real terminal broker and
 /// its sandbox, a signed registry and a scripted provider reached through

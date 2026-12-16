@@ -265,8 +265,8 @@ mod reviewed {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use modbit_protocol::v1::{
-        ActivateModelRegistry, DecideReview, ModelRegistryView, ReviewDecided, StartTask,
-        TaskRunStarted,
+        AcquireSessionLease, ActivateModelRegistry, DecideReview, ModelRegistryView, ReviewDecided,
+        SessionLeaseAcquired, StartTask, TaskRunStarted,
     };
     use modbit_providers::registry::{
         Economics, Governance, Latency, QualityFloor, REGISTRY_SCHEMA_VERSION, RegistryDocument,
@@ -384,16 +384,54 @@ mod reviewed {
     }
 
     pub async fn run(verdict: &'static str) -> Reviewed {
-        decided(verdict, None).await
+        decided(verdict, None, false).await
     }
 
     /// The same candidate on a host with no review sandbox, so that the
-    /// review it requires cannot run and `person` decides.
-    pub async fn unreviewed(person: &'static str) -> Reviewed {
-        decided("", Some(person)).await
+    /// review it requires cannot run and `person` decides, after the Core
+    /// was killed and started again when `restart`.
+    pub async fn unreviewed(person: &'static str, restart: bool) -> Reviewed {
+        decided("", Some(person), restart).await
     }
 
-    async fn decided(verdict: &'static str, person: Option<&str>) -> Reviewed {
+    async fn decide(c: &mut Client, task: &Id, decision: &str, g: Option<u64>) {
+        let ack = c
+            .command(envelope_fenced(
+                rand_id(),
+                "DecideReview",
+                DecideReview {
+                    task_id: Some(task.clone()),
+                    decision: decision.into(),
+                    rejected: vec![],
+                    note: "read by a person".into(),
+                    expected_workspace_revision: 0,
+                }
+                .encode_to_vec(),
+                g,
+            ))
+            .await
+            .unwrap();
+        let _: ReviewDecided = Client::result(&ack).unwrap();
+    }
+
+    async fn lease(c: &mut Client, session: &Id) -> Option<u64> {
+        let ack = c
+            .command(envelope(
+                rand_id(),
+                "AcquireSessionLease",
+                AcquireSessionLease {
+                    session_id: Some(session.clone()),
+                    owner: "after the restart".into(),
+                }
+                .encode_to_vec(),
+            ))
+            .await
+            .unwrap();
+        let l: SessionLeaseAcquired = Client::result(&ack).unwrap();
+        Some(l.lease_generation)
+    }
+
+    async fn decided(verdict: &'static str, person: Option<&str>, restart: bool) -> Reviewed {
         let key = SigningKey::from_bytes(&[43u8; 32]);
         let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
         let (_repo, root) = plain_repo(&[
@@ -443,7 +481,7 @@ mod reviewed {
         }
         env.push(("MODBIT_SKILL_LAB_DIR".into(), lab_env));
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        let core = CoreProcess::spawn_with_env(data.path(), &env);
+        let mut core = CoreProcess::spawn_with_env(data.path(), &env);
         let mut c = core.client().await;
         let ack = c
             .command(envelope(
@@ -507,6 +545,14 @@ mod reviewed {
         // is still out.
         tokio::time::sleep(Duration::from_secs(2)).await;
         let held = all_sealed(&lab_dir);
+        let mut g = g;
+        if restart {
+            drop(c);
+            core.kill();
+            core = CoreProcess::spawn_with_env(data.path(), &env);
+            c = core.client().await;
+            g = lease(&mut c, &session).await;
+        }
         let settled_by = if let Some(decision) = person {
             let before = outcome(&mut c, &task).await;
             let r = &before["request"];
@@ -515,23 +561,7 @@ mod reviewed {
             assert_eq!(r["verification"], "PASSED", "{r}");
             assert_eq!(r["verified_success"], false, "{r}");
             assert_eq!(r["final_outcome"], "open", "{r}");
-            let ack = c
-                .command(envelope_fenced(
-                    rand_id(),
-                    "DecideReview",
-                    DecideReview {
-                        task_id: Some(task.clone()),
-                        decision: decision.into(),
-                        rejected: vec![],
-                        note: "read by a person".into(),
-                        expected_workspace_revision: 0,
-                    }
-                    .encode_to_vec(),
-                    g,
-                ))
-                .await
-                .unwrap();
-            let _: ReviewDecided = Client::result(&ack).unwrap();
+            decide(&mut c, &task, decision, g).await;
             "ReviewDecisionRecorded"
         } else {
             std::fs::write(&release, b"go").unwrap();
@@ -563,6 +593,13 @@ mod reviewed {
         // Long enough for a second trace to have been sealed, were one made.
         tokio::time::sleep(Duration::from_secs(2)).await;
         let record = outcome(&mut c, &task).await;
+        if verdict == "PASS" {
+            // The run's trace is sealed. A person who then sends the
+            // candidate back decides about the request, and the run leaves no
+            // second trace.
+            decide(&mut c, &task, "RETURN", g).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
         Reviewed {
             candidate,
             events,
@@ -648,9 +685,13 @@ async fn px_189_a_reviewed_candidate_is_sealed_once_by_what_its_review_decided()
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn px_189_a_candidate_whose_review_cannot_run_is_sealed_by_what_a_person_decides() {
-    for (decision, verified, outcome) in [("RETURN", false, "FAILED"), ("ACCEPT", true, "VERIFIED")]
-    {
-        let r = reviewed::unreviewed(decision).await;
+    for (decision, restart, verified, outcome) in [
+        ("RETURN", false, false, "FAILED"),
+        ("ACCEPT", false, true, "VERIFIED"),
+        ("RETURN", true, false, "FAILED"),
+        ("ACCEPT", true, true, "VERIFIED"),
+    ] {
+        let r = reviewed::unreviewed(decision, restart).await;
         assert!(
             !r.events
                 .iter()
