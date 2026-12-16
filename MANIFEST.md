@@ -1,7 +1,7 @@
 # Modbit Dossier Manifest — V3.3 EPR v1.1
 
 > **Authority date:** 2026-09-05  
-> **Generated:** 2026-12-14 by `tools/build_manifest.py`  
+> **Generated:** 2026-12-15 by `tools/build_manifest.py`  
 > **Scope:** every specification file in `docs/` plus the root governing files and tooling. The previous `99_MANIFEST.md` covered only 39 Part 2 files; this manifest covers all 97 docs.
 > **Machine-readable twin:** `manifest.json` (same content, same hashes).
 
@@ -14,14 +14,14 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | Section | Range | Files | Bytes |
 |---|---|---:|---:|
 | Authority and orientation | 00–09 | 8 | 94232 |
-| Architecture and subsystems | 10–29 | 20 | 410430 |
+| Architecture and subsystems | 10–29 | 20 | 410867 |
 | Implementation specifications | 30–39 | 10 | 183995 |
 | Requirements, tasks and traceability | 40–49 | 10 | 352558 |
 | Verification and testing | 50–69 | 20 | 1083124 |
 | Delivery and operations | 70–79 | 10 | 136461 |
 | Agent process and governance | 80–97 | 18 | 230476 |
 | Live state | 98–99 | 1 | 15219 |
-| **Total docs** | | **97** | **2506495** |
+| **Total docs** | | **97** | **2506932** |
 
 ## Specification files (`docs/`)
 
@@ -46,7 +46,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | 18 | `docs/18_CONTEXT_RETRIEVAL_AND_ENGINEERING_KNOWLEDGE.md` | Context, Retrieval, and Engineering Knowledge Engine | architecture | 5728 | `c6a362588d301b22d0f57bd11accecd6af33a9a5f7abc391afb15d7bef6f2303` |
 | 19 | `docs/19_DURABLE_STATE_MEMORY_COMPACTION_CHECKPOINTS.md` | Durable State, Memory, Compaction, and Checkpoints | architecture | 19293 | `745dcbfb281579d4e4400b4cf3b2afb9deac57acc2e44d9cead81cf6c13e12bd` |
 | 20 | `docs/20_WORKSPACE_GIT_AND_TRUSTED_CODE_SURFACE.md` | Workspace, Git, Worktrees, Diagnostics, and Trusted Code Surface | architecture | 14525 | `f91bd256389dfc413f944e08e051c3e300ca3724f6694365a56e611f26f272df` |
-| 21 | `docs/21_TERMINAL_EXECUTION_AND_SANDBOX.md` | Terminal, Execution Router, and Sandbox Architecture | architecture | 30764 | `7373d4480d7ff4165b57db3204cb2df9eb13d3df2050471f6838af1a67329f4f` |
+| 21 | `docs/21_TERMINAL_EXECUTION_AND_SANDBOX.md` | Terminal, Execution Router, and Sandbox Architecture | architecture | 31201 | `d293f396172ff507ed49f48f1bb963891e9f8da91b83541e192196afb1fffc47` |
 | 22 | `docs/22_BROWSER_AND_COMPUTER_USE.md` | Browser and Computer-Use Architecture | architecture | 31715 | `0a846ff68035d09959118091e559439cd5d0f893e9d005e4d52b2ce495baebf7` |
 | 23 | `docs/23_SECURITY_POLICY_EFFECT_LEDGER.md` | Security, Policy, Capabilities, Secrets, and Effect Ledger | architecture | 20490 | `5b46eabc1fe83deee7155bc40860a8d2e98d658d2810e40d3183c6ccce5c1364` |
 | 24 | `docs/24_CLOUD_CONTROL_PLANE_AND_SYNC.md` | Cloud Control Plane, Remote Execution, and Sync | architecture | 19688 | `ecd189c97f56b8f286422e5782a970987b3c3ba548f725239e41087a951a1884` |
@@ -441,7 +441,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-045/ci-run-40018683027.json` | retained evidence | 46978 | `4c8f2b65e0e6636167fab16c719c969ad08b38234e126f8d31b52d77d3e8c10e` |
 | `evidence/m10/PX-045/escape-race-2026-12-12.txt` | retained evidence | 4009 | `216ee48ba92e2d76539e854dcce8af2fa5d21017fc0e2fcb5db7d07f794b749b` |
 | `evidence/m10/PX-045/evidence.json` | retained evidence | 2016 | `3a560df28f9b64ca68eb3bbbe39999bf70253105e64eda9f1ce0e9482840a6dc` |
-| `evidence/m10/PX-048/TASK_CARD.md` | retained evidence | 6932 | `68655d548c47d69cc19e9705da0c45fba7d6abb9adf1fba15f1fe958eb138a9d` |
+| `evidence/m10/PX-048/TASK_CARD.md` | retained evidence | 8096 | `b0a3d104586a65d869cb9f6261af2c39f7301f17dcf5ae6d531716087f38b9a1` |
 | `evidence/m10/PX-048/read-leaves-index/mutations.log` | retained evidence | 2510 | `6736d5f6f697646065beec5a33fc0f9f252feb9e8321ffa4f0dbbe907f77a551` |
 | `evidence/m10/PX-048/read-leaves-index/tests.log` | retained evidence | 9245 | `7194390f084f1ceb65083e85676f7b357ac7b6ee6104417598632bc42a799b62` |
 | `evidence/m10/PX-049/TASK_CARD.md` | retained evidence | 2291 | `e98ec599dff77dcb6058f16967e9798e33d3af05b5bf1179c60037fba07622c0` |
@@ -492,7 +492,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-061/SEAL.md` | retained evidence | 1151 | `0e3c63511094e1992aecc3601fbcb6086624e5efddf038ac03984306f23cb8d7` |
 | `evidence/m10/PX-061/ci-run-45265480804.json` | retained evidence | 65329 | `862106ffa216005ff334af48da4456f4fa89dd52b1092ed1768d1785ae4a3af5` |
 | `evidence/m10/PX-061/live-core-run-45221342126.json` | retained evidence | 5586 | `c0e8dd1763d2d4d90b18add55f67ff6144287a5ad90b373908ff4eb9fc1d8860` |
-| `evidence/m10/PX-065/TASK_CARD.md` | retained evidence | 1924 | `ad76884525dda5cf7bc24118b116fa81a9db693d5f6e0f51a37fc64a60d7c56e` |
+| `evidence/m10/PX-065/TASK_CARD.md` | retained evidence | 3117 | `9b552040dcb5f29fb9508f4330e8c7572517a31ccc28a0efbbfb65c9b7d9a499` |
 | `evidence/m10/PX-065/ci-run-39029466637.json` | retained evidence | 44828 | `51d55901cfaeefcd93f7fc07a20a2115bbcd4758fcf802268d3e99e3d0928e70` |
 | `evidence/m10/PX-065/evidence.json` | retained evidence | 1981 | `7bd8e97caccf5bb06db2a389a37f04ebc4c0e8d9143352f4c45c0b0704965744` |
 | `evidence/m10/PX-066/TASK_CARD.md` | retained evidence | 9154 | `4643d9f98409218211b037a8a818d849fa67e03806b69cecaffbe20516b6d6c5` |
@@ -545,12 +545,13 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-085/mutation-check.txt` | retained evidence | 4440 | `cb1c54ba4bbc97eeae60d3dc74322cbe917aa2f41483e789fd10a082efcae708` |
 | `evidence/m10/PX-086/TASK_CARD.md` | retained evidence | 2290 | `48f7e4f461ee409badcc4e77243df551152d86694dadf4a0d8c71b4acabf6017` |
 | `evidence/m10/PX-086/mutation-check.txt` | retained evidence | 1017 | `67faed3f80c47c7e59214bfc43398d57ba2a9c758960239d4e70d29c4eca6430` |
-| `evidence/m10/PX-099/TASK_CARD.md` | retained evidence | 2461 | `05273dd967947eb05c1fcff2fb99d506fee20a4f4eb7feda65021b00b33f9673` |
+| `evidence/m10/PX-099/TASK_CARD.md` | retained evidence | 3318 | `fc926b9b157996edbd3941ae5e62a3e4b22ce5a5cdd18236042c3ceeaca33bf8` |
 | `evidence/m10/PX-099/ci-run-39960289486.json` | retained evidence | 46978 | `a8dbcd6ad3f3d474c37e6bf506048288320694cbf9e882e0a9124bb70a7480dd` |
 | `evidence/m10/PX-099/ci-run-42545674289.json` | retained evidence | 2064 | `068af47c20da75bd1cd6fcd8ccf119376e14e4cd8d60ffd885c7feb8537d00e4` |
 | `evidence/m10/PX-099/evidence.json` | retained evidence | 1484 | `6f5e382a877e71f9391af8ce0898dde8c0908cdcefce80690b8f06f1cda50720` |
 | `evidence/m10/PX-099/mutation-check-2026-11-08.txt` | retained evidence | 1633 | `61f5145e2ceb8587f55294dfb7d9e62821a8a2e1690f0fed5827b72182ff4f74` |
 | `evidence/m10/PX-099/rust-tests-2026-11-08.txt` | retained evidence | 2709 | `87664b96fe7016748befd32ee3cf03880f9b318b3381621cecef12e6b87ab15a` |
+| `evidence/m10/PX-099/windows-framing-2026-12-12.txt` | retained evidence | 10253 | `320dc01e06a7c0fab221eb6a0ab2bc600e26c46aa8bf039b21d37a06fa34a114` |
 | `evidence/m10/PX-101/SEAL.md` | retained evidence | 1145 | `e9ab1c4fa589becce3b23de8b985ceca649022d2627d91fd8cccdbe3c18de7ce` |
 | `evidence/m10/PX-101/ci-run-45265480804.json` | retained evidence | 65329 | `862106ffa216005ff334af48da4456f4fa89dd52b1092ed1768d1785ae4a3af5` |
 | `evidence/m10/PX-101/live-core-run-45221342126.json` | retained evidence | 5586 | `c0e8dd1763d2d4d90b18add55f67ff6144287a5ad90b373908ff4eb9fc1d8860` |
@@ -2744,8 +2745,8 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/zcode-ui/reference/zcode-colors-rgba.json` | retained evidence | 18690 | `76372c3edbcd50fe596d5e4b7fcd7991adab9686588ddc578a728afa24b4f028` |
 | `evidence/zcode-ui/reference/zcode-computed.json` | retained evidence | 718674 | `9ae8821ce72aa0fff3be44aacd0f4c9d995465c54bad7f17d1a81f92841d1c2d` |
 | `evidence/zcode-ui/reference/zcode-tokens-resolved.json` | retained evidence | 30635 | `066725c00059a05d073fbcdac9a8d965eab05f05c1f5df16e654854ff3e22b91` |
-| `graph/PROJECT_GRAPH.md` | human view of the graph | 49556 | `971f34ee64a2d76bac8aa39736295d1581717c83018baabba18d5e6d7e7ee5e9` |
-| `graph/project-graph.json` | project driver graph with live status | 2803529 | `95c6ec0bc0101d6c1c52bb53de018ad622e7f245ce6735c2b2254371cd09da93` |
+| `graph/PROJECT_GRAPH.md` | human view of the graph | 49771 | `df1fdaed50aa284c48062fb6470cbf8f798242de8676f9bf52801f2f1773f30a` |
+| `graph/project-graph.json` | project driver graph with live status | 2804013 | `f803b7451af46b56121be9900eaf02637f1d9bf8fc2c9035b70b86192e602ab0` |
 | `tools/build_graph.py` | regenerates graph structure from docs | 71994 | `9bf0be3c43b199080830f7a837804f337fb255d7b6069eb68b1f97d628835b25` |
 | `tools/build_manifest.py` | regenerates this manifest | 14871 | `b35f87f995ebea778ef5002f42c4dcb2f195f303ae121d7b4d73070d95d665b7` |
 | `tools/check_dossier.py` | integrity gate | 19564 | `adfa3ff08055012e52e5e9076cfaf623bdd2aaa022c742b22295f746362c3862` |

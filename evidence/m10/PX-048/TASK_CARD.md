@@ -49,3 +49,23 @@ Status unchanged: REAL_TESTING.
   - history for a still-running terminal;
   - review of the preload pin;
   - a negative that restores a tab under another task's id.
+
+## PR #281 Windows keyboard regression
+
+Release-critical test audit at revision:dab0e9ac, run:49515425630, Windows
+desktop job 152443012459. The fixture is BROKEN-DRIFTED. Its first missing
+precondition is focus in the selected xterm. TerminalApp selects the view,
+then XtermView mounts the terminal and installs its key handler in an effect.
+The trace clicks the outer host just after checking the selected ID. It
+records no input-focus check before Escape or Shift+Escape. The final DOM
+shows the intended terminal live and the Leave button inactive. Wait for
+the replay, click the rendered screen and check actual input focus before
+each key. Keep the toolbar focus assertion.
+
+Local macOS arm64 with Electron 44.3.0, real Core and broker, Node 26.11.1.
+test:apps-panel.spec.ts passed 11/11 before the change and 33/33 with
+the new assertions across three runs. Removing only the compiled xterm
+onLeave callback failed the final terminal-leave focus assertion, then
+restoring the bundle passed 11/11. Desktop typecheck passed. The original
+Windows failure did not reproduce locally. The trace cannot distinguish a
+missed click from a subsequent loss of focus.

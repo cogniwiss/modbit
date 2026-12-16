@@ -1,0 +1,133 @@
+# PX-099 framing loss on Windows CI (2026-12-12): an_acknowledged_writes_cursor_is_where_the_input_landed
+
+## hosted run 48951975089 (PR 277, which touches neither execd nor the terminal crates), rust CI_COMPATIBLE (windows-latest)
+  panicked at services/modbit-execd/tests/broker.rs:471
+  round 7: unexpected Err(Frame(TooLarge { declared: 706677264, max: 4194304 }))
+  An earlier Windows run of the same code passed: intermittent.
+
+## cause (client, product code: crates/terminal ExecClient::next / ExecReader::next)
+706677264 = 0x2a1f0a10. As bytes 2a 1f 0a 10 that is the start of an ExecFrame body:
+field 5 (output) length-delimited, 31 bytes; inside it field 1 (session_id), 16 bytes.
+So the client read a body where a length belonged: it had consumed a frame's 4-byte length and lost it.
+
+ExecClient::next awaited modbit_protocol::framing::read_message, which keeps the length it has read in its
+own future (read_exact for the length, then read_exact for the body). The test, like the tools' shell.output
+and the Core's background-process and process-services readers, waits for next() under a timeout. When the
+timeout drops next() after the length arrived and before the body did, the length is gone and the next call
+reads the body as a length. The broker writes the length and the body as two writes (write_message), and a
+Windows named pipe hands the reader the length on its own; a Unix socket nearly always delivers both together.
+That is why the defect showed only on Windows. The test's 250 ms idle wait ("nothing more for a quarter of a second") ends by exactly this drop on
+every round.
+
+## ruled out, by reading services/modbit-execd/src/broker.rs (serve, ~852-930)
+- two writers on one connection: every frame after the handshake goes through one mpsc channel to one writer task;
+  StdinWritten acks and Output from forwarders all use that channel.
+- a partial write not resumed / a frame split by a cancelled write: the writer task runs write_message to completion
+  and is never cancelled; write_all resumes partial writes.
+- length encoding mismatch: both sides use framing.rs (u32 big-endian, MAX_FRAME_BYTES checked on read and write).
+
+## reproduction (fails before the fix), crates/terminal/tests/cancel_safety.rs (first test)
+A real Unix socket (a named pipe on Windows) peer answers the handshake, writes a frame's length, waits 500 ms,
+writes its body, then a second frame. The client waits 150 ms for next() (times out), then calls next() again.
+  before: expected the output at cursor 0, got Ok(Err(Frame(TooLarge { declared: 706611728, max: 4194304 })))
+          (0x2a1e0a10: the same signature as CI)
+  after:  test a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing ... ok
+
+## fix (canonical owner of framing: crates/protocol)
+framing::MessageReader: a cancel-safe reader of length-prefixed messages. Received bytes live in the reader's
+buffer, and its only await is read_buf (cancel-safe), so a dropped read loses nothing and the next one returns the
+same message. ExecClient and ExecReader read through it; into_split hands the buffered bytes to the ExecReader.
+Unit test framing::tests::a_message_reader_survives_being_dropped_mid_message cuts the stream inside the length,
+at its end, and inside the body of the first and second messages, and checks TooLarge and EOF mid-body.
+No assertion in broker.rs was changed.
+
+## local, macOS arm64, branch claude/strange-bhabha-c0b784 (main 87650cd7 + the fix)
+  broker test binary, an_acknowledged_writes_cursor_is_where_the_input_landed --exact, 30 runs: pass=30 fail=0
+  cargo test -p modbit-execd --test broker an_acknowledged_writes_cursor, 7 runs: all ok
+  (one earlier scripted loop of 15 cargo runs reported fail=15 with its output discarded; not reproduced in 37 runs since)
+  cargo test -p modbit-execd: 12 + 17 + 1 + 4 + 1 + 6 passed, 0 failed
+  cargo test -p modbit-protocol -p modbit-terminal: all passed
+  cargo clippy -p modbit-protocol -p modbit-terminal --all-targets -D warnings: clean
+  cargo check -p modbit-core -p modbit-tools --tests: ok; architecture-lint (forbid, spawns, credentials): 0 violations
+Windows proof is the hosted run on this PR.
+
+## write side (second commit): a send dropped part way left half a frame on the wire
+ExecClient::send / ExecWriter::send used write_message: write_all(length), write_all(body), flush, all in the
+caller's future. A send dropped part way (a caller's timeout on a broker that is not reading) left part of a frame
+on the connection, and the broker read the next frame's bytes as the rest of it.
+Fix: framing::MessageWriter keeps the encoded frame (length and body in one buffer) and how much of it went out;
+the next send (or finish) writes the remainder before anything else, so a dropped send's frame is delivered late,
+never cut. Its awaits are one write (count recorded as soon as it completes) and a flush. ExecClient and
+ExecWriter send through it; into_split hands it to the ExecWriter.
+Reproduction crates/terminal/tests/cancel_safety.rs a_send_cancelled_part_way_leaves_no_half_frame_on_the_wire:
+a real socket peer that reads nothing; a 2 MiB stdin send stalls and is dropped at 200 ms; the peer then reads and
+the client sends a 2-byte stdin.
+  before: the broker read two frames: Elapsed(())  (the peer is stuck inside the cut 2 MiB frame)
+  after:  ok; the peer reads ("big", 2097152) then ("small", 2)
+Unit test framing::tests::a_message_writer_finishes_a_dropped_send_first (4 KiB duplex, 200 KB message).
+Mutation: removing the finish() at the top of send() fails both tests (unit: the reader's second message is
+wrong; real socket: Elapsed). Restored, and the sources touched before rebuilding.
+
+## PR 281 first CI run 48968343400 (head 3c0e2a03): three failing checks, none from this change
+- supply chain / Product-code lint policy (PX-168): benchmarks/agent-engineering/src/academy/verify.rs spawns with
+  Command::new without the policy allow (from PX-232, #276). Also fails on main 87650cd7 (run 48757224265).
+  Fixed identically in open PRs #277, #278 and #279; not duplicated here.
+- dossier integrity / Declared examples (REQ-EV-0212): README.md block 0 changed in #272 (a comment on the
+  graph.py releases line) and tools/examples.json was not re-pinned. Also fails on main. Re-pinned here with
+  tools/example_runner.py --declare; tools/example_runner.py then: OK, 11 blocks, 40 commands executed.
+- desktop E2E (macos-latest): 1 failed, PX-062 e2e/qual-gaps.spec.ts:105 - startAndOpen waits 15 s for the
+  conversation's data-loaded="true" and it stays "false". The same test failed the same way on #279's run
+  48956293257, and this change does not touch the desktop or the Core. It matches the desktop read stall #278
+  fixes (head-of-line behind ListTerminals); not confirmed from this run's trace.
+
+## local after the write-side fix, macOS arm64
+  cargo clippy -p modbit-protocol -p modbit-terminal --all-targets -D warnings: clean
+  cargo check -p modbit-core -p modbit-tools -p modbit-execd --tests: ok
+  cargo test -p modbit-execd: 12 + 17 + 1 + 4 + 1 + 6 passed, 0 failed
+  cargo test -p modbit-protocol -p modbit-terminal: 8 + 3 + 2 passed
+  modbit-core terminal_stream 15, px_132_services 5, background_wake 4: all passed
+  broker test binary, an_acknowledged_writes_cursor_is_where_the_input_landed --exact, 20 runs: pass=20 fail=0
+
+## PR 281 second CI run 48975622768 (head f101b544)
+- dossier integrity: passes (README example re-pinned).
+- supply chain / PX-168 lint: academy/public.rs:135 and verify.rs:20,66. Fixed in this PR (third commit) with
+  the same allow and comment text as #279, so the PRs merge without conflict; tools/lint_policy.sh exits 0
+  locally.
+- desktop E2E (macos-latest): PX-062 again, same assertion, ~16.5 s. Same test, same assertion and duration on
+  runs without this change: #279 48956293257 and 48976380255, #280 48959305833, #277 48790228936 (28e462fa).
+  It passed on every #278 run (48947700192, 48957654060, 48968681593). The trace shows the task ran to review
+  while the conversation's first transcript read never answered (useConversation holds every refetch behind one
+  read in flight), and the at-close page shows no error: a command held on the Core's ordered line, which is the
+  head-of-line stall #278 fixes. Locally (macOS arm64, this branch): PX-062 alone 3 of 3 passed; the whole
+  qual-gaps spec 14 passed. Not reproduced locally; not fixed here.
+
+== Hosted run 49093161433 at 3dca75c1 (2026-12-13), windows-latest ==
+
+Read side proven on Windows: an_acknowledged_writes_cursor_is_where_the_input_landed
+... ok, a_next_cancelled_between_a_frames_length_and_its_body_loses_nothing ... ok,
+both framing unit tests ok. Ubuntu and macOS Rust legs succeeded.
+
+Write-side test precondition failed on Windows: "expected the send to stall, got
+Ok(Ok(()))". A tokio named pipe client copies a whole write into its own buffer and
+completes it with overlapped IO, so the first 2 MiB send returned at once; only a
+later write stalls. The fix was not at fault; the test assumed Unix socket
+buffering. The test now sends 2 MiB frames until one stalls (at most 8), drops that
+send, and the broker must read every frame whole and in order, then the small one.
+Local: 5/5 pass. Mutation (leading finish() removed from MessageWriter::send):
+fails at "the broker read every frame"; restored: passes.
+
+== Hosted run 49515425630 at dab0e9ac (2026-12-15), not a landing proof ==
+
+One failed test on windows-latest desktop E2E: apps-panel.spec.ts:407, "terminal-leave"
+not focused after Shift+Escape (229 others passed). Cause not proven. At the failure
+the terminal view was live with the expected output; the branch changes no desktop file;
+the test passed on Windows at 3dca75c1 with the same framing code; the spec repeated 8
+times on macOS passes (88/88). main then moved to f0cc269e, so the run is superseded by
+one on the new merge, which runs this test again.
+
+== Windows proof ==
+
+run 49515425630 at dab0e9ac, job 152443012759 (rust, windows-latest): success.
+an_acknowledged_writes_cursor_is_where_the_input_landed, both cancel_safety tests and
+both framing unit tests ok. run 49534283921 at cc3f4f35: every job succeeded, with the
+PX-048 focus precondition fix. Both runs predate the merge of #279 (54f1fefd).

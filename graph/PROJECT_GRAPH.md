@@ -1,7 +1,7 @@
 # Modbit Project Graph
 
 > Generated from `graph/project-graph.json` by `tools/graph.py render --write`. Do not edit by hand; edit the graph through `tools/graph.py set` or regenerate structure with `tools/build_graph.py`.  
-> Graph generated on 2026-12-14; view rendered on 2026-12-14.
+> Graph generated on 2026-12-15; view rendered on 2026-12-15.
 
 ## What the graph is
 
@@ -399,7 +399,7 @@ flowchart LR
 - `DOC-PX-021`: COMPLETE; Product extension stage: Main-agent learning program, PX-220..239; evidence: artifact:evidence/dossier-px-021/tests.log, artifact:evidence/dossier-px-021/validation.json, commit:56f36bd8
 - `DOC-GOV-008`: COMPLETE; Bind crates/core-runtime/src/trajectory.rs to the PX-189 production wiring; evidence: artifact:evidence/dossier-gov-008/validation.json, artifact:evidence/dossier-gov-008/tests.log, run:gha-41561897083, commit:0d8e2d7c0bc32c1e6df5ac3afc98978ba2973230
 - `DOC-GOV-009`: COMPLETE; Withdraw the Workspace Editor (DR-PX-2026-10-03-009 rejected, PX-077..081 withdrawn); evidence: artifact:evidence/dossier-gov-009/validation.json, artifact:evidence/dossier-gov-009/tests.log, run:gha-44444969771, commit:cc64633b94d25c401106479c08ff11d0cc3cac02
-- `DOC-GOV-010`: REAL_TESTING; Seals land by pull request; main protected for administrators (DR-GOV-2026-12-14-010); evidence: none
+- `DOC-GOV-010`: E2E_PROVEN; Seals land by pull request; main protected for administrators (DR-GOV-2026-12-14-010); evidence: run:gha-49218902708, commit:41f076287bf85ec0aa2b9a2d627ac01d60b0b54f, artifact:evidence/dossier-gov-010/validation.json, artifact:evidence/dossier-gov-010/tests.log, artifact:evidence/dossier-gov-010/seal-scope-replay.txt
 
 ## Milestone tasks in execution order
 
