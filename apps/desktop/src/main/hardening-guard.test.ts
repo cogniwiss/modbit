@@ -88,7 +88,11 @@ const PINS = {
   // happens only on a person's decision on that approval through the existing approval channel; the renderer merges nothing and
   // makes no forge call. The answer of `review:refreshPullRequest` gains one string (mergePhase). It is on no pane window's allow
   // list (pane-windows.ts).
-  preloadSha256: "822184ac0ab9a7f11595b554c592398fd3ba067c37313fb96cb0f8903eb84da1",
+  // PX-073 (2026-12-16, for review with its pull request): one channel and type-only additions. `browser:setEmulation` (a browser
+  // session id main checks, and null or four values the host checks against its bounds) sets or resets the viewport a browser view
+  // emulates. Metrics only: no user agent, script, path or DevTools-protocol method crosses the bridge for it. `BrowserViewDescription`
+  // gains `emulation`. It is on no pane window's allow list (pane-windows.ts).
+  preloadSha256: "eec1bc066318536884046430989d436f12db7ec301a9048dd05e5a6cdb833613",
   cspSha256: "e8c3fcc4286ba170b02ea95b02189f132b16228341d2002412facfec6eb929d1",
   webPreferencesSha256: "28515878dc43e119f2360de779e5a3733283d120b31a113837f7f7a6cf2356ee",
   windowOptionKeys: ["width", "height", "minWidth", "minHeight", "show", "webPreferences"],

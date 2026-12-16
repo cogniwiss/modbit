@@ -262,6 +262,10 @@ pub const FAILURE_TAXONOMY: &[(&str, &str)] = &[
         "the page's certificate is waiting for the person's decision: ask the person to trust or reject it in the Browser panel",
     ),
     (
+        "EMULATION_HELD_BY_USER",
+        "the person set the emulated viewport and it is theirs: work with the page at that size, or ask them to reset it in the Browser panel",
+    ),
+    (
         "FORM_NOT_FOUND",
         "no form with that reference is on the page now: read the page (browser.snapshot) for its forms and use a form ref it lists",
     ),
@@ -1793,6 +1797,7 @@ pub fn register_browser(registry: &mut ToolRegistry) -> Result<()> {
         crate::browser_feedback::console(),
         crate::browser_feedback::network(),
         crate::browser_feedback::scroll(),
+        crate::browser_feedback::emulate(),
         crate::browser_feedback::wait(),
         crate::browser_forms::tool(),
     ] {

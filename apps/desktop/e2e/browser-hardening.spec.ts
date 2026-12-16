@@ -556,7 +556,10 @@ test("PX-073: a task lists and selects only the views it owns; hidden views are 
     await settled(B.bsid);
     // A task lists and selects only its own views.
     expect((await ui.evaluate((t) => window.modbit.listBrowserViews(t), A.taskId)).map((v) => v.browserSessionId)).toEqual([A.bsid]);
+    const usedB = (await ui.evaluate((id) => window.modbit.describeBrowser(id), B.bsid))!.useSeq;
     expect(await ui.evaluate(([t, b]) => window.modbit.selectBrowserView(t!, b!), [A.taskId, B.bsid])).toBeNull();
+    // Nor does the attempt count as a use of it: another task cannot move a view in the order it would be reclaimed in.
+    expect((await ui.evaluate((id) => window.modbit.describeBrowser(id), B.bsid))!.useSeq).toBe(usedB);
     expect(await ui.evaluate(([b, t]) => window.modbit.describeBrowser(b!, t!), [B.bsid, A.taskId])).toBeNull();
     expect((await ui.evaluate(([t, b]) => window.modbit.selectBrowserView(t!, b!), [A.taskId, A.bsid]))?.browserSessionId).toBe(A.bsid);
     // The person holds B: it is not reclaimable.

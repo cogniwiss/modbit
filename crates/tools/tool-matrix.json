@@ -865,6 +865,21 @@
           "effect_note": "an agent input like browser.act: refused under the person's control, halted by an emergency stop, latched when its outcome is unknown"
     },
     {
+          "tool": "browser.emulate",
+          "family": "browser",
+          "source_behaviors": [
+                "Playwright page.setViewportSize / browser.newContext device descriptors",
+                "Chrome DevTools device toolbar"
+          ],
+          "owner": "Browser Runtime (host bridge, docs/22)",
+          "effect": "ReversibleWrite",
+          "capabilities": [
+                "browser.control"
+          ],
+          "test": "qual_px_073_an_emulation_is_an_agent_input_the_host_is_told_to_revert_when_the_turn_ends_however_it_ends",
+          "effect_note": "scoped to the turn: the Core tells the host when the run ends and the host reverts it; refused over a viewport the person set; the user agent is never overridden"
+    },
+    {
           "tool": "browser.wait",
           "family": "browser",
           "source_behaviors": [

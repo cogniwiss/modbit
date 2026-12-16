@@ -7007,6 +7007,8 @@ async fn run_loop(
         .computer
         .end_run(&core, task.task_id, &run_id.to_string(), "RUN_ENDED")
         .await;
+    // PX-073: so does a device emulation the agent set in the task's browser.
+    core.browser.end_turn(task.task_id).await;
     let end = match lease_lost(&core, &task, cfg.lease_generation).await {
         Some((current, owner)) if !matches!(end, LoopEnd::Fenced { .. }) => LoopEnd::Fenced {
             current_generation: current,

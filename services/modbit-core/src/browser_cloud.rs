@@ -674,11 +674,13 @@ impl CloudHost {
             // plainly rather than inventing an answer (its egress is the
             // gateway's allowlist, and it has no observer yet).
             HostRequest::Scroll { .. }
+            | HostRequest::Emulate { .. }
+            | HostRequest::EndEmulation
             | HostRequest::Console { .. }
             | HostRequest::Network { .. }
             | HostRequest::Activity => Err((
                 "UNSUPPORTED".into(),
-                "the cloud browser does not serve scroll, console, network or activity reads yet"
+                "the cloud browser does not serve scroll, emulation, console, network or activity reads yet"
                     .into(),
             )),
             HostRequest::Isolation => {

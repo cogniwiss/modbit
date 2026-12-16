@@ -80,6 +80,9 @@ pub(crate) struct SessionRecord {
     /// The object reference of the last page the Core persisted (PX-122):
     /// what a restart restores the known-state map from.
     pub page_ref: Option<String>,
+    /// The agent asked the host for a device emulation this turn (PX-073):
+    /// the host is told when the turn ends.
+    pub emulated: bool,
 }
 
 /// Pages kept for `since_fingerprint`.
@@ -110,6 +113,7 @@ impl SessionRecord {
             coalesced: 0,
             first_pending: None,
             page_ref: None,
+            emulated: false,
         }
     }
 
@@ -489,7 +493,10 @@ impl BrowserSessions {
             // one decided under an earlier generation is refused as stale.
             let agent_input = matches!(
                 request,
-                HostRequest::Navigate { .. } | HostRequest::Act { .. } | HostRequest::Scroll { .. }
+                HostRequest::Navigate { .. }
+                    | HostRequest::Act { .. }
+                    | HostRequest::Scroll { .. }
+                    | HostRequest::Emulate { .. }
             );
             let stamp = observed.unwrap_or(lease.generation);
             if agent_input {
@@ -544,6 +551,13 @@ impl BrowserSessions {
                 lease_generation: if agent_input { stamp } else { lease.generation },
                 request_json: serde_json::to_string(&request).unwrap_or_default(),
             };
+            // Noted before it is sent: an answer that never comes back does
+            // not say the host did not apply it.
+            if matches!(request, HostRequest::Emulate { device: Some(_) })
+                && let Some(rec) = self.sessions.lock().await.get_mut(&session)
+            {
+                rec.emulated = true;
+            }
             if link.tx.send(frame).await.is_err() {
                 // Nothing was sent: the host was already gone, and no input
                 // reached it (PX-121: not an unknown outcome).
@@ -565,6 +579,43 @@ impl BrowserSessions {
                     Err(PortError::Timeout)
                 }
             }
+        }
+    }
+}
+
+/// How long the end of a turn waits for the host to say it reverted an
+/// emulation (the host acts on the request whether or not it is waited for).
+const END_EMULATION_WAIT: Duration = Duration::from_secs(5);
+
+impl BrowserSessions {
+    /// The task's turn ended, whatever way (PX-073, CUC-G04): the host reverts
+    /// the emulation the agent set in it. A host that is gone reverts on its
+    /// own when it attaches again.
+    pub(crate) async fn end_turn(&self, task: TaskId) {
+        let Some(id) = self.session_for_task(task).await else {
+            return;
+        };
+        let was = self
+            .sessions
+            .lock()
+            .await
+            .get_mut(&id)
+            .is_some_and(|r| std::mem::take(&mut r.emulated));
+        if !was {
+            return;
+        }
+        let sent = self.send(id, HostRequest::EndEmulation, None);
+        match tokio::time::timeout(END_EMULATION_WAIT, sent).await {
+            Ok(Ok(HostResponse::Emulated { .. })) => {}
+            Ok(Ok(other)) => eprintln!(
+                "modbit-core: browser session {id}: the host did not confirm the end of an emulation: {other:?}"
+            ),
+            Ok(Err(e)) => {
+                eprintln!("modbit-core: browser session {id}: ending an emulation: {e}");
+            }
+            Err(_) => eprintln!(
+                "modbit-core: browser session {id}: the host did not answer the end of an emulation in time"
+            ),
         }
     }
 }

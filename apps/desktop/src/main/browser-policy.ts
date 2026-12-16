@@ -445,10 +445,13 @@ export const CDP_DENIED_METHODS = [
   "Fetch.fulfillRequest",
   "Fetch.continueRequest",
   "Emulation.setUserAgentOverride",
+  "Emulation.setDeviceMetricsOverride",
+  "Emulation.clearDeviceMetricsOverride",
+  "Emulation.setTouchEmulationEnabled",
 ];
 
 /** What only the host's own structural dispatch may call although its domain is denied. */
-export const CDP_STRUCTURAL_ONLY = ["Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText", "Target.setAutoAttach"];
+export const CDP_STRUCTURAL_ONLY = ["Input.dispatchMouseEvent", "Input.dispatchKeyEvent", "Input.insertText", "Target.setAutoAttach", "Emulation.setDeviceMetricsOverride", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"];
 
 export function cdpDenied(method: string): boolean {
   const domain = method.split(".")[0] ?? "";

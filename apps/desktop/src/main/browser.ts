@@ -16,12 +16,14 @@
  * connects to; every tool call looks at the page it would act on; a
  * certificate error waits for the person; a permission is denied and named;
  * a session's view is owned by its task and reclaimed when it is the least
- * recently used of the hidden.
+ * recently used of the hidden; a device emulation the agent sets lasts for
+ * its turn, is shown to the person with a Reset, and never replaces theirs.
  */
 import { BrowserWindow, session as electronSession, WebContentsView, type WebContents } from "electron";
 import type { CoreClient } from "@modbit/ide-adapter-core";
 import { indexDom, mergeAx, type AxNode, type DomIndex, type DomNode, type RawNode } from "./browser-ax.ts";
 import { CertHold, CertTrustStore, type CertInfo, type Trust } from "./browser-cert.ts";
+import { afterTurn, agentMayEmulate, fitScale, parseDevice, type Device, type Emulation } from "./browser-emulation.ts";
 import { PageFeedback } from "./browser-feedback.ts";
 import { bringsBackReclaimed, NoticeBatcher, OBSERVER_BINDING, OBSERVER_SOURCE, OBSERVER_WORLD, type Notice } from "./browser-observer.ts";
 import { CdpDenied, PolicyStore, checkOrigin, checkUrlLiteral, describeClass, guardCdp, listFromEnv, type AddressClass, type BrowserPolicy } from "./browser-policy.ts";
@@ -113,6 +115,16 @@ export interface HostedSession {
   siteAsk: SiteAsk | null;
   /** PX-216: an Allow once the person gave, by origin; the next navigation to that origin uses it up. */
   siteOnce: Map<string, number>;
+  /** PX-073: the device viewport in force and whose it is; null = the view's own. */
+  emulation: Emulation | null;
+  /** The scale the emulated page is painted at (1 without an emulation): CSS pixels of the page to pixels of the view. */
+  emulationScale: number;
+  /** Turns that ended: an emulation the agent asked for before one ended is not applied after it. */
+  emulationTurn: number;
+  /** Emulation changes are applied one at a time, in the order they were asked for. */
+  emulationQueue: Promise<unknown>;
+  /** A main-frame load of a real page is under way (the view still shows the page before it until it commits). */
+  pageLoading: boolean;
   /** A certificate error waiting for the person. */
   certHold: CertHold | null;
   certCallbacks: ((trusted: boolean) => void)[];
@@ -143,21 +155,34 @@ type HostRequest =
   | { kind: "console"; since?: number; limit: number }
   | { kind: "network"; since?: number; limit: number; failed_only?: boolean }
   | { kind: "activity" }
+  | { kind: "emulate"; device?: unknown }
+  | { kind: "end_emulation" }
   | { kind: "isolation" }
   | { kind: "close" };
 
 const HOST_KIND = "electron-main";
 
 /** The requests that look at or act on the page: each is gated on the page's origin. */
-const PAGE_GATED = new Set(["snapshot", "capture", "act", "scroll", "console", "network", "activity"]);
+const PAGE_GATED = new Set(["snapshot", "capture", "act", "scroll", "console", "network", "activity", "emulate"]);
 
 /** The permissions a page may use (everything else is denied and named). */
 const PERMISSIONS_ALLOWED = new Set(["clipboard-sanitized-write"]);
 
+/** How long the host waits for the page to take an emulation back before it cuts the DevTools session, which drops it. */
+const EMULATION_REVERT_MS = 3_000;
+
+/** What a page asked for, in the words the agent and the person read: Electron says only "media" for a camera and a microphone. */
+function permissionNames(permission: string, details: unknown): string[] {
+  if (permission !== "media") return [permission];
+  const types = (details as { mediaTypes?: unknown } | undefined)?.mediaTypes;
+  const names = (Array.isArray(types) ? types : []).map((t) => (t === "video" ? "camera" : t === "audio" ? "microphone" : "")).filter((t) => t !== "");
+  return names.length > 0 ? names : [permission];
+}
+
 /** Hidden views kept before the least recently used is reclaimed. */
 function hiddenCap(): number {
   const n = Number(process.env.MODBIT_BROWSER_HIDDEN_VIEW_CAP);
-  return Number.isInteger(n) && n >= 0 ? n : 6;
+  return process.env.MODBIT_BROWSER_HIDDEN_VIEW_CAP?.trim() && Number.isInteger(n) && n >= 0 ? n : 6;
 }
 
 /** IMP-EV-0089: what takes text — a text-like input, a textarea or an editable element, enabled and writable. */
@@ -236,6 +261,10 @@ export class BrowserHost {
     const dir = options.dataDir;
     this.policy = new PolicyStore(dir ? join(dir, "browser-policy.json") : null, { targets: options.env.MODBIT_BROWSER_ALLOW_TARGETS, origins: options.env.MODBIT_BROWSER_ALLOW_ORIGINS });
     this.trusts = new CertTrustStore(dir ? join(dir, "browser-trusted-certs.json") : null);
+    // The raw rung the deny list is written for does not exist in the product. The boundary spec sets this variable to send a method at
+    // the same funnel as any other command; unset, nothing is installed. It reaches no renderer, page or model: only code that already
+    // runs in this process can call it, and the deny list still holds for it.
+    if (options.env.MODBIT_BROWSER_RAW_CDP_PROBE === "1") Object.defineProperty(globalThis, "__modbitRawCdp", { value: (id: string, method: string, params: Record<string, unknown>) => this.rawCdp(id, method, params) });
     this.sites = new SiteStore(dir ? join(dir, "browser-sites.json") : null, listFromEnv(options.env.MODBIT_BROWSER_ALLOW_SITES));
   }
 
@@ -290,6 +319,11 @@ export class BrowserHost {
       reviving: null,
       siteAsk: null,
       siteOnce: new Map(),
+      pageLoading: false,
+      emulation: null,
+      emulationScale: 1,
+      emulationTurn: 0,
+      emulationQueue: Promise.resolve(),
       certHold: null,
       certCallbacks: [],
       onCertHold: null,
@@ -387,6 +421,13 @@ export class BrowserHost {
     };
     wc.on("will-navigate", (e, url) => guardNavigation(e, url));
     wc.on("will-redirect", (e, url) => guardNavigation(e, url));
+    h.pageLoading = false;
+    wc.on("did-start-navigation", (d) => {
+      if (d.isMainFrame && !d.isSameDocument && /^https?:/i.test(d.url)) h.pageLoading = true;
+    });
+    wc.on("did-stop-loading", () => {
+      h.pageLoading = false;
+    });
     wc.on("did-navigate", () => {
       this.bump(h);
       h.batcher.report({ kind: "navigation" });
@@ -458,7 +499,7 @@ export class BrowserHost {
     const s = electronSession.fromPartition(h.partition);
     if (this.hardenedSessions.has(s)) return;
     this.hardenedSessions.add(s);
-    s.setPermissionRequestHandler((_wc, permission, cb) => {
+    s.setPermissionRequestHandler((_wc, permission, cb, details) => {
       // IMP-EV-0089: a permission the page asks for is denied and named
       // on the action that provoked it (`PERMISSION_REQUIRED`), except the
       // minimal allow-list (PX-073).
@@ -466,7 +507,7 @@ export class BrowserHost {
         cb(true);
         return;
       }
-      if (!h.permissionsAsked.includes(permission)) h.permissionsAsked.push(permission);
+      for (const name of permissionNames(permission, details)) if (!h.permissionsAsked.includes(name)) h.permissionsAsked.push(name);
       cb(false);
     });
     s.setPermissionCheckHandler((_wc, permission) => PERMISSIONS_ALLOWED.has(permission));
@@ -615,6 +656,8 @@ export class BrowserHost {
     } catch {
       // the page may be unreachable now; the view is up at whatever loaded
     }
+    // The person's emulation, and the agent's while its turn lasts, stand over the restarted page too.
+    if (h.emulation) await this.ensureCdp(h).catch(() => {});
     try {
       await this.attach(h);
       this.bump(h);
@@ -631,6 +674,8 @@ export class BrowserHost {
   /** After a Core restart every live view attaches again to its session (the same partition). */
   async reattachAll(): Promise<void> {
     for (const h of this.sessions.values()) {
+      // The turn the agent set an emulation in went with the Core that ran it.
+      void this.endTurnEmulation(h, "the Core restarted").catch(() => {});
       if (this.gone(h)) continue;
       h.attached = false;
       try {
@@ -673,8 +718,11 @@ export class BrowserHost {
       win.contentView.addChildView(h.view);
       h.shown = true;
     }
+    const was = h.lastBounds;
     h.lastBounds = { x: Math.round(bounds.x), y: Math.round(bounds.y), width: Math.max(0, Math.round(bounds.width)), height: Math.max(0, Math.round(bounds.height)) };
     h.view.setBounds(h.lastBounds);
+    // An emulated page is fitted to its place in the window: a new size is a new scale.
+    if (h.emulation && (was.width !== h.lastBounds.width || was.height !== h.lastBounds.height)) void this.inEmulationOrder(h, () => this.paintEmulation(h)).catch(() => {});
     return true;
   }
 
@@ -730,10 +778,10 @@ export class BrowserHost {
     return this.useCounter;
   }
 
-  /** A real page is being loaded (a view idle on its blank start page is not "loading" for the cap, whatever the platform reports). */
+  /** A real page is being loaded, its document arrived or not (a view idle on its blank start page is not "loading" for the cap, whatever the platform reports). */
   private loadingPage(h: HostedSession): boolean {
     const wc = h.view.webContents;
-    return wc.isLoading() && /^https?:/i.test(wc.getURL());
+    return wc.isLoading() && (h.pageLoading || /^https?:/i.test(wc.getURL()));
   }
 
   private reclaim(h: HostedSession): void {
@@ -786,7 +834,7 @@ export class BrowserHost {
   }
 
   /** What this host holds (for the renderer and the E2E). */
-  describe(browserSessionId: string, taskId?: string): { browserSessionId: string; taskId: string; partition: string; attached: boolean; shown: boolean; url: string; title: string; stateVersion: number; leaseGeneration: number; controller: "AGENT" | "USER"; webContentsId: number; osProcessId: number; humanInputAt: number; stopped: string | null; reclaimed: boolean; certPending: CertInfo | null; siteAsk: SiteAsk | null; changeSeq: number; refusals: number; useSeq: number } | null {
+  describe(browserSessionId: string, taskId?: string): { browserSessionId: string; taskId: string; partition: string; attached: boolean; shown: boolean; url: string; title: string; stateVersion: number; leaseGeneration: number; controller: "AGENT" | "USER"; webContentsId: number; osProcessId: number; humanInputAt: number; stopped: string | null; reclaimed: boolean; certPending: CertInfo | null; siteAsk: SiteAsk | null; changeSeq: number; refusals: number; useSeq: number; emulation: Emulation | null } | null {
     const h = this.sessions.get(browserSessionId);
     if (!h) return null;
     // A task sees only the views it owns (PX-073).
@@ -794,7 +842,7 @@ export class BrowserHost {
     const destroyed = this.gone(h);
     if (destroyed && !h.reclaimed) return null;
     const s = this.state(h);
-    return { browserSessionId: h.browserSessionId, taskId: h.taskId, partition: h.partition, attached: h.attached, shown: h.shown, url: s.url, title: s.title, stateVersion: h.stateVersion, leaseGeneration: h.leaseGeneration, controller: h.controller, webContentsId: h.webContentsId, osProcessId: destroyed ? 0 : h.view.webContents.getOSProcessId(), humanInputAt: h.humanInputAt, stopped: this.stops.reason(h.sessionId), reclaimed: h.reclaimed !== null, certPending: h.certHold && !h.certHold.isSettled ? h.certHold.info : null, siteAsk: h.siteAsk, changeSeq: h.batcher.changeSeq, refusals: h.refusals.length, useSeq: h.lastUsedAt };
+    return { browserSessionId: h.browserSessionId, taskId: h.taskId, partition: h.partition, attached: h.attached, shown: h.shown, url: s.url, title: s.title, stateVersion: h.stateVersion, leaseGeneration: h.leaseGeneration, controller: h.controller, webContentsId: h.webContentsId, osProcessId: destroyed ? 0 : h.view.webContents.getOSProcessId(), humanInputAt: h.humanInputAt, stopped: this.stops.reason(h.sessionId), reclaimed: h.reclaimed !== null, certPending: h.certHold && !h.certHold.isSettled ? h.certHold.info : null, siteAsk: h.siteAsk, changeSeq: h.batcher.changeSeq, refusals: h.refusals.length, useSeq: h.lastUsedAt, emulation: h.emulation };
   }
 
   /** The views a task owns, and nobody else's (PX-073). */
@@ -860,6 +908,115 @@ export class BrowserHost {
       this.log.push({ browserSessionId: h.browserSessionId, kind: "data-cleared", ok: true, code: "partition wiped", generation: h.leaseGeneration, atMs: Date.now() });
     }
     return { cleared };
+  }
+
+  // ---- device emulation (PX-073, CUC-G04) ----
+
+  private inEmulationOrder<T>(h: HostedSession, fn: () => Promise<T>): Promise<T> {
+    const next = h.emulationQueue.then(fn);
+    h.emulationQueue = next.catch(() => {});
+    return next;
+  }
+
+  private noteEmulation(h: HostedSession, kind: string, code: string, ok = true): void {
+    this.log.push({ browserSessionId: h.browserSessionId, kind, ok, code, generation: h.leaseGeneration, atMs: Date.now() });
+    this.notify("browser:state", { browserSessionId: h.browserSessionId, ...this.state(h), emulation: h.emulation });
+  }
+
+  /** Put what `h.emulation` says over the page: the metrics, fitted to the view, or the view's own again. */
+  private async paintEmulation(h: HostedSession): Promise<void> {
+    const e = h.emulation;
+    h.emulationScale = e ? fitScale(e, h.lastBounds) : 1;
+    if (this.gone(h)) return;
+    if (!h.view.webContents.debugger.isAttached()) {
+      // Nothing emulates without a DevTools session.
+      if (!e) return;
+      await this.ensureCdp(h);
+    }
+    const own = { structural: true };
+    if (e) {
+      // `dontSetVisibleSize`: the view keeps its place in the window whatever size the page is told; the page is scaled into it.
+      await this.send(h, "Emulation.setDeviceMetricsOverride", { width: e.width, height: e.height, deviceScaleFactor: e.device_scale_factor, mobile: e.mobile, scale: h.emulationScale, screenWidth: e.width, screenHeight: e.height, dontSetVisibleSize: true }, own);
+      await this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: e.mobile, maxTouchPoints: e.mobile ? 5 : 1 }, own);
+      // It was dropped or replaced while these two were on their way (a re-attach paints outside the order): what stands now wins.
+      if (h.emulation !== e) await this.paintEmulation(h);
+      return;
+    }
+    const cleared = (async () => {
+      await this.send(h, "Emulation.clearDeviceMetricsOverride", {}, own);
+      await this.send(h, "Emulation.setTouchEmulationEnabled", { enabled: false }, own);
+      return true;
+    })().catch(() => false);
+    if (await Promise.race([cleared, sleep(EMULATION_REVERT_MS).then(() => false)])) return;
+    // A page that does not take it back (hung, dying) is not waited for: the emulation lives in the DevTools session and goes with it.
+    try {
+      h.view.webContents.debugger.detach();
+    } catch {
+      // it went on its own
+    }
+    h.cdpReady = false;
+    h.children.clear();
+    h.frames.clear();
+  }
+
+  /** The agent asks for a viewport, or for the view's own: refused over the person's, and once the turn it asked in is over. */
+  private async emulate(h: HostedSession, asked: unknown, turn: number): Promise<unknown> {
+    const device = asked === undefined || asked === null ? null : parseDevice(asked);
+    if (device === null && asked !== undefined && asked !== null) return { kind: "error", code: "UNSUPPORTED", message: "the viewport is not one this host emulates (240 to 2560 CSS pixels a side, a pixel ratio of 1 to 3)" };
+    return this.inEmulationOrder(h, async () => {
+      if (h.emulationTurn !== turn) return { kind: "error", code: "UNSUPPORTED", message: "the turn this was asked in is over; nothing was changed" };
+      const may = agentMayEmulate(h.emulation);
+      if (!may.ok) return { kind: "error", code: may.code, message: may.message };
+      const before = h.emulation;
+      h.emulation = device ? { ...device, by: "AGENT" } : null;
+      try {
+        await this.paintEmulation(h);
+      } catch (e) {
+        h.emulation = null;
+        await this.paintEmulation(h);
+        throw e;
+      }
+      this.noteEmulation(h, device ? "emulation-set" : "emulation-reverted", device ? `AGENT ${device.width}x${device.height}` : "the agent reset it");
+      return { kind: "emulated", state: this.state(h), device, reverted: before !== null && device === null };
+    });
+  }
+
+  /** The turn is over: the agent's emulation goes, the person's stays. True when one was dropped. */
+  private async endTurnEmulation(h: HostedSession, why: string): Promise<boolean> {
+    h.emulationTurn += 1;
+    return this.inEmulationOrder(h, async () => {
+      const left = afterTurn(h.emulation);
+      if (left === h.emulation) return false;
+      h.emulation = left;
+      await this.paintEmulation(h);
+      this.noteEmulation(h, "emulation-reverted", why);
+      return true;
+    });
+  }
+
+  /** The person sets a viewport (it replaces the agent's and is theirs from then on) or resets whichever stands. */
+  async setEmulation(browserSessionId: string, asked: unknown): Promise<Emulation | null> {
+    const h = this.sessions.get(browserSessionId);
+    if (!h) throw new Error("NO_SUCH_SESSION: this host holds no view for the session");
+    const device: Device | null = asked === null ? null : parseDevice(asked);
+    if (asked !== null && device === null) throw new Error("BAD_ARGUMENT: device");
+    return this.inEmulationOrder(h, async () => {
+      h.emulation = device ? { ...device, by: "USER" } : null;
+      await this.paintEmulation(h);
+      this.noteEmulation(h, device ? "emulation-set" : "emulation-reverted", device ? `USER ${device.width}x${device.height}` : "the person reset it");
+      return h.emulation;
+    });
+  }
+
+  /** The boundary spec's raw rung (see the constructor): one method, through the funnel every command takes. */
+  private async rawCdp(browserSessionId: string, method: string, params: Record<string, unknown>): Promise<{ ok: boolean; code?: string; message?: string; result?: unknown }> {
+    const h = this.sessions.get(browserSessionId);
+    if (!h || this.gone(h)) return { ok: false, code: "NO_SUCH_SESSION" };
+    try {
+      return { ok: true, result: await this.send(h, method, params) };
+    } catch (e) {
+      return { ok: false, code: e instanceof CdpDenied ? e.code : "CDP", message: (e as Error).message };
+    }
   }
 
   getPolicy(): BrowserPolicy {
@@ -940,7 +1097,13 @@ export class BrowserHost {
     }
     // The Core reading the page on its own account (after a change notice) is not a request the agent made.
     const background = req.kind === "snapshot" && req.observer === true;
+    const turn = h?.emulationTurn ?? 0;
     const answer = async (): Promise<unknown> => {
+      // PX-073: the Core says the turn is over. Not an input: whoever holds control, whatever page the view is on and whether or not it was reclaimed, the agent's emulation goes.
+      if (h && req.kind === "end_emulation") {
+        const reverted = await this.endTurnEmulation(h, "the turn ended");
+        return { kind: "emulated", state: this.state(h), device: null, reverted };
+      }
       // Diagnostic: every request answered while a reset is pending is logged with its kind and origin,
       // so a failure dump shows which request received the reset note (or consumed it).
       if (h && h.pendingReset !== null) this.log.push({ browserSessionId: h.browserSessionId, kind: "request-while-reset-pending", ok: true, code: `${req.kind}${(req as { observer?: boolean }).observer === true ? ":observer" : ""}${background ? ":background" : ""}`, generation: h.leaseGeneration, atMs: Date.now() });
@@ -967,7 +1130,7 @@ export class BrowserHost {
         h.pendingReset = null;
         return { kind: "error", code: "VIEW_RESET", message: why };
       }
-      if (req.kind === "navigate" || req.kind === "act" || req.kind === "scroll") {
+      if (req.kind === "navigate" || req.kind === "act" || req.kind === "scroll" || req.kind === "emulate") {
         // IMP-EV-0085: under an emergency stop no input runs, whatever the Core's loop does.
         const stop = this.stops.reason(h.sessionId);
         if (stop !== null) return { kind: "error", code: "EMERGENCY_STOPPED", message: stop };
@@ -1015,6 +1178,8 @@ export class BrowserHost {
         }
         case "activity":
           return { kind: "activity", inflight: h.feedback.inflight, quiet_ms: h.feedback.quietMs(), change_seq: h.batcher.changeSeq, loading: h.view.webContents.isLoading() };
+        case "emulate":
+          return this.emulate(h, req.device, turn);
         case "isolation":
           return this.isolation(h);
         case "close": {
@@ -1210,6 +1375,8 @@ export class BrowserHost {
     await ok(this.send(h, "Page.enable"));
     await this.enableObservation(h);
     await ok(this.send(h, "Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }, { structural: true }));
+    // An emulation lives in the DevTools session: a new one (a restarted or revived view) takes up what stands.
+    if (h.emulation) await ok(this.paintEmulation(h));
   }
 
   /** The domains the host reads, and the observer script, on one DevTools session (the page's or a frame's). */
@@ -1421,7 +1588,10 @@ export class BrowserHost {
     // to fit the budget; a capture that takes too long is an error the
     // Core hears, never a request left unanswered.
     const wc = h.view.webContents;
-    const rect = clip ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.max(1, Math.round(clip.width)), height: Math.max(1, Math.round(clip.height)) } : undefined;
+    // What the caller asked for, in CSS pixels of the page; an emulated page is painted at a scale, at the view's top left corner.
+    const css = clip ? { x: Math.round(clip.x), y: Math.round(clip.y), width: Math.max(1, Math.round(clip.width)), height: Math.max(1, Math.round(clip.height)) } : h.emulation ? { x: 0, y: 0, width: h.emulation.width, height: h.emulation.height } : undefined;
+    const k = h.emulationScale;
+    const rect = css && { x: Math.round(css.x * k), y: Math.round(css.y * k), width: Math.max(1, Math.round(css.width * k)), height: Math.max(1, Math.round(css.height * k)) };
     const attempt = async (): Promise<Electron.NativeImage> => {
       const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("CAPTURE_TIMEOUT")), 7_000));
       return Promise.race([wc.capturePage(rect, { stayHidden: true, stayAwake: true }), timeout]);
@@ -1456,7 +1626,7 @@ export class BrowserHost {
     if (!image) return { kind: "error", code, message };
     if (image.isEmpty()) return { kind: "error", code: "CAPTURE_EMPTY", message: "the page produced no frame" };
     // The size in CSS pixels: the clip's, or the view's own.
-    const want = rect ? { width: rect.width, height: rect.height } : { width: Math.max(1, h.lastBounds.width), height: Math.max(1, h.lastBounds.height) };
+    const want = css ? { width: css.width, height: css.height } : { width: Math.max(1, h.lastBounds.width), height: Math.max(1, h.lastBounds.height) };
     let size = image.getSize();
     if (size.width !== want.width || size.height !== want.height) image = image.resize({ width: want.width, height: want.height });
     size = image.getSize();
@@ -1645,8 +1815,9 @@ export class BrowserHost {
         if (hit.result.value !== "ok") return { kind: "error", code: "TARGET_OCCLUDED", message: `${hit.result.value === "NONE" ? "nothing" : String(hit.result.value)} is at the click point, over the element` };
         // A frame's element is in its frame's viewport: the input goes in the page's.
         const off = rec ? await this.frameOffset(h, rec) : { x: 0, y: 0 };
-        const x = lx + off.x;
-        const y = ly + off.y;
+        // An emulated page is painted at a scale: the input goes where the element is painted in the view.
+        const x = (lx + off.x) * h.emulationScale;
+        const y = (ly + off.y) * h.emulationScale;
         this.agentInputInFlight += 1;
         try {
           // A click whose handler opens a dialog holds the renderer, and the
