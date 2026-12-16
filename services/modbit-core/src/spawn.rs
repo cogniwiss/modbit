@@ -2249,6 +2249,29 @@ pub(crate) fn settle_without_loop(
     )
 }
 
+/// The parent of a subagent's task and its node there, as bound on the
+/// child's own log. `None` for a task that is no subagent's.
+pub(crate) fn bound_parent(
+    store: &modbit_event_store::EventStore,
+    child: &Task,
+) -> Option<(TaskId, AgentId)> {
+    let events = store.read_session(&child.session_id, 0, usize::MAX).ok()?;
+    events
+        .iter()
+        .rev()
+        .filter(|e| {
+            e.envelope.task_id == Some(child.task_id)
+                && e.envelope.event_type == "SubagentCapsuleBound"
+        })
+        .find_map(|e| {
+            let p = store.payload(&e.envelope).ok()?;
+            Some((
+                TaskId::parse(p["parent_task_id"].as_str()?).ok()?,
+                AgentId::parse(p["agent_id"].as_str()?).ok()?,
+            ))
+        })
+}
+
 /// What [`result_events`] reads of a capsule, for a child no loop holds one
 /// for.
 fn without_loop_capsule(
@@ -2548,6 +2571,7 @@ fn delegation_outcome(
         first_pass: r.first_pass_success,
         final_outcome: r.final_outcome.clone(),
         review_pending: r.review_pending,
+        review_unmet: r.review_unmet,
         repair_turns: r.repair_turns,
     })
 }
@@ -2577,8 +2601,13 @@ fn settlement(
         "COMPLETED" => (
             WorkStatus::Blocked,
             vec![format!(
-                "the child completed without a verified outcome (verification {})",
-                outcome.map_or("NOT_RECORDED", |o| o.verification.as_str())
+                "the child completed without a verified outcome (verification {}){}",
+                outcome.map_or("NOT_RECORDED", |o| o.verification.as_str()),
+                if outcome.is_some_and(|o| o.review_unmet) {
+                    ": its change requires an independent review, and none ran"
+                } else {
+                    ""
+                }
             )],
         ),
         "FAILED" => (

@@ -755,7 +755,7 @@ pub(crate) fn cancel_parts(
             task_state: "Cancelled",
             stop: String::new(),
             review_pending: false,
-            at: ended_at,
+            at: Some(ended_at),
         };
         let id = task.task_id;
         crate::accounting::record_event(store, tenant_id, id, "RUN_END", Some(&pending), actor)
@@ -959,30 +959,14 @@ fn agent_nodes_suspended(store: &mut EventStore, core_tenant: TenantId, t: &Task
             moves.push((t.task_id, n.agent_id, n.status));
         }
     }
-    // A subagent's task names its parent and its node on the child's log.
-    if let Ok(events) = store.read_session(&t.session_id, 0, usize::MAX) {
-        for e in events.iter().rev() {
-            if e.envelope.task_id == Some(t.task_id)
-                && e.envelope.event_type == "SubagentCapsuleBound"
-                && let Ok(p) = store.payload(&e.envelope)
-                && let (Some(parent), Some(agent)) = (
-                    p["parent_task_id"]
-                        .as_str()
-                        .and_then(|s| TaskId::parse(s).ok()),
-                    p["agent_id"].as_str().and_then(|s| AgentId::parse(s).ok()),
-                )
-            {
-                if let Some(n) = store
-                    .agent_nodes(&parent)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|n| n.agent_id == agent)
-                {
-                    moves.push((parent, agent, n.status));
-                }
-                break;
-            }
-        }
+    if let Some((parent, agent)) = crate::spawn::bound_parent(store, t)
+        && let Some(n) = store
+            .agent_nodes(&parent)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|n| n.agent_id == agent)
+    {
+        moves.push((parent, agent, n.status));
     }
     for (task_id, agent_id, status) in moves {
         let from: modbit_domain::agent::AgentStatus =
@@ -7178,8 +7162,11 @@ async fn run_loop(
         crate::accounting::Pending {
             task_state,
             stop: stop.to_owned(),
-            review_pending: !review_leg.is_empty(),
-            at: ended_at,
+            // A STAY is an event too, and no reviewer behind it.
+            review_pending: review_leg
+                .iter()
+                .any(|e| e.event_type == "ReviewLegActivated"),
+            at: Some(ended_at),
         }
     };
     let outcome_event: Option<NewEvent> = if matches!(end, LoopEnd::Fenced { .. } | LoopEnd::Parked)

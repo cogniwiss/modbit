@@ -497,57 +497,58 @@ fn is_runnable(p: &std::path::Path) -> bool {
 /// reads it). The result is lexically clean and not symlink-resolved, so a tool
 /// that is a symlink into a package directory keeps its pin across upgrades,
 /// and a different directory earlier on the path does not match it.
+///
+/// On Windows an empty entry is nothing and `PATHEXT` completes a name. The
+/// system's own search takes other directories and extensions, so there the
+/// broker starts the path found here.
 #[must_use]
 pub fn resolve_program(token: &str, cwd: &str, path: &str) -> Option<String> {
+    #[cfg(windows)]
+    let pathext =
+        Some(std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_owned()));
+    #[cfg(not(windows))]
+    let pathext: Option<String> = None;
+    resolve_with(token, cwd, path, pathext.as_deref())
+}
+
+/// [`resolve_program`] with the platform's rule given: `pathext` is the value
+/// of `PATHEXT` on Windows and `None` elsewhere.
+fn resolve_with(token: &str, cwd: &str, path: &str, pathext: Option<&str>) -> Option<String> {
     if token.is_empty() {
         return None;
     }
     let cwd = std::path::Path::new(cwd);
-    let absolute = |p: &std::path::Path| {
-        if p.is_absolute() {
-            clean_path(p)
-        } else {
-            clean_path(&cwd.join(p))
-        }
-    };
-    let candidates = |dir: &std::path::Path| -> Vec<std::path::PathBuf> {
-        let base = absolute(&dir.join(token));
-        #[cfg(windows)]
-        {
-            let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-            let mut v = vec![base.clone()];
-            for e in exts.split(';').filter(|e| !e.is_empty()) {
-                let mut s = base.clone().into_os_string();
-                s.push(e);
-                v.push(s.into());
-            }
-            v
-        }
-        #[cfg(not(windows))]
-        {
-            vec![base]
-        }
-    };
-    let found = |cands: Vec<std::path::PathBuf>| {
-        cands
-            .into_iter()
+    // Windows starts `npm.cmd` and not the script for a POSIX shell that lies
+    // beside it, so the extensions come before the bare name, unless the name
+    // already ends in one.
+    let mut suffixes: Vec<&str> = pathext
+        .unwrap_or_default()
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .collect();
+    let name = token.to_ascii_lowercase();
+    let complete = suffixes
+        .iter()
+        .any(|e| name.ends_with(&e.to_ascii_lowercase()));
+    suffixes.insert(if complete { 0 } else { suffixes.len() }, "");
+    let find_in = |dir: &std::path::Path| {
+        let base = clean_path(&cwd.join(dir).join(token));
+        suffixes
+            .iter()
+            .map(|s| {
+                let mut f = base.clone().into_os_string();
+                f.push(s);
+                std::path::PathBuf::from(f)
+            })
             .find(|c| is_runnable(c))
             .map(|c| c.to_string_lossy().into_owned())
     };
-    if token.contains('/') || (cfg!(windows) && token.contains('\\')) {
-        return found(candidates(std::path::Path::new("")));
+    if token.contains('/') || (pathext.is_some() && token.contains('\\')) {
+        return find_in(std::path::Path::new(""));
     }
-    for entry in std::env::split_paths(path) {
-        let dir = if entry.as_os_str().is_empty() {
-            cwd.to_path_buf()
-        } else {
-            entry
-        };
-        if let Some(f) = found(candidates(&dir)) {
-            return Some(f);
-        }
-    }
-    None
+    std::env::split_paths(path)
+        .filter(|dir| pathext.is_none() || !dir.as_os_str().is_empty())
+        .find_map(|dir| find_in(&dir))
 }
 
 /// The programs a call's argv names, resolved: the first word of every simple
@@ -1226,5 +1227,57 @@ mod tests {
         assert_eq!(validate_rule(&t).unwrap_err().code, "SCOPE_KEY_REQUIRED");
         t.scope_key = "t1".into();
         assert!(validate_rule(&t).is_ok());
+    }
+
+    /// Windows' search, with `PATHEXT` given so that every platform runs it.
+    #[test]
+    fn with_pathext_the_search_finds_what_windows_can_start() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let p: std::path::PathBuf = root.path().join(name).components().collect();
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            p.to_string_lossy().into_owned()
+        };
+        let path = |dirs: &[&str]| {
+            std::env::join_paths(dirs.iter().map(|d| match *d {
+                "" => std::path::PathBuf::new(),
+                d => root.path().join(d),
+            }))
+            .unwrap()
+            .into_string()
+            .unwrap()
+        };
+        // npm's own install: a script for sh beside the one Windows starts.
+        let sh_script = file("node/npm");
+        let npm = file("node/npm.CMD");
+        let tool_exe = file("b/tool.EXE");
+        let dotted = file("b/py3.11.EXE");
+        let in_repo = file("repo/mine.EXE");
+        let script = file("repo/bin/npm");
+        let repo = root.path().join("repo").to_string_lossy().into_owned();
+        let find =
+            |t: &str, p: &[&str]| resolve_with(t, &repo, &path(p), Some(".COM;.EXE;.BAT;.CMD"));
+
+        assert_eq!(find("npm", &["node"]), Some(npm.clone()));
+        assert_eq!(find("npm.CMD", &["node"]), Some(npm.clone()));
+        assert_eq!(find("tool", &["node", "b"]), Some(tool_exe));
+        assert_eq!(find("py3.11", &["b"]), Some(dotted));
+        assert_eq!(find("./mine", &["b"]), Some(in_repo));
+        // A name without an extension still counts: a shell runs it, so it
+        // must not pass for the program behind it.
+        assert_eq!(find("npm", &["repo/bin", "node"]), Some(script));
+        // An empty entry (a `;` at the end) is no directory on Windows.
+        assert_eq!(find("mine", &["b", ""]), None);
+        // Elsewhere there are no extensions, and an empty entry is `cwd`.
+        let unix = |t: &str, p: &[&str]| resolve_with(t, &repo, &path(p), None);
+        assert_eq!(unix("npm", &["node"]), Some(sh_script));
+        assert_eq!(unix("tool", &["b"]), None);
+        assert!(unix("mine.EXE", &["b", ""]).is_some());
     }
 }

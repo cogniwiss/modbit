@@ -120,3 +120,34 @@ What it decoded and wrote:
   modbit.subagent e560c93015803789 parent 5bb0cfe1f8e3b3a8 cost 235 children None subtree None
   modbit.subagent 5b086c7f6f3e4758 parent a931ff83e1e4811c cost 235 children None subtree None
   modbit.run 399d8672fcafd6e0 parent - cost 1173 children 470 subtree 1643
+
+After the fixes for the two findings before CI (branch fix/pre-ci-telemetry):
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability
+exit 0  cargo test --locked -p modbit-core --bins --test px_139_otel --test context_rules_pack --test px_220_delegation_outcome :
+        130, 28 (2 ignored), 20 and 7 passed, 0 failed. The rest of the Core's suites were not run again.
+
+The two fault tests and the whole file, 4 test threads. "starved" is everything at background QoS (taskpolicy -b) beside 8 CPU
+hogs, where the test of 781af1aa failed 2 of 2 (pre-ci-tests-on-the-reviewed-source.txt). The test binary of these
+runs is byte for byte the one built from the test file as committed in 4aeecd19:
+
+new tests, starved 1: exit 0 108s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 107.38s'] load 14
+new tests, starved 2: exit 0 122s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 121.57s'] load 12
+new tests, starved 3: exit 0 288s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 288.02s'] load 26
+new tests, starved 4: exit 0 157s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 156.90s'] load 21
+new tests, starved 5: exit 0 98s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 98.28s'] load 14
+new tests, starved passed 5 of 5
+whole file, normal 1: exit 0 39s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 38.61s'] load 3
+whole file, normal 2: exit 0 37s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 37.42s'] load 5
+whole file, normal 3: exit 0 36s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 36.15s'] load 6
+whole file, normal 4: exit 0 34s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 34.37s'] load 5
+whole file, normal 5: exit 0 35s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 34.79s'] load 5
+whole file, normal passed 5 of 5
+whole file, starved 1: exit 0 217s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 216.63s'] load 16
+whole file, starved 2: exit 0 182s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 182.15s'] load 15
+whole file, starved passed 2 of 2
