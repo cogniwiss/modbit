@@ -2660,7 +2660,19 @@ mod tests {
         assert_eq!(run_of("RequestOutcomeRecorded"), [Some(f.run)]);
         assert_eq!(run_of("RunCancelled"), [Some(f.run), Some(first)]);
         assert_eq!(run_of("TaskCancelled"), [None]);
+        // One end, one time (REQ-PX-220).
+        let times: std::collections::HashSet<_> = parts
+            .iter()
+            .flat_map(|p| &p.events)
+            .map(|e| e.occurred_at.map(|t| t.0))
+            .collect();
+        assert_eq!(times.len(), 1, "{times:?}");
         f.store.append_all(parts, None).unwrap();
+        let (reference, _) = latest_recorded(&f.store, f.task).unwrap();
+        let recorded: OutcomeRecord =
+            serde_json::from_slice(&f.store.objects().get(&reference).unwrap()).unwrap();
+        let derived = derive(&f.store, f.tenant, f.task, None).unwrap();
+        assert_eq!(recorded.cost.wall_clock_ms, derived.cost.wall_clock_ms);
     }
 
     #[test]

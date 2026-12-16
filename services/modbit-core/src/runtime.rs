@@ -747,11 +747,15 @@ pub(crate) fn cancel_parts(
     };
     // REQ-EPR-010: this is the run's end, so the request's record rides in
     // the same append, as it does when a loop ends.
+    // The record and the terminal events carry one time, so the recorded
+    // duration is the one read from the log later (REQ-PX-220).
+    let ended_at = Timestamp::now();
     let record = open.first().and_then(|run| {
         let pending = crate::accounting::Pending {
             task_state: "Cancelled",
             stop: String::new(),
             review_pending: false,
+            at: ended_at,
         };
         let id = task.task_id;
         crate::accounting::record_event(store, tenant_id, id, "RUN_END", Some(&pending), actor)
@@ -776,6 +780,9 @@ pub(crate) fn cancel_parts(
         *task.task_id.as_bytes(),
         cancelled,
     ));
+    for e in parts.iter_mut().flat_map(|p| &mut p.events) {
+        e.occurred_at = Some(ended_at);
+    }
     parts
 }
 
