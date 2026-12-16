@@ -393,6 +393,46 @@ pub fn is_residue(path: &str, residue: &std::collections::BTreeSet<String>) -> b
     })
 }
 
+/// What Git would record for `rel` in the working tree at `root`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Recorded {
+    /// A regular file of this tree.
+    File,
+    /// A link: the name it points at, never what is there.
+    Link(String),
+    /// Nothing: absent, a directory, or only reachable through a directory
+    /// that is a link (Git calls such a tracked file deleted).
+    Nothing,
+}
+
+/// Classify `rel` without following a link at any hop.
+pub(crate) fn recorded(root: &Path, rel: &str) -> Recorded {
+    let at = root.join(rel);
+    let linked = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    let parents_are_real = at
+        .ancestors()
+        .skip(1)
+        .take_while(|p| *p != root && p.starts_with(root))
+        .all(|p| !linked(p))
+        && match (at.parent().map(Path::canonicalize), root.canonicalize()) {
+            (Some(Ok(parent)), Ok(root)) => parent.starts_with(root),
+            _ => false,
+        };
+    if !parents_are_real {
+        return Recorded::Nothing;
+    }
+    if linked(&at) {
+        return std::fs::read_link(&at).map_or(Recorded::Nothing, |t| {
+            Recorded::Link(t.to_string_lossy().into_owned())
+        });
+    }
+    if at.is_file() {
+        Recorded::File
+    } else {
+        Recorded::Nothing
+    }
+}
+
 /// The working tree's changes against HEAD as `ChangedFile`s (whole-diff
 /// invariants), leaving out the residue verification stages produced: those
 /// files are not the agent's writes and the invariants judge the agent.
@@ -416,9 +456,13 @@ pub fn changed_files(
                 .show("HEAD", &e.path)
                 .ok()
                 .map(|b| String::from_utf8_lossy(&b).into_owned());
-            let new = std::fs::read(root.join(&e.path))
-                .ok()
-                .map(|b| String::from_utf8_lossy(&b).into_owned());
+            let new = match recorded(root, &e.path) {
+                Recorded::File => std::fs::read(root.join(&e.path))
+                    .ok()
+                    .map(|b| String::from_utf8_lossy(&b).into_owned()),
+                Recorded::Link(target) => Some(target),
+                Recorded::Nothing => None,
+            };
             ChangedFile {
                 path: e.path,
                 old,
@@ -605,5 +649,63 @@ pub fn adversarial_summary(c: &modbit_verification::adversarial::GeneratedCheck)
         }),
         message_fingerprint: Some(c.digest()),
         path: None,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod linked_path_tests {
+    use super::*;
+
+    /// A link among the candidate's changes is judged as what Git records for
+    /// it, its target's name: the file it points at is not the candidate's,
+    /// and its lines must not come back in a finding.
+    #[test]
+    fn a_changed_link_is_its_target_and_never_the_file_it_points_at() {
+        let outside = tempfile::tempdir().unwrap();
+        for f in ["secret.ts", "own.ts"] {
+            std::fs::write(outside.path().join(f), "console.log(\"OUTSIDE\")\n").unwrap();
+        }
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let git = |args: &[&str]| {
+            assert!(modbit_git::output(root, args).unwrap().status.success());
+        };
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/own.ts"), "one\n").unwrap();
+        std::fs::write(root.join("kept.ts"), "one\n").unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-A"]);
+        git(&[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ]);
+        std::fs::write(root.join("kept.ts"), "two\n").unwrap();
+        let target = outside.path().join("secret.ts");
+        std::os::unix::fs::symlink(&target, root.join("link.ts")).unwrap();
+        // A tracked directory replaced by a link: Git says its file is gone.
+        std::fs::remove_dir_all(root.join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.join("src")).unwrap();
+
+        let files = changed_files(root, &std::collections::BTreeSet::new());
+        let new = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.new.clone());
+        assert_eq!(new("kept.ts"), Some(Some("two\n".into())), "{files:?}");
+        assert_eq!(
+            new("link.ts"),
+            Some(Some(target.to_string_lossy().into_owned())),
+            "{files:?}"
+        );
+        assert_eq!(new("src/own.ts"), Some(None), "{files:?}");
+        assert!(
+            files
+                .iter()
+                .all(|f| !f.new.as_deref().unwrap_or("").contains("OUTSIDE")),
+            "{files:?}"
+        );
     }
 }

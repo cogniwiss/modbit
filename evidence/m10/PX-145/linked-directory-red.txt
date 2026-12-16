@@ -1,0 +1,21 @@
+PX-145 linked-directory defect, reproduced on the real Core BEFORE the fix (base b8240349, 2026-12-16, macOS arm64)
+command: cargo test --locked -p modbit-core --test px_145_linked_paths
+running 1 test
+modbit-core: recovery complete: boot_generation=1 events_verified=0 aggregates=0 projections_rebuilt=false sessions=0 tasks=0 in 0ms
+test qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_directory ... FAILED
+
+failures:
+
+---- qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_directory stdout ----
+
+thread 'qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_directory' (723156) panicked at services/modbit-core/tests/px_145_linked_paths.rs:72:13:
+request 3 carries text from outside the workspace: ...1 open failure(s): verify:configured_command:git -c alias.report=!sh report.sh report:c5c85613c4e3ce8f\nsource the diagnostics point at:\n--- src/linked/notes.txt (line 2) ---\n     1  first\n>    2  OUTSIDE-THE-WORKSPACE-7f3a notes.txt\n     3  third\n--- src/deps/pkg/i.js (line 1) ---\n>    1  OUTSIDE-THE-WORKSPACE-7f3a\n--- src/a.txt (line 1) ---\n>    1  INSIDE-THE-WORKSPACE-11c2\nnext: record...
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_directory
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.64s
+
+error: test failed, to rerun pass `-p modbit-core --test px_145_linked_paths`

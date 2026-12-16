@@ -31078,6 +31078,25 @@ async fn qual_ev_0118_a_reviewed_plan_version_is_the_one_the_resumed_run_execute
     );
 }
 
+/// QUAL-PX-144 (negative clause): a task nobody attends starts in ASK, so a
+/// rule a person made for their own sessions approves nothing of its.
+async fn assert_starts_in_ask(c: &mut Client, task: &Id, origin: &str) {
+    use modbit_protocol::v1::{GetRunMode, RunModeView};
+    let task_id = Some(task.clone());
+    let ack = c
+        .command(envelope(
+            Id {
+                value: (0..16).map(|_| rand::random::<u8>()).collect(),
+            },
+            "GetRunMode",
+            GetRunMode { task_id }.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    let v: RunModeView = Client::result(&ack).unwrap();
+    assert_eq!(v.mode, "ASK", "{origin}: {v:?}");
+}
+
 /// EPR-018 (docs/27 §9.5, docs/21 `review_isolated`, docs/49): the
 /// Isolated Non-Committing Reviewer's environment is real. Admission takes
 /// the host's actual sandbox or refuses; the environment is a scratch
@@ -31140,6 +31159,7 @@ async fn qual_epr_018_the_review_environment_is_sandboxed_confined_and_disposed(
     );
     assert_eq!(e.candidate_task_id.as_ref(), Some(&task));
     let review_task = e.review_task_id.clone().unwrap();
+    assert_starts_in_ask(&mut c, &review_task, "review").await;
     let scratch = std::path::Path::new(&e.worktree);
     assert!(
         scratch.starts_with(dir.path().join("review").canonicalize().unwrap()) || scratch.exists(),
@@ -34127,6 +34147,7 @@ async fn qual_px_010_a_task_from_a_forge_issue_carries_the_issue_as_untrusted_co
     let evs = task_events(&core, &session, &task).await;
     let tc = evs.iter().find(|(_, t, _)| t == "TaskCreated").unwrap();
     assert_eq!(tc.2["origin"], "forge_issue");
+    assert_starts_in_ask(&mut c, &task, "forge_issue").await;
     let doc = evs
         .iter()
         .find(|(_, t, _)| t == "ContextDocumentAttached")
@@ -45792,6 +45813,7 @@ async fn qual_epr_011_an_alternative_replays_isolated_on_the_exact_snapshot_and_
     assert_eq!(v.bindings, vec!["openai/gpt-5"]);
     assert_eq!(v.sanitized, vec![".env"]);
     let replay_task = v.replay_task_id.clone().unwrap();
+    assert_starts_in_ask(&mut c, &replay_task, "replay").await;
     let st = wait_task(&mut c, &replay_task, 180).await;
     assert!(!st.loop_alive, "{st:?}");
     let scratch = std::path::Path::new(&v.scratch);
