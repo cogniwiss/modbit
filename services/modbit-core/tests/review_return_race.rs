@@ -108,14 +108,17 @@ fn signed_registry(key: &SigningKey) -> String {
 /// The solver: a risky change (an auth edit and a migration), so that the gate
 /// requires an independent review; after the return, a second cut of it. The
 /// first step after the return waits for `second`.
-fn solver_script(second: &Path) -> Vec<Value> {
+/// `also` are further files the plan names.
+fn solver_script(second: &Path, also: &[&str]) -> Vec<Value> {
+    let mut files = vec!["src/auth/login.py", "db/migrations/002_add.sql"];
+    files.extend_from_slice(also);
     let hash = hex::encode(sha2::Sha256::digest(LOGIN.as_bytes()));
     vec![
-        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": ["src/auth/login.py", "db/migrations/002_add.sql"], "verification": ["sh check.sh"]}}]}),
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["sh check.sh"]}}]}),
         json!({"calls": [{"name": "fs.read", "args": {"path": "src/auth/login.py"}}]}),
         json!({"calls": [{"name": "change.apply", "args": {"path": "src/auth/login.py", "op": "replace", "content": "def login(u, p):\n    # validated\n    return u == 'a' and p\n", "expected_content_hash": hash}}]}),
         json!({"calls": [{"name": "change.apply", "args": {"path": "db/migrations/002_add.sql", "op": "create", "content": "alter table t add column name text;\n"}}]}),
-        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": ["src/auth/login.py", "db/migrations/002_add.sql"], "verification": ["sh check.sh"], "reason": "the migration is authored by hand: there is no generator in this repository"}}]}),
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "validate the login and add the migration", "expected_files": files, "verification": ["sh check.sh"], "reason": "the migration is authored by hand: there is no generator in this repository"}}]}),
         json!({"calls": [{"name": "test.run", "args": {"argv": ["sh", "check.sh"], "inherit_env": true}}]}),
         json!({"calls": [{"name": "task.complete", "args": {"summary": "validated login, migration added", "self_review": {"findings": []}, "verification": ["sh check.sh"]}}]}),
         json!({"wait_file": second.to_string_lossy(), "calls": [{"name": "change.apply", "args": {"path": "src/auth/login.py", "op": "replace", "content": format!("# {SECOND_CUT}\ndef login(u, p):\n    # validated\n    return u == 'a' and p == STORED\n")}}]}),
@@ -166,6 +169,17 @@ fn start(task: &Id) -> StartTask {
 /// Run the solver to its first proposal; `first` and `second` are what the
 /// reviewers of the first and the second candidate report once released.
 async fn stage(first: &'static str, second: &'static str) -> Staged {
+    stage_in(first, second, &[], |_| {}).await
+}
+
+/// [`stage`], with files the plan also names left in the repository before
+/// the run.
+async fn stage_in(
+    first: &'static str,
+    second: &'static str,
+    also: &[&str],
+    prepare: impl FnOnce(&Path),
+) -> Staged {
     let key = SigningKey::from_bytes(&[47u8; 32]);
     let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
     let (repo, root) = plain_repo(&[
@@ -181,10 +195,11 @@ async fn stage(first: &'static str, second: &'static str) -> Staged {
             "{\"commands\": [{\"id\": \"gate\", \"argv\": [\"sh\", \"check.sh\"]}]}",
         ),
     ]);
+    prepare(repo.path());
     let hold = tempfile::tempdir().unwrap();
     let gate = |n: &str| -> PathBuf { hold.path().join(n) };
     let (solve, r1, r2) = (gate("solve"), gate("review-1"), gate("review-2"));
-    let solver = solver_script(&solve);
+    let solver = solver_script(&solve, also);
     let (base, seen) = scripted_model_fn(std::sync::Arc::new(move |body, results| {
         let text = serde_json::to_string(&body["messages"]).unwrap_or_default();
         if body["model"] == "gpt-5" && text.contains("[REVIEW BRIEF]") {
@@ -591,4 +606,78 @@ async fn a_returned_runs_trace_does_not_take_the_next_runs_result() {
     };
     assert_eq!(of(false).outcome, "FAILED", "the blocked run");
     assert_eq!(of(true).outcome, "VERIFIED", "the run that passed");
+}
+
+/// QUAL-PX-145 (negative clause): the reviewer is given the candidate's
+/// files, never the content of a file outside the repository that a link
+/// among them points at.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_reviewer_is_never_given_a_file_the_candidate_only_links_to() {
+    const SECRET: &str = "OUTSIDE-THE-REPOSITORY-93b1";
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("keep.txt"), format!("{SECRET}\n")).unwrap();
+    std::fs::write(outside.path().join("owned.txt"), "not the candidate's\n").unwrap();
+    let at = outside.path().to_path_buf();
+    let names = ["linked.txt", "plain.txt", "was-a-link.txt"];
+    let s = stage_in("PASS", "PASS", &names, move |repo| {
+        // At the base a link out of the repository; the candidate makes it a
+        // file of its own, which the copy must not write through the link.
+        let was = repo.join("was-a-link.txt");
+        std::os::unix::fs::symlink(at.join("owned.txt"), &was).unwrap();
+        for args in [
+            &["add", "-A"][..],
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@e",
+                "commit",
+                "-q",
+                "-m",
+                "link",
+            ],
+        ] {
+            let git = std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(args)
+                .status();
+            assert!(git.unwrap().success());
+        }
+        std::fs::remove_file(&was).unwrap();
+        std::fs::write(&was, "THE-CANDIDATES-OWN\n").unwrap();
+        std::os::unix::fs::symlink(at.join("keep.txt"), repo.join("linked.txt")).unwrap();
+        std::fs::write(repo.join("plain.txt"), "IN-THE-REPOSITORY\n").unwrap();
+    })
+    .await;
+    s.release("review-1");
+    decided(&s, 1).await;
+    let briefs: Vec<String> = s
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|b| b["messages"].to_string())
+        .filter(|t| t.contains("[REVIEW BRIEF]"))
+        .collect();
+    assert!(!briefs.is_empty());
+    assert!(
+        briefs[0].contains("IN-THE-REPOSITORY"),
+        "the control: an untracked file is in the brief: {}",
+        briefs[0]
+    );
+    assert_eq!(
+        std::fs::read_to_string(outside.path().join("owned.txt")).unwrap(),
+        "not the candidate's\n",
+        "preparing the review wrote outside the repository"
+    );
+    assert!(briefs[0].contains("THE-CANDIDATES-OWN"), "{}", briefs[0]);
+    assert!(
+        briefs[0].contains("linked.txt (a link to"),
+        "the reviewer is told of the link: {}",
+        briefs[0]
+    );
+    for b in &briefs {
+        assert!(!b.contains(SECRET), "{b}");
+    }
 }

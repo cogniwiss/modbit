@@ -8,7 +8,7 @@
 //! total) and return byte spans with line/column so callers can build typed
 //! CodeReferences at the revision the hit was found.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use regex::RegexBuilder;
@@ -37,6 +37,53 @@ const SKIPPED_DIRS: &[&str] = &[
     ".cache",
     "vendor",
 ];
+
+/// Which listed paths really are files of the root: a name Git lists can be a
+/// link, or sit under a directory that became one, and lead outside (or into a
+/// skipped directory) without its spelling saying so. Directories are resolved
+/// once each; only a name that is itself a link is resolved on its own.
+struct Containment {
+    root: Option<PathBuf>,
+    dirs: HashMap<String, bool>,
+}
+
+impl Containment {
+    fn of(root: &Path) -> Self {
+        Self {
+            root: root.canonicalize().ok(),
+            dirs: HashMap::new(),
+        }
+    }
+
+    /// Whether `abs`, fully resolved, stays in the root and out of what is
+    /// never indexed.
+    fn resolves_inside(&self, abs: &Path) -> bool {
+        let (Some(root), Ok(real)) = (&self.root, abs.canonicalize()) else {
+            return false;
+        };
+        real.strip_prefix(root)
+            .is_ok_and(|r| !is_skipped(&r.to_string_lossy().replace('\\', "/")))
+    }
+
+    fn allows(&mut self, root: &Path, rel: &str) -> bool {
+        let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+        let dir_ok = match self.dirs.get(dir) {
+            Some(ok) => *ok,
+            None => {
+                let ok = self.resolves_inside(&root.join(dir));
+                self.dirs.insert(dir.to_owned(), ok);
+                ok
+            }
+        };
+        let abs = root.join(rel);
+        dir_ok
+            && match std::fs::symlink_metadata(&abs) {
+                Ok(m) if m.file_type().is_symlink() => self.resolves_inside(&abs),
+                Ok(_) => true,
+                Err(_) => false,
+            }
+    }
+}
 
 /// Index errors.
 #[derive(Debug, thiserror::Error)]
@@ -203,8 +250,11 @@ impl RepositoryIndex {
             files: BTreeMap::new(),
             trigrams: TrigramIndex::new(),
         };
+        let mut inside = Containment::of(root);
         for rel in list_files(root)? {
-            idx.index_file_with(&rel, revision, cached);
+            if inside.allows(root, &rel) {
+                idx.index_file_with(&rel, revision, cached);
+            }
         }
         Ok(idx)
     }
@@ -222,7 +272,9 @@ impl RepositoryIndex {
     /// from. This is the revision-diff refresh an external edit takes: no
     /// recorded change set is needed, and nothing unchanged is parsed again.
     pub fn resync(&mut self, revision: u64) -> Result<Vec<String>, IndexError> {
-        let now = list_files(&self.root)?;
+        let mut inside = Containment::of(&self.root);
+        let mut now = list_files(&self.root)?;
+        now.retain(|rel| inside.allows(&self.root, rel));
         let mut changed: Vec<String> = Vec::new();
         let present: std::collections::BTreeSet<&String> = now.iter().collect();
         for gone in self.files.keys().filter(|p| !present.contains(p)) {
@@ -500,7 +552,22 @@ impl RepositoryIndex {
     }
 
     fn index_file(&mut self, rel: &str, revision: u64) {
-        self.index_file_with(rel, revision, None);
+        if Containment::of(&self.root).allows(&self.root, rel) {
+            self.index_file_with(rel, revision, None);
+        } else {
+            self.files.remove(rel);
+            self.trigrams.remove(rel);
+        }
+    }
+
+    /// The bytes of a workspace file as it is on disk now, or `None` when it
+    /// is gone, unreadable, or no longer a file of this root.
+    #[must_use]
+    pub fn read_now(&self, rel: &str) -> Option<Vec<u8>> {
+        Containment::of(&self.root)
+            .allows(&self.root, rel)
+            .then(|| std::fs::read(self.root.join(rel)).ok())
+            .flatten()
     }
 
     fn index_file_with(&mut self, rel: &str, revision: u64, cached: Option<&TrigramIndex>) {

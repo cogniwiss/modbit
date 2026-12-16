@@ -9,6 +9,8 @@
 
 mod px_common;
 
+use modbit_protocol::v1::TrustRepository;
+use prost::Message;
 use px_common::*;
 use serde_json::{Value, json};
 
@@ -155,4 +157,120 @@ async fn qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_direc
     );
     assert!(first.contains("src/linked/notes.txt:2:1"), "{first}");
     assert_not_sent(&seen, &events);
+}
+
+/// The workspace index and what is read through it: a tracked name that is a
+/// link out of the workspace, and a tracked directory later replaced by one.
+/// Neither reaches the model by a search, a retrieval or a pack, while a link
+/// to a file of the workspace is still found.
+#[tokio::test]
+async fn qual_px_145_search_and_retrieval_never_return_a_file_outside_the_workspace() {
+    let out = outside();
+    let (repo, root) = plain_repo(&[
+        ("a.txt", &format!("{INSIDE} alpha\n")),
+        ("docs/notes.txt", "first\nnothing to see\nthird\n"),
+    ]);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            out.path().join("shared.md"),
+            repo.path().join("linked-file.md"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink("a.txt", repo.path().join("alias.txt")).unwrap();
+    }
+    // Git still lists `docs/notes.txt`; the path now leads outside.
+    std::fs::remove_dir_all(repo.path().join("docs")).unwrap();
+    link_dir(out.path(), &repo.path().join("docs"));
+
+    // The query does not carry the value itself, or every request would.
+    let half = "OUTSIDE-THE-WORK";
+    let (base, seen) = scripted_model_fn(std::sync::Arc::new(move |_, results| match results {
+        0 => calls("search.exact", json!({"query": half})),
+        1 => calls("search.regex", json!({"query": "WORKSPACE-[0-9a-f]+"})),
+        2 => calls("search.lexical", json!({"query": half})),
+        3 => calls("search.retrieve", json!({"query": half})),
+        4 => calls("context.pack", json!({"query": half})),
+        _ => json!({"text": "done"}),
+    }))
+    .await;
+    let data = tempfile::tempdir().unwrap();
+    let core = spawn(data.path(), &base);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x31).await;
+    let t = create_task(&mut c, &session, g, &root, 0x32, "local_trusted", "x").await;
+    start_task(&mut c, &t, g, 0x33, "gpt-5-mini").await;
+    wait_task(&mut c, &t, 120).await;
+    let events = replay(&core, &session).await;
+    let last = seen.lock().unwrap().last().cloned().unwrap();
+    let results: Vec<&str> = last["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["role"] == "tool")
+        .filter_map(|m| m["content"].as_str())
+        .collect();
+    assert_eq!(results.len(), 5, "{results:#?}");
+    // The control: the regex did find what is in the workspace.
+    assert!(results[1].contains("a.txt") && results[1].contains(INSIDE));
+    #[cfg(unix)]
+    assert!(
+        results[1].contains("alias.txt"),
+        "a link inside is still read"
+    );
+    assert_not_sent(&seen, &events);
+}
+
+/// The repository's own rules: a rule file that is a link out of the
+/// repository is not put in front of the model, and one whose directory is a
+/// link is not either; a rule file of the repository is.
+#[tokio::test]
+async fn qual_px_145_a_repository_rule_that_links_out_of_the_repository_is_not_loaded() {
+    for whole_directory in [true, false] {
+        if !whole_directory && cfg!(windows) {
+            continue; // a file link needs a privilege there
+        }
+        let out = outside();
+        let (repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+        let rules = repo.path().join(".modbit/rules");
+        if whole_directory {
+            link_dir(out.path(), &rules);
+        } else {
+            std::fs::create_dir_all(&rules).unwrap();
+            std::fs::write(rules.join("own.md"), format!("{INSIDE}\n")).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(out.path().join("shared.md"), rules.join("shared.md"))
+                .unwrap();
+        }
+        let (base, seen) = scripted_model(vec![json!({"text": "done"})], vec![]).await;
+        let data = tempfile::tempdir().unwrap();
+        let core = spawn(data.path(), &base);
+        let mut c = core.client().await;
+        let (session, g) = session_with_lease(&mut c, 0x41).await;
+        c.command(envelope_fenced(
+            rand_id(),
+            "TrustRepository",
+            TrustRepository {
+                session_id: Some(session.clone()),
+                workspace_root: root.clone(),
+                scope: "repository".into(),
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+        let t = create_task(&mut c, &session, g, &root, 0x42, "local_trusted", "x").await;
+        start_task(&mut c, &t, g, 0x43, "gpt-5-mini").await;
+        wait_task(&mut c, &t, 120).await;
+        let events = replay(&core, &session).await;
+        assert!(!seen.lock().unwrap().is_empty());
+        if !whole_directory {
+            assert!(
+                seen.lock().unwrap()[0].to_string().contains(INSIDE),
+                "the control: the repository's rules are loaded"
+            );
+        }
+        assert_not_sent(&seen, &events);
+    }
 }

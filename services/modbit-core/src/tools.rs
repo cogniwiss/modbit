@@ -4058,14 +4058,14 @@ impl IndexPort {
                         .texts_with_hash()
                         .find(|(path, _, _, _)| *path == p)
                         .map(|(_, t, _, h)| (t.to_owned(), h.to_owned()));
-                    match std::fs::read(idx.root().join(p)) {
-                        Ok(bytes) => {
+                    match idx.read_now(p) {
+                        Some(bytes) => {
                             let text = String::from_utf8(bytes).ok()?;
                             let hash = hex::encode(sha2::Sha256::digest(text.as_bytes()));
                             let rehydrated = indexed.as_ref().is_some_and(|(_, h)| *h != hash);
                             Some((text, hash, rehydrated))
                         }
-                        Err(_) => indexed.map(|(t, h)| (t, h, false)),
+                        None => indexed.map(|(t, h)| (t, h, false)),
                     }
                 };
                 let signatures_of = |p: &str| -> Vec<String> {

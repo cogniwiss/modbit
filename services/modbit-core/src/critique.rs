@@ -524,6 +524,9 @@ async fn materialize_and_brief(
         .ok_or_else(|| "no workspace".to_owned())?;
     let repo = modbit_git::Repo::open(std::path::Path::new(&root)).map_err(|e| e.to_string())?;
     let scratch = std::path::Path::new(&env.worktree);
+    let is_link = |p: &std::path::Path| {
+        std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+    };
     let mut changed: Vec<String> = Vec::new();
     for entry in repo.status().map_err(|e| e.to_string())? {
         let rel = entry.path.trim_end_matches('/').to_owned();
@@ -532,13 +535,24 @@ async fn materialize_and_brief(
         }
         let src = std::path::Path::new(&root).join(&rel);
         let dst = scratch.join(&rel);
-        if src.is_file() {
+        // Only a file of the candidate's own tree is copied. What a link
+        // points at is not the candidate's and may not even be in the
+        // repository, so the reviewer is told of the link instead.
+        let recorded = crate::verify::recorded(std::path::Path::new(&root), &rel);
+        if let crate::verify::Recorded::Link(target) = &recorded {
+            let _ = std::fs::remove_file(&dst);
+            changed.push(format!("{rel} (a link to `{target}`, not followed)"));
+        } else if recorded == crate::verify::Recorded::File {
             if let Some(parent) = dst.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
+            // A link at the base is replaced, not written through.
+            if is_link(&dst) {
+                std::fs::remove_file(&dst).map_err(|e| format!("{rel}: {e}"))?;
+            }
             std::fs::copy(&src, &dst).map_err(|e| format!("{rel}: {e}"))?;
             changed.push(rel);
-        } else if !src.exists() && dst.exists() {
+        } else if is_link(&dst) || dst.is_file() {
             let _ = std::fs::remove_file(&dst);
             changed.push(format!("{rel} (deleted)"));
         }
