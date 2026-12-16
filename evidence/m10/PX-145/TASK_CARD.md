@@ -29,3 +29,7 @@ Mutations: mutation-check.txt (automatic verification off fails all three Core t
 - Other models, larger repositories; a cost cap on the live run (an unpriced binding is stopped as unmetered).
 
 Status ceiling claimed: E2E_PROVEN. COMPLETE needs a hosted run of this commit green on the three platforms; whether the owner reviews the live evidence first is the owner's call (the row does not ask for it).
+
+## Windows, 2026-12-17
+
+Hosted run 49907871780 (head 18a03c94) passed 1,964 Rust tests on Windows and failed three, all of this row: `a_snippet_is_quoted_only_from_a_regular_file_inside_the_workspace`, `qual_px_145_a_notice_never_quotes_a_file_reached_through_a_linked_directory` and `qual_px_145_a_repository_rule_that_links_out_of_the_repository_is_not_loaded`. They stopped while making their junction: `mklink` read the `/` in its path as a switch. The helper now gives it backslashes. What they assert about a junction had therefore not run there, except in the search test and the index test, whose link has no `/` in its path and which passed. The next run is the first to show it.

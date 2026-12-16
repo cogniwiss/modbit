@@ -25,8 +25,8 @@ fn link_dir(target: &std::path::Path, at: &std::path::Path) {
     {
         let out = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
-            .arg(at)
-            .arg(target)
+            // `mklink` reads a `/` in a path as a switch.
+            .args([at, target].map(|p| p.to_string_lossy().replace('/', "\\")))
             .output()
             .unwrap();
         assert!(out.status.success(), "mklink: {out:?}");

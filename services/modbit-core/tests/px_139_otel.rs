@@ -866,7 +866,7 @@ async fn qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accou
     assert!(!reqs.is_empty());
     for r in &reqs {
         let body = &r.body;
-        for secret in [
+        for (n, planted) in [
             GOAL_SECRET,
             FILE_SECRET,
             TOOL_NAME_SECRET,
@@ -877,10 +877,13 @@ async fn qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accou
             "integration of the fixture",
             HEADER_SECRET,
             "sk-planted-provider-key",
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             assert!(
-                !body.contains(secret),
-                "{secret} left the Core in {}",
+                !body.contains(planted),
+                "planted value {n} left the Core in {}",
                 r.path
             );
         }
