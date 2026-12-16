@@ -82,12 +82,16 @@ struct KeyValue {
 }
 /// `AnyValue`'s oneof: exactly one of these.
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 enum AnyValue {
-    StringValue(String),
-    IntValue(String),
-    DoubleValue(f64),
-    BoolValue(bool),
+    #[serde(rename = "stringValue")]
+    Str(String),
+    #[serde(rename = "intValue")]
+    Int(String),
+    #[serde(rename = "doubleValue")]
+    Double(f64),
+    #[serde(rename = "boolValue")]
+    Bool(bool),
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -158,11 +162,11 @@ fn check_attrs(attrs: &[KeyValue]) -> Result<(), String> {
             return Err("an attribute has no key".into());
         }
         match &a.value {
-            AnyValue::IntValue(i) => {
+            AnyValue::Int(i) => {
                 i.parse::<i64>()
                     .map_err(|e| format!("int64 `{i}` of {}: {e}", a.key))?;
             }
-            AnyValue::DoubleValue(d) if !d.is_finite() => {
+            AnyValue::Double(d) if !d.is_finite() => {
                 return Err(format!("{} is not finite", a.key));
             }
             _ => {}

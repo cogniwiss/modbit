@@ -1,0 +1,45 @@
+PX-139 local gates, 2026-12-16, macOS arm64, branch feat/px-139-otel-export.
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings   (second run; the first failed on a lint in the
+        new test-support file, since fixed)
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  architecture-lint (dependencies, spawns, credentials)
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy
+exit 101 cargo test --locked -p modbit-core --no-fail-fast : one failure, below. With the two crates above:
+        880 passed, 1 failed, 30 ignored.
+
+The failure: worktrees_px::qual_px_119_an_external_sigkill_while_git_holds_a_conflicted_merge_resumes_it_whole. The test
+waits for conflict markers in the working file and then asserts MERGE_HEAD at once; under load Git has not written
+MERGE_HEAD yet. It is on main as well. One test binary, the Core binary swapped in alternation (five full pairs; the
+run was stopped there), other sessions loading the machine:
+1 main load=10.02 8.77 9.23 test result: ok. 42 passed; 0 failed; 0 ignored; 0 
+1 branch load=8.69 8.73 9.19 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+2 main load=8.94 8.81 9.18 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+2 branch load=11.50 9.99 9.62 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_066_an_external_sigkill_while_the_apply_is_writ
+3 main load=7.68 9.27 9.38 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+3 branch load=18.46 12.62 10.68 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+4 main load=12.34 11.33 10.43 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+4 branch load=7.24 9.44 9.79 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+5 main load=13.04 10.55 10.15 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+5 branch load=20.45 12.53 10.88 test result: ok. 42 passed; 0 failed; 0 ignored; 0 
+Branch run 2 failed elsewhere: the test's own tree walk (worktrees_px.rs:65) read a file that had just vanished.
+Before that, whole-file runs in two separate blocks: branch failed 5 of 6, main 1 of 6.
+Alone, the px_119 test passed 5 of 5 on the branch. Nothing was changed in worktrees_px.rs.
+
+Final run of px_139_otel.rs:
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost ... ok
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... ok
+test qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_span ... ok
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... ok
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... ok
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... ok
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 49.67s

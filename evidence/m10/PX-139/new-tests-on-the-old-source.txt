@@ -1,0 +1,59 @@
+The new tests of px_139_otel.rs run against the unmodified source of origin/main b8240349 (2026-12-16): 7 fail.
+
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... FAILED
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... FAILED
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... FAILED
+test qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost ... FAILED
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... FAILED
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... FAILED
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... FAILED
+
+failures:
+
+---- qual_px_139_a_cancelled_parent_leaves_no_orphan_spans stdout ----
+--
+thread 'qual_px_139_a_cancelled_parent_leaves_no_orphan_spans' (567281) panicked at services/modbit-core/tests/px_139_otel.rs:1431:5:
+the interrupted request left no span
+
+---- qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs stdout ----
+--
+thread 'qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs' (567283) panicked at services/modbit-core/tests/px_139_otel.rs:747:5:
+assertion `left == right` failed
+  left: ["modbit.tokens has no start time", "modbit.tokens has no start time", "modbit.tokens has no start time", "modbit.tokens has no start time", "modbit.tokens has no start time"]
+ right: []
+
+--
+thread 'qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric' (573322) panicked at services/modbit-core/tests/px_139_otel.rs:369:5:
+timed out waiting for the request's cost, once
+
+---- qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost stdout ----
+
+thread 'qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost' (584629) panicked at services/modbit-core/tests/px_139_otel.rs:1280:5:
+assertion `left == right` failed: TelemetryExportView { enabled: true, endpoint: "http://127.0.0.1:56110", disabled_reason: "", spans_queued: 6, spans_sent: 6, spans_dropped_overflow: 0, spans_lost: 0, requests_ok: 1, requests_failed: 0, metric_exports_ok: 0, metric_exports_failed: 3, queue_depth: 0, last_error: "collector answered HTTP 400", last_success_ms: 1797408939902, last_attempt_ms: 1797408939902 }
+  left: 0
+ right: 2
+
+--
+thread 'qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing' (576576) panicked at services/modbit-core/tests/px_139_otel.rs:369:5:
+timed out waiting for the run at the organization's collector
+
+---- qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again stdout ----
+
+thread 'qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again' (586820) panicked at services/modbit-core/tests/px_139_otel.rs:1079:9:
+`indexes` was never OK: None
+
+---- qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart stdout ----
+
+thread 'qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart' (585905) panicked at services/modbit-core/tests/px_139_otel.rs:369:5:
+timed out waiting for the undelivered run after the restart
+
+
+failures:
+--
+test result: FAILED. 3 passed; 7 failed; 1 ignored; 0 measured; 0 filtered out; finished in 73.32s
+
+error: test failed, to rerun pass `-p modbit-core --test px_139_otel`
