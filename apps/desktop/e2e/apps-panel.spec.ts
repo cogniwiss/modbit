@@ -415,11 +415,17 @@ test("the apps are keyboard reachable: panes by their toggles, Shift+Escape leav
   await expect(page.getByTestId("pane-evidence")).toHaveCount(0);
   await expect(page.getByTestId("pane-toggle-terminal")).toHaveAttribute("aria-pressed", "true");
   await pickTerminal(handles[0]!);
-  await screen().click();
+  // The selected ID appears before xterm mounts. Wait for the echo terminal's
+  // replay and click its rendered screen so the keys reach its input.
+  await expect(screen()).toContainText("got:hello-pty");
+  await screen().locator(".xterm-screen").click();
+  const input = screen().getByRole("textbox");
+  await expect(input).toBeFocused();
   // Escape belongs to the process; the app's own "back" handler must not take it.
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("region-apps")).toBeVisible();
   await expect(terminalView()).toBeVisible();
+  await expect(input).toBeFocused();
   await page.keyboard.press("Shift+Escape");
   await expect(page.getByTestId("terminal-leave")).toBeFocused();
 });

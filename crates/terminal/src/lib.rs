@@ -9,7 +9,9 @@
 #![forbid(unsafe_code)]
 
 use modbit_protocol::client::{BoxedStream, connect_raw};
-use modbit_protocol::framing::{FrameError, read_message, write_message};
+use modbit_protocol::framing::{
+    FrameError, MessageReader, MessageWriter, read_message, write_message,
+};
 use modbit_protocol::local::Endpoint;
 use modbit_protocol::v1::exec_frame::Body;
 use modbit_protocol::v1::{Auth, ClientHello, ClientKind, ExecFrame, ExecRequest, Hello};
@@ -167,7 +169,10 @@ fn event_of(frame: ExecFrame) -> Option<Result<Event>> {
 
 /// An authenticated connection to `modbit-execd`.
 pub struct ExecClient {
-    stream: BoxedStream,
+    /// The connection, read through a buffer so that `next` is cancel-safe.
+    stream: MessageReader<BoxedStream>,
+    /// What a dropped send left, finished before the next frame goes out.
+    out: MessageWriter,
     /// Who this connection speaks for (FIX-20): empty = the host (the Core
     /// itself, or the user's own terminal lease); `task:<id>` = a task, which
     /// the broker lets reach only the sessions that task owns.
@@ -202,7 +207,8 @@ impl ExecClient {
             Some(ExecFrame {
                 body: Some(Body::HelloAck(a)),
             }) if a.compatible => Ok(Self {
-                stream,
+                stream: MessageReader::new(stream),
+                out: MessageWriter::new(),
                 principal: String::new(),
             }),
             Some(ExecFrame {
@@ -235,7 +241,9 @@ impl ExecClient {
     }
 
     async fn send(&mut self, body: Body) -> Result<()> {
-        write_message(&mut self.stream, &ExecFrame { body: Some(body) }).await?;
+        self.out
+            .send(self.stream.get_mut(), &ExecFrame { body: Some(body) })
+            .await?;
         Ok(())
     }
 
@@ -339,10 +347,12 @@ impl ExecClient {
             .await
     }
 
-    /// Next event; `None` when the broker closes.
+    /// Next event; `None` when the broker closes. Cancel-safe: a wait for
+    /// it under a timeout may give up and the next call returns the event
+    /// that was arriving.
     pub async fn next(&mut self) -> Result<Option<Event>> {
         loop {
-            let Some(frame) = read_message::<_, ExecFrame>(&mut self.stream).await? else {
+            let Some(frame) = self.stream.read::<ExecFrame>().await? else {
                 return Ok(None);
             };
             if let Some(event) = event_of(frame) {
@@ -353,15 +363,19 @@ impl ExecClient {
 
     /// Split the connection into an independent reader and writer (PX-043):
     /// a relay that reads the broker's frames while it sends acknowledgements
-    /// cannot share one `&mut` stream, and cancelling a half-read frame in a
-    /// `select!` would corrupt it. The reader is the only reader.
+    /// cannot share one `&mut` stream. The reader keeps the bytes this
+    /// client had received and not yet returned, and is the only reader.
     #[must_use]
     pub fn into_split(self) -> (ExecReader, ExecWriter) {
-        let (r, w) = tokio::io::split(self.stream);
+        let (stream, buffered) = self.stream.into_parts();
+        let (r, w) = tokio::io::split(stream);
         (
-            ExecReader { stream: r },
+            ExecReader {
+                stream: MessageReader::from_parts(r, buffered),
+            },
             ExecWriter {
                 stream: w,
+                out: self.out,
                 principal: self.principal,
             },
         )
@@ -370,7 +384,7 @@ impl ExecClient {
 
 /// The read half of a split [`ExecClient`].
 pub struct ExecReader {
-    stream: tokio::io::ReadHalf<BoxedStream>,
+    stream: MessageReader<tokio::io::ReadHalf<BoxedStream>>,
 }
 
 impl std::fmt::Debug for ExecReader {
@@ -380,11 +394,11 @@ impl std::fmt::Debug for ExecReader {
 }
 
 impl ExecReader {
-    /// Next event; `None` when the broker closes. Not cancel-safe: run it
-    /// to completion in a task of its own that forwards to a channel.
+    /// Next event; `None` when the broker closes. Cancel-safe, like
+    /// [`ExecClient::next`].
     pub async fn next(&mut self) -> Result<Option<Event>> {
         loop {
-            let Some(frame) = read_message::<_, ExecFrame>(&mut self.stream).await? else {
+            let Some(frame) = self.stream.read::<ExecFrame>().await? else {
                 return Ok(None);
             };
             if let Some(event) = event_of(frame) {
@@ -397,6 +411,7 @@ impl ExecReader {
 /// The write half of a split [`ExecClient`].
 pub struct ExecWriter {
     stream: tokio::io::WriteHalf<BoxedStream>,
+    out: MessageWriter,
     principal: String,
 }
 
@@ -408,7 +423,9 @@ impl std::fmt::Debug for ExecWriter {
 
 impl ExecWriter {
     async fn send(&mut self, body: Body) -> Result<()> {
-        write_message(&mut self.stream, &ExecFrame { body: Some(body) }).await?;
+        self.out
+            .send(&mut self.stream, &ExecFrame { body: Some(body) })
+            .await?;
         Ok(())
     }
 

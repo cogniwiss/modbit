@@ -51,6 +51,164 @@ pub async fn read_message<R: AsyncRead + Unpin, M: Message + Default>(
     Ok(Some(M::decode(buf.as_slice())?))
 }
 
+/// A reader of length-prefixed protobuf messages that is cancel-safe: a
+/// caller may drop [`MessageReader::read`] at any await (under a timeout or
+/// in a `select!`) and the next call returns the same message, because the
+/// bytes already received stay in this reader's buffer. [`read_message`]
+/// keeps them in its own future, so dropping it after the length arrived and
+/// before the body did loses the length, and the next read takes the body
+/// for a length (a Windows named pipe hands the reader the four length bytes
+/// on their own when the writer wrote them on their own).
+pub struct MessageReader<R> {
+    inner: R,
+    buf: Vec<u8>,
+}
+
+impl<R> std::fmt::Debug for MessageReader<R> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MessageReader")
+            .field("buffered", &self.buf.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: AsyncRead + Unpin> MessageReader<R> {
+    /// Read messages from `inner`, which must not have been read past a
+    /// message boundary.
+    pub fn new(inner: R) -> Self {
+        Self::from_parts(inner, Vec::new())
+    }
+
+    /// Resume reading from `inner` with `buffered`, the bytes a previous
+    /// reader had received and not yet returned ([`Self::into_parts`]).
+    pub fn from_parts(inner: R, buffered: Vec<u8>) -> Self {
+        Self {
+            inner,
+            buf: buffered,
+        }
+    }
+
+    /// The underlying stream and the bytes received but not yet returned.
+    pub fn into_parts(self) -> (R, Vec<u8>) {
+        (self.inner, self.buf)
+    }
+
+    /// The underlying stream, for writing to a duplex one. Reading from it
+    /// directly would bypass the buffer.
+    pub fn get_mut(&mut self) -> &mut R {
+        &mut self.inner
+    }
+
+    /// The next message; `Ok(None)` on a clean EOF before a whole length.
+    /// Cancel-safe: the only await is a read whose bytes land in the buffer.
+    pub async fn read<M: Message + Default>(&mut self) -> Result<Option<M>, FrameError> {
+        loop {
+            let mut need = 4usize;
+            if let Some(len) = self.buf.first_chunk::<4>() {
+                let declared = u32::from_be_bytes(*len) as usize;
+                if declared > MAX_FRAME_BYTES {
+                    return Err(FrameError::TooLarge {
+                        declared,
+                        max: MAX_FRAME_BYTES,
+                    });
+                }
+                need = 4 + declared;
+                if self.buf.len() >= need {
+                    let decoded = M::decode(&self.buf[4..need]);
+                    self.buf.drain(..need);
+                    if self.buf.is_empty() && self.buf.capacity() > READ_CHUNK {
+                        self.buf = Vec::new();
+                    }
+                    return Ok(Some(decoded?));
+                }
+            }
+            self.buf.reserve((need - self.buf.len()).max(READ_CHUNK));
+            if self.inner.read_buf(&mut self.buf).await? == 0 {
+                if self.buf.len() < 4 {
+                    return Ok(None);
+                }
+                return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+            }
+        }
+    }
+}
+
+/// The sending side's counterpart of [`MessageReader`]: a writer of
+/// length-prefixed protobuf messages whose send is cancel-safe for the
+/// stream. [`write_message`] writes a message with several writes, so a
+/// caller that drops it part way (under a timeout, on a peer that is not
+/// reading) leaves part of a message on the stream, and the peer reads the
+/// next message's bytes as the rest of it. This writer keeps the encoded
+/// message and how much of it went out; a send dropped part way is finished
+/// by the next [`MessageWriter::send`] (or [`MessageWriter::finish`]) before
+/// anything else is written. A dropped send's message is therefore delivered
+/// late rather than lost or cut, since its first bytes may already be out.
+/// It holds no stream, so one value serves either half of a split
+/// connection or the whole of a duplex one.
+#[derive(Debug, Default)]
+pub struct MessageWriter {
+    pending: Vec<u8>,
+    written: usize,
+}
+
+impl MessageWriter {
+    /// A writer with nothing pending.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Write `msg` whole to `w`, after whatever a dropped send left.
+    pub async fn send<W: AsyncWrite + Unpin, M: Message>(
+        &mut self,
+        w: &mut W,
+        msg: &M,
+    ) -> Result<(), FrameError> {
+        self.finish(w).await?;
+        let len = msg.encoded_len();
+        if len > MAX_FRAME_BYTES {
+            return Err(FrameError::TooLarge {
+                declared: len,
+                max: MAX_FRAME_BYTES,
+            });
+        }
+        let prefix = u32::try_from(len).expect("bounded above");
+        self.pending.clear();
+        self.pending.reserve(4 + len);
+        self.pending.extend_from_slice(&prefix.to_be_bytes());
+        msg.encode(&mut self.pending)
+            .expect("the buffer was reserved for the encoded length");
+        self.written = 0;
+        self.finish(w).await
+    }
+
+    /// Write out what a dropped send left, then flush. Cancel-safe: the
+    /// only awaits are a single write, whose count is recorded as soon as
+    /// it completes, and a flush.
+    pub async fn finish<W: AsyncWrite + Unpin>(&mut self, w: &mut W) -> Result<(), FrameError> {
+        while self.written < self.pending.len() {
+            let n = w.write(&self.pending[self.written..]).await?;
+            if n == 0 {
+                return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+            }
+            self.written += n;
+        }
+        if !self.pending.is_empty() {
+            w.flush().await?;
+            if self.pending.capacity() > READ_CHUNK {
+                self.pending = Vec::new();
+            } else {
+                self.pending.clear();
+            }
+            self.written = 0;
+        }
+        Ok(())
+    }
+}
+
+/// How much a [`MessageReader`] asks the stream for at least.
+const READ_CHUNK: usize = 16 * 1024;
+
 /// Hard ceiling for one frame.
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -159,5 +317,109 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, FrameError::EmptyBody), "{err}");
+    }
+
+    /// A reader dropped mid-message keeps what it had: the next read returns
+    /// the message whole, whatever the boundaries the bytes arrived in.
+    #[tokio::test]
+    async fn a_message_reader_survives_being_dropped_mid_message() {
+        let frame = SurfaceFrame {
+            body: Some(Body::Error(ProtocolError {
+                code: "X".into(),
+                message: "y".repeat(100),
+            })),
+        };
+        let mut wire = Vec::new();
+        write_frame(&mut wire, &frame).await.unwrap();
+        write_frame(&mut wire, &frame).await.unwrap();
+        let one = wire.len() / 2;
+        // Cut inside the first message's length, at its end, inside its
+        // body; and inside the second message's length and body.
+        for split in [1, 3, 4, 5, 50, one - 1, one + 2, one + 4, one + 50] {
+            let (mut tx, rx) = tokio::io::duplex(1 << 16);
+            let mut r = MessageReader::new(rx);
+            tx.write_all(&wire[..split]).await.unwrap();
+            if split > one {
+                assert_eq!(
+                    r.read().await.unwrap(),
+                    Some(frame.clone()),
+                    "split {split}"
+                );
+            }
+            let early = tokio::time::timeout(
+                std::time::Duration::from_millis(20),
+                r.read::<SurfaceFrame>(),
+            )
+            .await;
+            assert!(early.is_err(), "split {split}: {early:?}");
+            tx.write_all(&wire[split..]).await.unwrap();
+            drop(tx);
+            if split < one {
+                assert_eq!(
+                    r.read().await.unwrap(),
+                    Some(frame.clone()),
+                    "split {split}"
+                );
+            }
+            assert_eq!(
+                r.read().await.unwrap(),
+                Some(frame.clone()),
+                "split {split}"
+            );
+            assert_eq!(
+                r.read::<SurfaceFrame>().await.unwrap(),
+                None,
+                "split {split}"
+            );
+        }
+
+        let mut huge = ((MAX_FRAME_BYTES + 1) as u32).to_be_bytes().to_vec();
+        huge.extend_from_slice(&[0; 8]);
+        let err = MessageReader::new(std::io::Cursor::new(huge))
+            .read::<SurfaceFrame>()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, FrameError::TooLarge { .. }), "{err}");
+
+        let mut cut = Vec::new();
+        write_frame(&mut cut, &frame).await.unwrap();
+        cut.truncate(10);
+        let err = MessageReader::new(std::io::Cursor::new(cut))
+            .read::<SurfaceFrame>()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, FrameError::Io(_)), "{err}");
+    }
+
+    /// A send dropped part way is finished by the next one: the reader sees
+    /// both messages whole, in order.
+    #[tokio::test]
+    async fn a_message_writer_finishes_a_dropped_send_first() {
+        let big = SurfaceFrame {
+            body: Some(Body::Error(ProtocolError {
+                code: "BIG".into(),
+                message: "z".repeat(200_000),
+            })),
+        };
+        let small = SurfaceFrame {
+            body: Some(Body::Error(ProtocolError {
+                code: "S".into(),
+                message: "s".into(),
+            })),
+        };
+        let (mut tx, rx) = tokio::io::duplex(4096);
+        let mut w = MessageWriter::new();
+        let stalled =
+            tokio::time::timeout(std::time::Duration::from_millis(20), w.send(&mut tx, &big)).await;
+        assert!(stalled.is_err(), "{stalled:?}");
+        let reader = tokio::spawn(async move {
+            let mut r = MessageReader::new(rx);
+            let a = r.read::<SurfaceFrame>().await.unwrap();
+            let b = r.read::<SurfaceFrame>().await.unwrap();
+            (a, b)
+        });
+        w.send(&mut tx, &small).await.unwrap();
+        drop(tx);
+        assert_eq!(reader.await.unwrap(), (Some(big), Some(small)));
     }
 }
