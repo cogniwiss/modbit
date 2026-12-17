@@ -14,6 +14,7 @@
 //! changed. Every hit is bound to the index revision it was found at.
 
 pub mod bench;
+pub mod codeowners;
 pub mod graph;
 pub mod history;
 pub mod impact;

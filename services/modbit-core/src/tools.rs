@@ -3707,9 +3707,12 @@ fn scope_key(key: &str) -> ScopeKey {
             ScopeKey::Open
         }
         // The evidence graph and the knowledge map.
-        "facts" | "basis" | "value" | "commit" | "of" | "history" | "state" | "head" | "window"
-        | "commits_read" | "revision" | "owners" | "commits" | "changed_lines" | "sha"
-        | "author" | "date" | "subject" | "exports" | "claim" | "status" | "text" => ScopeKey::Open,
+        "code_owners" | "rule" | "pattern" | "uncertain" | "unsupported" | "unsupported_lines"
+        | "facts" | "basis" | "value" | "commit" | "of" | "history" | "state" | "head"
+        | "window" | "commits_read" | "revision" | "owners" | "commits" | "changed_lines"
+        | "sha" | "author" | "date" | "subject" | "exports" | "claim" | "status" | "text" => {
+            ScopeKey::Open
+        }
         // Recorded evidence, the pack and the ledger.
         "offset"
         | "event_type"
@@ -3918,6 +3921,57 @@ const STORE_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// ledger's other holders (a tool recording a read, a turn's prompt compile)
 /// hold it for milliseconds.
 const LEDGER_RECORD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What the CODEOWNERS file that applies to a workspace says of `path`, read
+/// from disk now (PX-224).
+fn code_owners_of(
+    idx: &modbit_retrieval::RepositoryIndex,
+    path: &str,
+) -> modbit_retrieval::codeowners::CodeOwnersAnswer {
+    use modbit_retrieval::codeowners::{
+        CodeOwners, CodeOwnersAnswer, CodeOwnersState, MAX_BYTES, PLACES,
+    };
+    let root = idx.root();
+    // The places are places of the repository. Without one, the workspace is
+    // taken for the whole.
+    let is_top = root.join(".git").exists();
+    if !is_top && root.ancestors().skip(1).any(|d| d.join(".git").exists()) {
+        return CodeOwnersAnswer::none(
+            CodeOwnersState::OutsideWorkspace,
+            "",
+            "the workspace lies below the top of its repository, and the file that applies to it is not read from outside the workspace",
+        );
+    }
+    for place in PLACES {
+        let Ok(meta) = std::fs::metadata(root.join(place)) else {
+            // A link to nowhere is a file that cannot be read; nothing there
+            // means the next place.
+            if std::fs::symlink_metadata(root.join(place)).is_ok() {
+                return CodeOwnersAnswer::none(
+                    CodeOwnersState::Unreadable,
+                    place,
+                    "the file could not be read",
+                );
+            }
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let unusable = |why: &str| CodeOwnersAnswer::none(CodeOwnersState::Unreadable, place, why);
+        if meta.len() > MAX_BYTES {
+            return unusable("the file is too large");
+        }
+        let Some(bytes) = idx.read_now(place) else {
+            return unusable("the file could not be read inside the workspace");
+        };
+        return match CodeOwners::parse(place, &bytes) {
+            Ok(parsed) => parsed.of(path),
+            Err(why) => unusable(&why),
+        };
+    }
+    CodeOwnersAnswer::default()
+}
 
 /// How long a search waits for the workspace's indexes. The searches of one
 /// turn run side by side and each holds them for milliseconds; refusing the
@@ -4595,6 +4649,7 @@ impl IndexPort {
                 if !attributed.is_empty() {
                     graph.set_evidence(attributed);
                 }
+                let owners_asked = matches!(relation.as_str(), "all" | "owners");
                 let view = graph.query(&modbit_retrieval::GraphQuery {
                     path,
                     relation,
@@ -4614,14 +4669,23 @@ impl IndexPort {
                         .read_now(p)
                         .map(|b| hex::encode(sha2::Sha256::digest(&b))),
                 };
-                let facts = modbit_retrieval::knowledge::history_claims(
+                let mut facts = modbit_retrieval::knowledge::history_claims(
                     &view.path,
                     graph.history(),
                     &view.owners,
                     &view.cochange,
                     &digest,
                 );
-                serde_json::json!({"graph": view, "facts": facts})
+                let mut out = serde_json::json!({"graph": view});
+                if owners_asked {
+                    let answer = code_owners_of(&idx, &view.path);
+                    facts.extend(modbit_retrieval::knowledge::assigned_claims(
+                        &view.path, &answer,
+                    ));
+                    out["code_owners"] = serde_json::json!(answer);
+                }
+                out["facts"] = serde_json::json!(facts);
+                out
             }
             "symbol_graph" => {
                 let args: serde_json::Value = serde_json::from_str(&req.query)

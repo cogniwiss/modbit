@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::codeowners::{CodeOwnersAnswer, OwnerRule};
 use crate::history::History;
 
 /// One source a claim was derived from.
@@ -42,6 +43,8 @@ pub enum ClaimKind {
     HistoryOwner,
     /// Which file changed together with it, by the history (PX-224).
     Cochange,
+    /// Whom the CODEOWNERS file assigns a file to (PX-224).
+    CodeOwner,
 }
 
 /// The commits a claim was counted in: which history, how much of it there
@@ -88,6 +91,9 @@ pub struct Claim {
     /// The commits it was counted in, for a claim from the history.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis: Option<CommitBasis>,
+    /// The line of the CODEOWNERS file that says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<OwnerRule>,
 }
 
 impl Claim {
@@ -108,6 +114,7 @@ impl Claim {
             path: String::new(),
             value: String::new(),
             basis: None,
+            rule: None,
         }
     }
 }
@@ -205,6 +212,42 @@ pub struct FileFacts<'a> {
     pub imports: Vec<String>,
     /// Test files that reach it.
     pub tests: Vec<String>,
+}
+
+/// Whom a CODEOWNERS file assigns `path` to, as claims that rest on that file
+/// alone: who changed the path is another kind of claim (PX-224).
+#[must_use]
+pub fn assigned_claims(path: &str, answer: &CodeOwnersAnswer) -> Vec<Claim> {
+    let Some(rule) = &answer.rule else {
+        return vec![];
+    };
+    let doubt = if rule.uncertain {
+        "; a later line was not understood and might decide otherwise"
+    } else {
+        ""
+    };
+    answer
+        .assigned
+        .iter()
+        .map(|owner| Claim {
+            path: path.to_owned(),
+            value: owner.clone(),
+            rule: Some(rule.clone()),
+            ..Claim::of_module(
+                &module_of(path),
+                ClaimKind::CodeOwner,
+                format!(
+                    "{} line {} (`{}`) assigns {path} to {owner}{doubt}",
+                    answer.path, rule.line, rule.pattern
+                ),
+                vec![ClaimSource {
+                    path: answer.path.clone(),
+                    content_hash: answer.content_hash.clone(),
+                }],
+                vec![],
+            )
+        })
+        .collect()
 }
 
 /// How far from a module a test may import it (the evidence graph's bound).

@@ -14299,6 +14299,8 @@ async fn px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_
             "import { runMain } from \"../a/main\";\nexport function useIt() { return runMain(); }\n",
         ),
         ("src/secret/gone.ts", "export const gone = 1;\n"),
+        // Who owns what is written in a file outside the scope.
+        (".github/CODEOWNERS", "/src/ @org/outside-owner\n"),
     ]);
     // A second commit touches a file of the scope and deletes one outside it:
     // only the history knows `src/secret/gone.ts` afterwards.
@@ -14387,7 +14389,12 @@ async fn px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_
     assert_eq!(results.len(), 12, "every call of the script: {results:#?}");
     let told: Vec<&String> = results
         .iter()
-        .filter(|t| t.contains("src/secret") || t.contains("SECRET-KEY-VALUE"))
+        .filter(|t| {
+            t.contains("src/secret")
+                || t.contains("SECRET-KEY-VALUE")
+                || t.contains("outside-owner")
+                || t.contains("CODEOWNERS")
+        })
         .collect();
     assert!(
         told.is_empty(),

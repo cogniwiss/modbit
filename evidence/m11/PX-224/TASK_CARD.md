@@ -52,3 +52,27 @@ Built, on the existing `Claim` and `ClaimSource`:
 Tests: the two above and `px_224_owners_and_cochange_name_their_digest_commit_and_window` (real Core, real Git), which also edits a file behind the Core's back and expects the new digest.
 
 Not done: a file that starts to import a module after the map was made does not mark the map's `dependents` claim stale; only files named by a claim are followed.
+
+## 3. CODEOWNERS
+
+New behaviour; its real-Core test first failed because the answer had no `code_owners`.
+
+Built: `crates/retrieval/src/codeowners.rs` (parser, matcher, answer), `knowledge::assigned_claims` (kind `code_owner`, on the existing `Claim`), and `code_owners_of` in `tools.rs`, which picks the file. `search.graph` with relation `all` or `owners` returns `code_owners` and the claims in `facts`. The file is read at each question and not stored, so an edit changes nothing but ownership and a restart has nothing to load. `docs/18` states the rules and the lines that are reported instead of guessed.
+
+Tests: `crates/retrieval/tests/codeowners.rs` (4) and `px_224_codeowners_answers_from_the_file_as_it_is_and_touches_no_other_fact` (real Core: digest, uncertainty, an edit from outside with every other fact equal, an unusable file, the second place, a restart, no file, a workspace below the top). The scoped-child test of section 0 now has a CODEOWNERS file outside the child's scope and is told nothing of it.
+
+The matching rules were written from GitHub's and Git's documented behaviour as known to the author; no hosted CODEOWNERS evaluation was compared with them.
+
+## Not built
+
+- Packages, build systems, schemas, and the Context Pack entry of the repository model: left for a later part of the row, as assigned.
+- Tests as facts checked against a real test run, and authors joined by mailmap or address: an owner from the history is the author name Git prints.
+- Qualification on real repositories, the row's benchmark, and any hosted or live-provider run.
+
+So the row is not complete and its graph status was not moved.
+
+## What was run
+
+macOS arm64 only, locally. On the code of the last commit: `cargo fmt --check`, workspace clippy with warnings as errors and `tools/lint_policy.sh` exit 0; the suites of `modbit-git`, `modbit-retrieval` and `modbit-tools`; `modbit-core --bins` 137 passed; `memory_graph_index` 34 passed, 2 ignored as before; `surface_protocol` 212 passed. The other Core test files were not run. Linux and Windows were not run and no hosted CI was asked. Each guard above was undone once and a test failed (`mutations-2026-12-17.txt`; M1.1 to M1.5 appear twice because the code under them changed afterwards). M1.7 first survived, and its test was then added.
+
+`docs/` and `evidence/` changed, so `MANIFEST.md`, `manifest.json` and the graph are out of date until the next reseal, which this work was told not to do.

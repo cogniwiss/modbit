@@ -4806,3 +4806,142 @@ async fn px_224_searches_side_by_side_wait_for_the_indexes_and_are_not_refused()
         done.unwrap();
     }
 }
+
+/// PX-224: who a CODEOWNERS file assigns a path to, as the file is now. It is
+/// bound to the file's digest and kept apart from who changed the path; an
+/// edit to it changes nothing else in the answer.
+#[tokio::test]
+async fn px_224_codeowners_answers_from_the_file_as_it_is_and_touches_no_other_fact() {
+    let (repo, root) = self::repo(&[("src/a.ts", "export const a = 1;\n")]);
+    commit_as(
+        repo.path(),
+        "ann",
+        "owners",
+        &[
+            ("src/b.ts", "import { a } from \"./a\";\n"),
+            (
+                ".github/CODEOWNERS",
+                "* @org/all\n/src/ @org/src bea@example.com\n!/src/b.ts @x\n",
+            ),
+            ("CODEOWNERS", "* @org/second-place\n"),
+        ],
+    );
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "owners").await;
+    let ask = json!({"path": "src/a.ts", "relation": "all"});
+    // The assigned owners, and the rest of the answer without them.
+    let split = |mut v: serde_json::Value| {
+        let note = v["code_owners"].take();
+        let mut facts = v["facts"].take().as_array().unwrap().clone();
+        let assigned: Vec<_> = facts
+            .iter()
+            .filter(|f| f["kind"] == "code_owner")
+            .cloned()
+            .collect();
+        facts.retain(|f| f["kind"] != "code_owner");
+        (note, assigned, json!([v["graph"], facts]))
+    };
+    let values = |a: &[serde_json::Value]| -> Vec<String> {
+        a.iter()
+            .map(|f| f["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (note, assigned, rest) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["state"], "read", "{note}");
+    assert_eq!(note["path"], ".github/CODEOWNERS");
+    let digest = digest_of(repo.path(), ".github/CODEOWNERS");
+    assert_eq!(note["content_hash"], json!(digest));
+    assert_eq!(note["unsupported"][0]["line"], 3, "{note}");
+    assert_eq!(values(&assigned), ["@org/src", "bea@example.com"]);
+    for f in &assigned {
+        assert_eq!(
+            f["sources"],
+            json!([{"path": ".github/CODEOWNERS", "content_hash": digest}])
+        );
+        assert_eq!(f["path"], "src/a.ts");
+        // Line 3 was not understood and comes later: it might decide.
+        assert_eq!(
+            f["rule"],
+            json!({"line": 2, "pattern": "/src/", "uncertain": true})
+        );
+        assert!(f["basis"].is_null(), "no commit stands behind it: {f}");
+    }
+    assert!(
+        rest[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "history_owner")
+    );
+
+    // An edit the Core did not make is in the next answer, and only there.
+    std::fs::write(
+        repo.path().join(".github/CODEOWNERS"),
+        "* @org/all\n/src/b.ts @org/src\n",
+    )
+    .unwrap();
+    let (note, assigned, after) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(values(&assigned), ["@org/all"]);
+    assert_eq!(assigned[0]["rule"]["uncertain"], false);
+    assert_eq!(
+        note["content_hash"],
+        json!(digest_of(repo.path(), ".github/CODEOWNERS"))
+    );
+    assert_eq!(after, rest, "an owners' file changes ownership alone");
+
+    // One that cannot be used is said to be so; the next place is not asked.
+    std::fs::write(
+        repo.path().join(".github/CODEOWNERS"),
+        [0xff, 0xfe, b'*', b'\n'],
+    )
+    .unwrap();
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["state"], "unreadable", "{note}");
+    assert_eq!(note["path"], ".github/CODEOWNERS");
+    assert!(assigned.is_empty());
+
+    // The first place gone, the second one speaks; a restarted Core agrees.
+    std::fs::remove_file(repo.path().join(".github/CODEOWNERS")).unwrap();
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["path"], "CODEOWNERS");
+    assert_eq!(values(&assigned), ["@org/second-place"]);
+    let session = s.session.clone();
+    drop(s);
+    drop(core);
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session).await;
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["path"], "CODEOWNERS");
+    assert_eq!(values(&assigned), ["@org/second-place"]);
+
+    // None left: said so, and no history owner is put in its place.
+    std::fs::remove_file(repo.path().join("CODEOWNERS")).unwrap();
+    let (note, assigned, after) = split(s.tool_json(&t, "search.graph", ask).await);
+    assert_eq!(note["state"], "absent");
+    assert!(assigned.is_empty());
+    assert!(!after[0]["owners"].as_array().unwrap().is_empty());
+
+    // Below the top of its repository a workspace does not hold the file that
+    // applies to it, and one it happens to hold is not that file.
+    commit_as(
+        repo.path(),
+        "ann",
+        "sub",
+        &[("pkg/CODEOWNERS", "* @org/nested\n"), ("pkg/x.txt", "x\n")],
+    );
+    let t = s
+        .task(&repo.path().join("pkg").to_string_lossy(), "below")
+        .await;
+    let v = s
+        .tool_json(
+            &t,
+            "search.graph",
+            json!({"path": "x.txt", "relation": "owners"}),
+        )
+        .await;
+    let (note, assigned, _) = split(v);
+    assert_eq!(note["state"], "outside_workspace", "{note}");
+    assert!(assigned.is_empty());
+}
