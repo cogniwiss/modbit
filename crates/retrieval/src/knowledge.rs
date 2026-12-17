@@ -49,6 +49,10 @@ pub struct Claim {
     pub text: String,
     /// The files it was derived from, with their hashes at build time.
     pub sources: Vec<ClaimSource>,
+    /// The other modules and files the text names. A reader who may not know
+    /// of one of them may not be shown the claim (PX-224).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 /// One module of the repository, as the artifact sees it.
@@ -211,6 +215,7 @@ pub fn build(revision: u64, files: &[FileFacts<'_>]) -> KnowledgeArtifact {
                 m.files.join(", ")
             ),
             sources: src.clone(),
+            names: vec![],
         });
         if !m.exports.is_empty() {
             claims.push(Claim {
@@ -218,6 +223,7 @@ pub fn build(revision: u64, files: &[FileFacts<'_>]) -> KnowledgeArtifact {
                 kind: ClaimKind::Exports,
                 text: format!("{} defines {}", m.path, m.exports.join(", ")),
                 sources: src.clone(),
+                names: vec![],
             });
         }
         if !m.depends_on.is_empty() {
@@ -226,6 +232,7 @@ pub fn build(revision: u64, files: &[FileFacts<'_>]) -> KnowledgeArtifact {
                 kind: ClaimKind::Dependencies,
                 text: format!("{} imports from {}", m.path, m.depends_on.join(", ")),
                 sources: src.clone(),
+                names: m.depends_on.clone(),
             });
         }
         if !m.depended_on_by.is_empty() {
@@ -234,6 +241,7 @@ pub fn build(revision: u64, files: &[FileFacts<'_>]) -> KnowledgeArtifact {
                 kind: ClaimKind::Dependents,
                 text: format!("{} is imported by {}", m.path, m.depended_on_by.join(", ")),
                 sources: src.clone(),
+                names: m.depended_on_by.clone(),
             });
         }
         if !m.tests.is_empty() {
@@ -242,6 +250,7 @@ pub fn build(revision: u64, files: &[FileFacts<'_>]) -> KnowledgeArtifact {
                 kind: ClaimKind::Tests,
                 text: format!("{} is exercised by {}", m.path, m.tests.join(", ")),
                 sources: src,
+                names: m.tests.clone(),
             });
         }
     }

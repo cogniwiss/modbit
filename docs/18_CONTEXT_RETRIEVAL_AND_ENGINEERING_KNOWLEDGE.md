@@ -72,6 +72,10 @@ Packing is budget-aware: exact task constraints and critical diagnostics first, 
 
 Workspace service emits revision events. Small edits update exact/BM25/AST/Git metadata incrementally. Semantic embedding is queued only for changed chunks. A query may run against an older semantic index only if its generation is declared and changed files are covered by exact/lexical overlay; otherwise escalate to fresh deterministic retrieval.
 
+## Answers to a child that reads part of the worktree
+
+As built (REQ-PX-116, PX-224): `services/modbit-core/src/tools.rs::scope_results` cuts every answer of the search port to the `fs.read` selectors of the child's lease. Every key an answer may carry is classified in `scope_key`; an object that names a file outside the scope, at its own level, in an object nested in it or in what it was derived from, is dropped whole. A key nobody classified is removed with its value and counted in `withheld_unclassified`, so a new field that bears a path fails closed. `evidence.search` with `scope: session` is answered from the child's own task, and the answer's `scope` says so.
+
 ## Benchmark gates inherited from project research
 
 Use the same-model, same-task methodology when comparing retrieval profiles:
