@@ -29,7 +29,7 @@ pub mod symbols;
 pub mod trigram;
 
 pub use graph::{CommitRecord, EvidenceGraph, GraphQuery, GraphView};
-pub use history::{History, HistoryNote, HistoryState};
+pub use history::{History, HistoryKey, HistoryNote, HistoryState};
 pub use impact::{
     ImpactSelection, ImpactStep, ImpactedFile, ImpactedTest, precision_recall, select_impacted,
     select_impacted_with_refs,

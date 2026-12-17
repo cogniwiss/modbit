@@ -61,10 +61,7 @@ fn history_at(head: &str) -> History {
 /// there, else Git is read.
 fn at_head(head: &str) -> impl FnOnce(Option<&History>) -> Option<History> {
     let now = history_at(head);
-    move |have| {
-        (!have.is_some_and(|h| h.stands_at(&now.head, &now.prefix, now.window, now.shallow)))
-            .then_some(now)
-    }
+    move |have| (have.and_then(History::key) != now.key()).then_some(now)
 }
 
 /// Write everything `set` holds to `store`, as the host does.

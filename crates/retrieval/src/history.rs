@@ -50,6 +50,20 @@ pub struct History {
     pub reason: String,
 }
 
+/// What a history is kept under. Two reads with one key give one history, so
+/// Git need not be asked for the log again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryKey {
+    /// The commit HEAD names.
+    pub head: String,
+    /// The workspace's place in its repository.
+    pub prefix: String,
+    /// The commits asked for.
+    pub window: u32,
+    /// The repository holds only part of its history.
+    pub shallow: bool,
+}
+
 /// What a history-derived answer says about the history it came from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryNote {
@@ -97,15 +111,16 @@ impl History {
         self.state == HistoryState::Read && !self.head.is_empty()
     }
 
-    /// Whether it is what a read at `head` would give, so Git need not be
-    /// asked again.
+    /// What it is kept under; `None` for one that may not be stored, which
+    /// stands for no read.
     #[must_use]
-    pub fn stands_at(&self, head: &str, prefix: &str, window: u32, shallow: bool) -> bool {
-        self.storable()
-            && self.head == head
-            && self.prefix == prefix
-            && self.window == window
-            && self.shallow == shallow
+    pub fn key(&self) -> Option<HistoryKey> {
+        self.storable().then(|| HistoryKey {
+            head: self.head.clone(),
+            prefix: self.prefix.clone(),
+            window: self.window,
+            shallow: self.shallow,
+        })
     }
 
     /// What an answer derived from it says about it.

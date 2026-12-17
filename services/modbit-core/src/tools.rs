@@ -3337,9 +3337,9 @@ fn excerpt(text: &str, lines: Option<(u32, u32)>) -> (String, Option<(u32, u32)>
 /// never an empty history.
 pub(crate) fn history_now(
     root: &Path,
-    have: Option<&modbit_retrieval::History>,
+    have: Option<&modbit_retrieval::HistoryKey>,
 ) -> Option<modbit_retrieval::History> {
-    use modbit_retrieval::history::{History, HistoryState, WINDOW};
+    use modbit_retrieval::history::{History, HistoryKey, HistoryState, WINDOW};
     let failed = |e: &modbit_git::Error| {
         let why: String = e.to_string().chars().take(300).collect();
         Some(History::missing(HistoryState::Failed, why))
@@ -3369,10 +3369,16 @@ pub(crate) fn history_now(
             ..History::missing(HistoryState::NoCommits, "the repository has no commit yet")
         });
     };
-    if have.is_some_and(|h| h.stands_at(&head, &at.prefix, WINDOW, at.shallow)) {
+    let key = HistoryKey {
+        head,
+        prefix: at.prefix,
+        window: WINDOW,
+        shallow: at.shallow,
+    };
+    if have == Some(&key) {
         return None;
     }
-    let commits = match at.repo.log_recent_under(&at.prefix, WINDOW as usize) {
+    let commits = match at.repo.log_recent_under(&key.prefix, WINDOW as usize) {
         Ok(v) => v
             .into_iter()
             .map(|c| modbit_retrieval::CommitRecord {
@@ -3387,10 +3393,10 @@ pub(crate) fn history_now(
     };
     Some(History {
         state: HistoryState::Read,
-        head,
-        prefix: at.prefix,
-        window: WINDOW,
-        shallow: at.shallow,
+        head: key.head,
+        prefix: key.prefix,
+        window: key.window,
+        shallow: key.shallow,
         commits,
         reason: String::new(),
     })
@@ -3913,11 +3919,23 @@ const STORE_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// hold it for milliseconds.
 const LEDGER_RECORD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// How long a search waits for the workspace's indexes. The searches of one
+/// turn run side by side and each holds them for milliseconds; refusing the
+/// second at once answered it `INDEX_BUSY` for want of that wait.
+const INDEX_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn index_busy() -> (String, String) {
+    (
+        "INDEX_BUSY".to_owned(),
+        "the index is being refreshed".to_owned(),
+    )
+}
+
 /// Lock `m` from synchronous tool code that runs on a runtime worker, waiting
 /// up to `wait` for the holder. A multi-thread runtime lets the worker block
 /// (the holder runs on another worker); on a current-thread runtime the
 /// holder cannot run while this thread waits, so the lock is tried once.
-fn lock_bounded<T>(
+pub(crate) fn lock_bounded<T>(
     m: &Mutex<T>,
     wait: std::time::Duration,
 ) -> Option<tokio::sync::MutexGuard<'_, T>> {
@@ -3964,47 +3982,26 @@ impl IndexPort {
         &self,
         req: &modbit_tools::SearchRequest,
     ) -> std::result::Result<serde_json::Value, (String, String)> {
+        // A commit moves no workspace revision, so the answers that read the
+        // history ask Git where HEAD is (PX-224), before any index is locked:
+        // a Git process must not keep the other searches of a turn waiting.
+        if matches!(req.kind.as_str(), "graph" | "retrieve" | "pack" | "impact") {
+            let root = lock_bounded(&self.index, INDEX_WAIT)
+                .map(|i| i.root().to_path_buf())
+                .ok_or_else(index_busy)?;
+            crate::index_host::bring_history_to_head(&self.graph, &root, &self.state);
+        }
         let ws_rev = self
             .workspace
             .try_lock()
             .map(|w| w.revision().number)
             .unwrap_or(0);
-        let mut idx = self.index.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut lexical = self.lexical.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut symbols = self.symbols.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut semantic = self.semantic.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut graph_guard = self.graph.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the graph is being refreshed".to_owned(),
-            )
-        })?;
-        let mut refs_guard = self.refs.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the reference graph is being refreshed".to_owned(),
-            )
-        })?;
+        let mut idx = lock_bounded(&self.index, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut lexical = lock_bounded(&self.lexical, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut symbols = lock_bounded(&self.symbols, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut semantic = lock_bounded(&self.semantic, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut graph_guard = lock_bounded(&self.graph, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut refs_guard = lock_bounded(&self.refs, INDEX_WAIT).ok_or_else(index_busy)?;
         if ws_rev > idx.revision() {
             // Freshness (docs/18): a write without a recorded changed set is
             // not possible through the tools, but an external edit may have
@@ -4021,11 +4018,6 @@ impl IndexPort {
                 ws_rev,
             )
             .map_err(|e| ("INDEX_REBUILD".to_owned(), e))?;
-        }
-        // A commit moves no workspace revision, so the answers that read the
-        // history ask Git where HEAD is (PX-224).
-        if matches!(req.kind.as_str(), "graph" | "retrieve" | "pack" | "impact") {
-            crate::index_host::bring_history_to_head(&mut graph_guard, idx.root(), &self.state);
         }
         let opts = modbit_retrieval::SearchOptions {
             case_insensitive: req.case_insensitive,

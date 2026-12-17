@@ -29,7 +29,7 @@ use modbit_retrieval::{
 };
 use tokio::sync::Mutex;
 
-use crate::tools::{ToolHost, history_now, symbol_spans, worktree_changed_lines};
+use crate::tools::{ToolHost, history_now, lock_bounded, symbol_spans, worktree_changed_lines};
 
 /// A snapshot is written after this many refreshes, or this long after the
 /// last one, whichever comes first (and always after a load that had to
@@ -167,37 +167,49 @@ pub(crate) fn refresh_with_guards(
     ))
 }
 
+/// How long the history waits for the graph: its holders keep it for
+/// milliseconds, and an answer may go on with the history it has.
+const GRAPH_WAIT: Duration = Duration::from_secs(2);
+
 /// Bring a graph's history to the HEAD of the moment: nothing when it did not
 /// move; else the commits are read again, the changed lines with them, and
 /// the history goes into the store, so a restart at this HEAD reads no log.
-/// A store that is busy is tried again by the next question.
-pub(crate) fn bring_history_to_head(graph: &mut EvidenceGraph, root: &Path, state: &IndexState) {
-    if let Some(now) = history_now(root, Some(graph.history())) {
-        let (was, is) = (graph.history().head.clone(), now.note());
+/// The graph is not locked while Git runs. A store that is busy is tried
+/// again by the next question.
+pub(crate) fn bring_history_to_head(graph: &Mutex<EvidenceGraph>, root: &Path, state: &IndexState) {
+    let Some(have) = lock_bounded(graph, GRAPH_WAIT).map(|g| g.history().key()) else {
+        return;
+    };
+    if let Some(now) = history_now(root, have.as_ref()) {
+        let is = now.note();
         if let Ok(mut s) = state.status.lock()
             && let Some(c) = s.components.iter_mut().find(|c| c.name == "history")
         {
             c.files = now.files();
             (c.state, c.reason) = if now.state == HistoryState::Read {
-                let why = if was.is_empty() {
-                    format!("read at {}", is.head)
-                } else {
-                    format!("HEAD moved from {was} to {}", is.head)
+                let why = match have {
+                    Some(k) => format!("HEAD moved from {} to {}", k.head, is.head),
+                    None => format!("read at {}", is.head),
                 };
                 ("refreshed".to_owned(), why)
             } else {
                 ("unavailable".to_owned(), is.reason)
             };
         }
+        let lines = worktree_changed_lines(root);
+        let Some(mut g) = lock_bounded(graph, GRAPH_WAIT) else {
+            return;
+        };
         state
             .history_unsaved
             .store(now.storable(), Ordering::Relaxed);
-        graph.set_history(now, worktree_changed_lines(root));
+        g.set_history(now, lines);
     }
     if state.history_unsaved.load(Ordering::Relaxed)
         && let Ok(_one_writer) = state.writing.try_lock()
+        && let Some(history) = lock_bounded(graph, GRAPH_WAIT).map(|g| g.history().clone())
     {
-        match state.store.checkpoint_history(graph.history()) {
+        match state.store.checkpoint_history(&history) {
             Ok(true) => state.history_unsaved.store(false, Ordering::Relaxed),
             // No snapshot yet: the one being written takes the history along.
             Ok(false) => {}
@@ -318,7 +330,8 @@ impl ToolHost {
         let guard = Arc::clone(&exact_arc).lock_owned().await;
         let rest = tokio::task::spawn_blocking(move || {
             let lines = worktree_changed_lines(&root);
-            let history = |have: Option<&History>| history_now(&root, have);
+            let history =
+                |have: Option<&History>| history_now(&root, have.and_then(History::key).as_ref());
             IndexSet::open_rest(&guard, revision, Some(&st), history, lines, phase)
         })
         .await

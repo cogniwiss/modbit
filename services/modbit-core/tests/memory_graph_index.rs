@@ -4636,3 +4636,34 @@ async fn px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history
     let g = s.graph_of(&t, "a.txt").await;
     assert_eq!(g["history"]["state"], "no_commits", "{g}");
 }
+
+/// PX-224: the searches of one turn run side by side over one set of indexes.
+/// The second waits for the first; it is not refused for coming second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn px_224_searches_side_by_side_wait_for_the_indexes_and_are_not_refused() {
+    let (_repo, root) = self::repo(&[
+        ("src/a.ts", "export function a() { return 1; }\n"),
+        ("src/b.ts", "import { a } from \"./a\";\na();\n"),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut seats = Vec::new();
+    for i in 0..6 {
+        let mut s = Seat::open(&core).await;
+        let t = s.task(&root, &format!("side {i}")).await;
+        s.graph_of(&t, "src/a.ts").await;
+        seats.push((s, t));
+    }
+    let mut running = tokio::task::JoinSet::new();
+    for (mut s, t) in seats {
+        running.spawn(async move {
+            for _ in 0..15 {
+                let g = s.graph_of(&t, "src/a.ts").await;
+                assert_eq!(g["importers"], json!([["src/b.ts", 1]]), "{g}");
+            }
+        });
+    }
+    while let Some(done) = running.join_next().await {
+        done.unwrap();
+    }
+}
