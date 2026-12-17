@@ -28,3 +28,32 @@ MUTATIONS on macOS, each undone alone:
   not put in the window           SURVIVES on macOS; the probe shows Linux needs it (0/5 without)
   no frame awaited                SURVIVES on macOS; the probe shows it is needed when the press follows at once
 The last two rest on the probe until hosted Linux runs the spec.
+
+REVIEW OF 5dfa894e, repaired the same day. macOS arm64 only. Two reviewers ran the app without a driver; each fault was run again here.
+
+RED on 5dfa894e, the new specs in browser-unwatched.spec.ts (an unknown outcome latches the session and ends a scripted run, so later steps were not reached):
+  a click in a document rewritten by document.open            arrived, answered OUTCOME_UNKNOWN, session latched
+  a click in a half-size frame of the page                    pressed at the unscaled point, off the button, answered SUCCESS
+  a click in another site's half-size frame, cover over it    pressed through the cover, answered SUCCESS
+  a click in a frame inside another site's frame              sent to the page at the frame's own coordinates, OUTCOME_UNKNOWN
+  a click in another site's frame, phone at a scale, minimised  lost, OUTCOME_UNKNOWN
+  an emergency stop, a takeover during the wait for a frame   the click and the key were sent all the same
+  The other cases of those specs (a sandboxed frame, a page under CSP sandbox, a key in a frame out of view, a page that overrides
+  elementFromPoint) had failed in the reviewers' own runs; here each is shown by undoing its guard, below.
+
+PROBES, a bare Electron main process, plain and minimised (no listener at all and synthetic events: plain only):
+  a sandboxed document draws frames and runs the host's listeners; its timers never fire, and the wait for a frame ended in a timer
+  performance.eventCounts, read in the host's world, counts a trusted press after document.open, in a sandboxed document, behind a page
+    listener that stops the event, and with no listener at all; synthetic events are not counted
+  a frame's own session takes the frame's own coordinates at page scales 1, 0.9 and 0.5; by way of the page it is missed when minimised
+
+MUTATIONS, each undone alone, all caught by browser-unwatched.spec.ts (16 of 16):
+  a timer in the wait for a frame; the document's own count not read; a key without the scroll; a frame's press by way of the page while
+  emulated; the frame's scale left out; its padding left out; a turned frame not refused; the holder of a nested frame not looked up; a
+  frame whose holder was not read taken for the page; asked in the page's world; pressed without asking where the pointer is; no check of
+  the stop and the lease before the pointer moves, before the press, before a key, before a fill, before a choice.
+
+GREEN: browser-unwatched.spec.ts --repeat-each=10: 110 of 110. All browser specs, apps-browser and workers: 47 of 47.
+
+NOT SHOWN: the same check before a credential is filled (the same code as a fill, no spec of its own); any of this on Linux or Windows
+(the hosted runs will); a page that puts something else under the pointer in the moment between the last look and the press.

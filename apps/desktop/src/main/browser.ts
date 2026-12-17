@@ -39,6 +39,7 @@ interface FrameRec {
   /** The DevTools session of an out-of-process frame; undefined = the page's own session. */
   sessionId?: string;
   parentKey?: string;
+  /** The element that holds the frame, in the document of `parentKey` (the page's when there is none); undefined when that document was not read. */
   ownerBackendId?: number;
   origin: string;
 }
@@ -62,8 +63,19 @@ export interface SiteAsk {
 
 /** How long an action waits for the page to draw before it gives up with nothing sent: well past the one frame a second Chromium grants a page whose picture is on no screen. */
 const FRAME_WAIT_MS = 4_000;
-/** The actions sent as real presses, whose arrival the page's documents report. */
-const PRESSES: ReadonlySet<string> = new Set(["click", "check", "uncheck", "press"]);
+/** How long the pointer may take to get to the element before a click is given up with nothing pressed: a page drawn once a second takes a move as seldom. With the wait for a frame it stays under the Core's 15 s. */
+const POINTER_WAIT_MS = 3_000;
+/**
+ * What is at a point of the element's own viewport, run in the host's world: what is over the element there (null: nothing is), whether the
+ * pointer is on it, and how many trusted events of `type` the document has had. The engine counts those itself: the page cannot add to them
+ * or stop them, and they stand where a listener does not (after document.open(), or behind a listener of the page that ends the event).
+ * (`:hover` carries the element's name because a page in quirks mode matches a bare one for links only.)
+ */
+const AT_POINT = "function(x, y, type) { const el = (this.ownerDocument || document).elementFromPoint(x, y); const over = !el ? 'nothing' : el === this || this.contains(el) || el.contains(this) ? null : el.tagName + (el.id ? '#' + el.id : ''); return { over, pointer: el !== null && el.matches(CSS.escape(el.localName) + ':hover'), count: performance.eventCounts.get(type) ?? 0 }; }";
+/** From a point in a frame's viewport to the point in the viewport of the document that holds it, for a frame that is moved and scaled; and what covers the frame there. */
+const FRAME_POINT = "function(x, y) { const r = this.getBoundingClientRect(); const s = getComputedStyle(this); const at = { x: r.left + (this.clientLeft + parseFloat(s.paddingLeft) + x) * (r.width / this.offsetWidth), y: r.top + (this.clientTop + parseFloat(s.paddingTop) + y) * (r.height / this.offsetHeight) }; const el = this.getRootNode().elementFromPoint(at.x, at.y); return { ...at, over: el === this ? null : el ? el.tagName + (el.id ? '#' + el.id : '') : 'nothing' }; }";
+
+type Refusal = { kind: "error"; code: string; message: string };
 
 export interface HostedSession {
   browserSessionId: string;
@@ -230,6 +242,11 @@ const SCROLL_FN = `function(mode, dx, dy) {
 
 function sleep(ms: number): Promise<void> {
   return new Promise<void>((r) => setTimeout(r, ms));
+}
+
+/** What `p` gives, or undefined when it fails or takes longer. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([p.catch(() => undefined), sleep(ms).then(() => undefined)]);
 }
 
 export interface HostOptions {
@@ -1181,15 +1198,8 @@ export class BrowserHost {
         return { kind: "error", code: "VIEW_RESET", message: why };
       }
       if (req.kind === "navigate" || req.kind === "act" || req.kind === "scroll" || req.kind === "emulate") {
-        // IMP-EV-0085: under an emergency stop no input runs, whatever the Core's loop does.
-        const stop = this.stops.reason(h.sessionId);
-        if (stop !== null) return { kind: "error", code: "EMERGENCY_STOPPED", message: stop };
-        // Agent input under the control lease (M7.6): the generation the Core
-        // stamped must be the one this host holds, and the agent must hold control.
-        const verdict = admitsAgentInput(Number(r.leaseGeneration), h.leaseGeneration, h.controller);
-        if (!verdict.ok) return { kind: "error", code: verdict.code, message: verdict.code === "HUMAN_ACTIVE" ? `the person holds control (lease generation ${h.leaseGeneration}); agent input is blocked, observation is not` : `input stamped with lease generation ${r.leaseGeneration} is fenced: the session is at ${h.leaseGeneration}` };
-        // IMP-EV-0089: a modal dialog the page opened is the person's to answer.
-        if (h.dialogOpen) return { kind: "error", code: "MODAL_BLOCKING", message: "the page has a dialog open (alert, confirm or prompt); it is the person's to answer" };
+        const refused = this.agentInputRefusal(h, Number(r.leaseGeneration));
+        if (refused) return refused;
       }
       // PX-073: every call looks at the page it would act on, not only the navigation that brought it there.
       if (PAGE_GATED.has(req.kind) || req.kind === "navigate") {
@@ -1211,7 +1221,7 @@ export class BrowserHost {
         case "capture":
           return this.capture(h, req.clip, req.fit ?? null);
         case "act":
-          return this.drivable(h, () => this.act(h, req.backend_dom_node_id, req.action, req.value ?? "", req.key ?? "", req.at ?? null, req.credential_handle ?? null, req.frame ?? null));
+          return this.drivable(h, () => this.act(h, req.backend_dom_node_id, req.action, req.value ?? "", req.key ?? "", req.at ?? null, req.credential_handle ?? null, req.frame ?? null, () => this.agentInputRefusal(h, Number(r.leaseGeneration))));
         case "scroll":
           return this.scroll(h, req.backend_dom_node_id ?? null, req.frame ?? null, req.mode, req.dx ?? 0, req.dy ?? 0);
         case "console": {
@@ -1251,6 +1261,20 @@ export class BrowserHost {
       if (h && rr.kind !== "error") this.notify("browser:state", { browserSessionId: bsid, ...this.state(h), lastRequest: req.kind });
     }
     await c.respondBrowserHost(r.requestId, response).catch(() => {});
+  }
+
+  /** Why the agent's input stamped with `generation` may not run now, or null. Asked when the request arrives, and again right before anything is sent: the person may have acted while the action waited. */
+  private agentInputRefusal(h: HostedSession, generation: number): Refusal | null {
+    // IMP-EV-0085: under an emergency stop no input runs, whatever the Core's loop does.
+    const stop = this.stops.reason(h.sessionId);
+    if (stop !== null) return { kind: "error", code: "EMERGENCY_STOPPED", message: stop };
+    // Agent input under the control lease (M7.6): the generation the Core
+    // stamped must be the one this host holds, and the agent must hold control.
+    const verdict = admitsAgentInput(generation, h.leaseGeneration, h.controller);
+    if (!verdict.ok) return { kind: "error", code: verdict.code, message: verdict.code === "HUMAN_ACTIVE" ? `the person holds control (lease generation ${h.leaseGeneration}); agent input is blocked, observation is not` : `input stamped with lease generation ${generation} is fenced: the session is at ${h.leaseGeneration}` };
+    // IMP-EV-0089: a modal dialog the page opened is the person's to answer.
+    if (h.dialogOpen) return { kind: "error", code: "MODAL_BLOCKING", message: "the page has a dialog open (alert, confirm or prompt); it is the person's to answer" };
+    return null;
   }
 
   private async navigate(h: HostedSession, url: string): Promise<unknown> {
@@ -1541,6 +1565,8 @@ export class BrowserHost {
     const recs = new Map<string, FrameRec>();
     const axByBackend = (list: RawNode[]) => new Map(list.filter((n) => n.backend_dom_node_id !== null).map((n) => [n.backend_dom_node_id as number, n.id]));
     const topByBackend = axByBackend(top.nodes);
+    // The element that holds each frame, in whatever document read here it is in.
+    const owners = new Map(topDom.owners);
     const frameRoots = new Map<string, { rootId: string | null; byBackend: Map<number, string>; key: string | undefined; sessionId?: string }>();
     frameRoots.set(topFrame.id, { rootId: top.rootId, byBackend: topByBackend, key: undefined });
     let truncated = top.truncated;
@@ -1590,9 +1616,11 @@ export class BrowserHost {
         ]);
         const frame = ft.frameTree.frame;
         const dom = cdoc ? indexDom(cdoc.root, frame.id) : { byBackend: new Map(), owners: new Map(), walked: 0 };
-        const parentFrameId = child.parentFrameId ?? topFrame.id;
-        const parentRoot = frameRoots.get(parentFrameId) ?? frameRoots.get(topFrame.id);
-        const owner = topDom.owners.get(child.targetId) ?? topDom.owners.get(frame.id);
+        for (const [id, o] of dom.owners) owners.set(id, o);
+        // A frame's session is attached through its parent's, so the parent was read before it.
+        const owner = owners.get(child.targetId) ?? owners.get(frame.id);
+        const holder = owner && frameRoots.get(owner.inFrameId);
+        const parentRoot = holder ?? frameRoots.get(child.parentFrameId ?? topFrame.id) ?? frameRoots.get(topFrame.id);
         const rootParent = (owner && parentRoot?.byBackend.get(owner.ownerBackendId)) ?? parentRoot?.rootId ?? null;
         const origin = originOf(frame.url) || originOf(child.url);
         const merged = mergeAx(axr.nodes, { prefix: `${key}:`, frame: key, limit: frameLimit, dom, rootParent, rootRole: "iframe", rootName: frame.name || origin || frame.url });
@@ -1600,7 +1628,7 @@ export class BrowserHost {
         truncated ||= merged.truncated;
         frameRoots.set(frame.id, { rootId: merged.rootId, byBackend: axByBackend(merged.nodes), key, sessionId: sid });
         frames.push({ key, origin, url: frame.url || child.url, name: frame.name ?? "", parent: parentRoot?.key ?? null, oopif: true });
-        recs.set(key, { key, frameId: frame.id, sessionId: sid, ...(parentRoot?.key ? { parentKey: parentRoot.key } : {}), ...(owner ? { ownerBackendId: owner.ownerBackendId } : {}), origin });
+        recs.set(key, { key, frameId: frame.id, sessionId: sid, ...(parentRoot?.key ? { parentKey: parentRoot.key } : {}), ...(owner && holder ? { ownerBackendId: owner.ownerBackendId } : {}), origin });
       } catch {
         // a frame that went away while it was read is not on the page now
       }
@@ -1687,12 +1715,34 @@ export class BrowserHost {
   private async drawnIn(h: HostedSession, sessionId?: string): Promise<boolean> {
     const opts = sessionId ? { sessionId } : {};
     const asked = (async () => {
-      const tree = (await this.send(h, "Page.getFrameTree", {}, opts)) as { frameTree: FrameTree };
-      const world = (await this.send(h, "Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: OBSERVER_WORLD }, opts)) as { executionContextId: number };
-      const r = (await this.send(h, "Runtime.evaluate", { contextId: world.executionContextId, expression: "new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(true), 0)))", awaitPromise: true, returnByValue: true }, opts)) as { result: { value?: unknown } };
-      return r.result.value === true;
-    })().catch(() => false);
-    return Promise.race([asked, sleep(FRAME_WAIT_MS).then(() => false)]);
+      const contextId = await this.ownWorld(h, sessionId);
+      const ask = async (expression: string) => ((await this.send(h, "Runtime.evaluate", { contextId, expression, awaitPromise: true, returnByValue: true }, opts)) as { result: { value?: unknown } }).result.value === true;
+      // The second question is answered once the frame's work is done. A timer would not do: none runs in a document whose scripts are off.
+      return (await ask("new Promise((done) => requestAnimationFrame(() => done(true)))")) && (await ask("true"));
+    })();
+    return (await within(asked, FRAME_WAIT_MS)) === true;
+  }
+
+  /** The host's own world in a frame (a session's own frame when none is named), which no script of the page reaches. */
+  private async ownWorld(h: HostedSession, sessionId?: string, frameId?: string): Promise<number> {
+    const opts = sessionId ? { sessionId } : {};
+    const id = frameId ?? ((await this.send(h, "Page.getFrameTree", {}, opts)) as { frameTree: FrameTree }).frameTree.frame.id;
+    return ((await this.send(h, "Page.createIsolatedWorld", { frameId: id, worldName: OBSERVER_WORLD }, opts)) as { executionContextId: number }).executionContextId;
+  }
+
+  /** Ask an element something in the host's own world: the page's script cannot answer for it. */
+  private async inOwnWorld<T>(h: HostedSession, backendNodeId: number, rec: FrameRec | undefined, fn: string, args: unknown[] = []): Promise<T | undefined> {
+    const opts = rec?.sessionId ? { sessionId: rec.sessionId } : {};
+    const executionContextId = await this.ownWorld(h, rec?.sessionId, rec?.frameId);
+    const node = (await this.send(h, "DOM.resolveNode", { backendNodeId, executionContextId }, opts)) as { object: { objectId: string } };
+    const r = (await this.send(h, "Runtime.callFunctionOn", { objectId: node.object.objectId, functionDeclaration: fn, arguments: args.map((value) => ({ value })), returnByValue: true }, opts)) as { result: { value?: T }; exceptionDetails?: unknown };
+    return r.exceptionDetails ? undefined : r.result.value;
+  }
+
+  /** How many trusted events of `type` the document of a host's world has had, by the engine's own count (see `AT_POINT`). */
+  private async trustedEvents(h: HostedSession, contextId: number, type: string, sessionId?: string): Promise<number> {
+    const r = (await this.send(h, "Runtime.evaluate", { contextId, expression: `performance.eventCounts.get("${type}") ?? 0`, returnByValue: true }, sessionId ? { sessionId } : {})) as { result: { value: number } };
+    return r.result.value;
   }
 
   private async capture(h: HostedSession, clip: Clip | null, fit: [number, number] | null): Promise<unknown> {
@@ -1766,31 +1816,27 @@ export class BrowserHost {
   }
 
   /**
-   * From a point in a frame's viewport up to the page's: the point there; the same point in the viewport of the frame's own DevTools
-   * session (null when the page's session drives it); and what covers the frame at that point in a document above it, if anything does.
+   * From a point in a frame's viewport up to the page's, every document above the frame asked on the way: the point in the page, or why the
+   * frame cannot be pressed there. A step that cannot be made is a refusal: a point of one document means nothing in another.
    */
-  private async frameRoute(h: HostedSession, rec: FrameRec, atX: number, atY: number): Promise<{ x: number; y: number; covered: string | null; own: { x: number; y: number } | null }> {
-    let x = atX;
-    let y = atY;
-    let own: { x: number; y: number } | null = null;
-    let cur: FrameRec | undefined = rec;
-    let guard = 0;
-    while (cur && cur.ownerBackendId !== undefined && guard++ < 8) {
-      const parent: FrameRec | undefined = cur.parentKey ? h.frames.get(cur.parentKey) : undefined;
-      const sid = parent?.sessionId;
-      if (own === null && rec.sessionId !== undefined && sid !== rec.sessionId) own = { x, y };
-      const opts = sid ? { sessionId: sid } : {};
-      const resolved = (await this.send(h, "DOM.resolveNode", { backendNodeId: cur.ownerBackendId }, opts)) as { object: { objectId: string } };
-      const fn = "function(x, y) { const r = this.getBoundingClientRect(); const at = { x: r.left + this.clientLeft + x, y: r.top + this.clientTop + y }; const el = this.getRootNode().elementFromPoint(at.x, at.y); return { ...at, covered: el === this ? null : el ? el.tagName + (el.id ? '#' + el.id : '') : 'nothing' }; }";
-      const r = (await this.send(h, "Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: fn, arguments: [{ value: x }, { value: y }], returnByValue: true }, opts)) as { result: { value?: { x: number; y: number; covered: string | null } } };
-      const v = r.result.value;
-      if (!v) return { x, y, covered: "something unreadable", own };
-      if (v.covered !== null) return { x: v.x, y: v.y, covered: v.covered, own };
-      x = v.x;
-      y = v.y;
+  private async frameRoute(h: HostedSession, rec: FrameRec, atX: number, atY: number): Promise<{ x: number; y: number } | Refusal> {
+    const lost = (why: string): Refusal => ({ kind: "error", code: "FRAME_NOT_ACTIONABLE", message: `the element's place in the page cannot be told: ${why}; nothing was pressed` });
+    let at = { x: atX, y: atY };
+    let cur = rec;
+    for (let depth = 0; depth < 8; depth++) {
+      const parent = cur.parentKey ? h.frames.get(cur.parentKey) : undefined;
+      if (cur.ownerBackendId === undefined || (cur.parentKey && !parent)) return lost("a document that holds its frame was not read");
+      const box = (await this.send(h, "DOM.getBoxModel", { backendNodeId: cur.ownerBackendId }, parent?.sessionId ? { sessionId: parent.sessionId } : {})) as { model: { border: number[] } };
+      const [x0, y0, x1, y1, , , x3, y3] = box.model.border as [number, number, number, number, number, number, number, number];
+      if (Math.abs(y1 - y0) > 0.5 || Math.abs(x3 - x0) > 0.5 || x1 <= x0 || y3 <= y0) return lost("its frame is turned, skewed or mirrored");
+      const up = await this.inOwnWorld<{ x: number; y: number; over: string | null }>(h, cur.ownerBackendId, parent, FRAME_POINT, [at.x, at.y]);
+      if (!up) return lost("a document that holds its frame did not answer");
+      if (up.over !== null) return { kind: "error", code: "TARGET_OCCLUDED", message: `${up.over} is at the click point, over the frame the element is in` };
+      at = { x: up.x, y: up.y };
+      if (!parent) return at;
       cur = parent;
     }
-    return { x, y, covered: null, own };
+    return lost("it is too many frames deep");
   }
 
   /**
@@ -1842,7 +1888,7 @@ export class BrowserHost {
    * Core resolved at the current version; a node that is gone is an error,
    * never a click elsewhere.
    */
-  private async act(h: HostedSession, backendNodeId: number, action: string, value: string, key: string, at: [number, number] | null, credentialHandle: string | null, frameKey: string | null): Promise<unknown> {
+  private async act(h: HostedSession, backendNodeId: number, action: string, value: string, key: string, at: [number, number] | null, credentialHandle: string | null, frameKey: string | null, refusedNow: () => Refusal | null): Promise<unknown> {
     const wc = h.view.webContents;
     await this.ensureCdp(h);
     const { sessionId, rec } = this.frameCtx(h, frameKey);
@@ -1893,7 +1939,7 @@ export class BrowserHost {
       }
       return navStarted || h.stateVersion !== versionBefore;
     };
-    const st = { dispatched: false };
+    const st: Dispatch = { dispatched: false, refusedNow };
     const seen = () => h.inputsSeen.get(sessionId ?? "") ?? 0;
     const seenBefore = seen();
     try {
@@ -1903,8 +1949,9 @@ export class BrowserHost {
       if (st.dispatched && (h.goneCount !== goneBefore || wc.isCrashed() || !(await this.alive(h)))) return { kind: "error", code: "OUTCOME_UNKNOWN", message: `the page's process failed during the ${action}; the input may have been delivered` };
       // PX-120: the action led the page to a destination the policy refuses.
       const refused = this.mainFrameRefusal(h, started);
-      // A press the page's documents never reported, and that led nowhere, is not a press that happened: it is said, never answered as done.
-      if (st.dispatched && PRESSES.has(action) && (out as { kind?: string }).kind === "acted" && !navStarted && !refused && seen() === seenBefore) {
+      // A press no document got, and that led nowhere, is not a press that happened: it is said, never answered as done. The observer reports
+      // one at once, so it stands when the press takes the document away; the document's own count stands when the report does not come.
+      if (st.arrived && (out as { kind?: string }).kind === "acted" && !navStarted && !refused && seen() === seenBefore && !(await st.arrived())) {
         return { kind: "error", code: "OUTCOME_UNKNOWN", message: `the ${action} was sent and ${sessionId ? "the frame" : "the page"} never reported getting it` };
       }
       if (refused && (out as { kind?: string }).kind === "acted") return { kind: "error", code: "TARGET_NOT_ALLOWED", message: `${refused.reason} (${describeClass(refused.class)}); the action led the page to a destination the policy refuses` };
@@ -1924,7 +1971,7 @@ export class BrowserHost {
     return { kind: "error", code: "BROWSER_TIMEOUT", message: `the page drew nothing within ${FRAME_WAIT_MS / 1000} s, so a ${action} could not reach it; nothing was sent` };
   }
 
-  private async perform(h: HostedSession, call: (fn: string, args?: unknown[]) => Promise<{ result: { value?: unknown }; exceptionDetails?: { text?: string } }>, action: string, value: string, key: string, at: [number, number] | null, credentialHandle: string | null, backendNodeId: number, settle: () => Promise<boolean>, sessionId: string | undefined, rec: FrameRec | undefined, st: { dispatched: boolean }): Promise<unknown> {
+  private async perform(h: HostedSession, call: (fn: string, args?: unknown[]) => Promise<{ result: { value?: unknown }; exceptionDetails?: { text?: string } }>, action: string, value: string, key: string, at: [number, number] | null, credentialHandle: string | null, backendNodeId: number, settle: () => Promise<boolean>, sessionId: string | undefined, rec: FrameRec | undefined, st: Dispatch): Promise<unknown> {
     const wc = h.view.webContents;
     const sopts = sessionId ? { sessionId } : {};
     let detail = "";
@@ -1943,35 +1990,54 @@ export class BrowserHost {
         // The element's box in viewport coordinates (what a click and a
         // hit test both use); the centre, or the point the model chose
         // inside it (a visual region, M7.5) — clamped to the box, never outside it.
-        const box = await call("function() { const r = this.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }");
-        const b = box.result.value as { left: number; top: number; right: number; bottom: number } | undefined;
+        const b = await this.inOwnWorld<{ left: number; top: number; right: number; bottom: number }>(h, backendNodeId, rec, "function() { const r = this.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }");
         if (!b || b.right - b.left <= 0 || b.bottom - b.top <= 0) return { kind: "error", code: "TARGET_OCCLUDED", message: "the element has no visible box (hidden or collapsed)" };
         const lx = at ? Math.min(b.right - 1, Math.max(b.left, b.left + at[0])) : (b.left + b.right) / 2;
         const ly = at ? Math.min(b.bottom - 1, Math.max(b.top, b.top + at[1])) : (b.top + b.bottom) / 2;
         // IMP-EV-0089: what is at the point must be the element or inside it —
         // an overlay, a menu or a dialog over it makes the click TARGET_OCCLUDED.
-        const hit = await call("function(x, y) { const el = (this.ownerDocument || document).elementFromPoint(x, y); if (!el) return 'NONE'; return (el === this || this.contains(el) || el.contains(this)) ? 'ok' : (el.tagName + (el.id ? '#' + el.id : '')); }", [lx, ly]);
-        if (hit.result.value !== "ok") return { kind: "error", code: "TARGET_OCCLUDED", message: `${hit.result.value === "NONE" ? "nothing" : String(hit.result.value)} is at the click point, over the element` };
+        const look = () => this.inOwnWorld<{ over: string | null; pointer: boolean; count: number }>(h, backendNodeId, rec, AT_POINT, [lx, ly, "pointerdown"]);
+        const occluded = (over: string): Refusal => ({ kind: "error", code: "TARGET_OCCLUDED", message: `${over} is at the click point, over the element` });
+        const first = await look();
+        if (!first || first.over !== null) return occluded(first?.over ?? "nothing readable");
         // A frame's element is in its frame's viewport; its place in the page's is what every document above the frame must leave free.
-        const route = rec ? await this.frameRoute(h, rec, lx, ly) : { x: lx, y: ly, covered: null, own: null };
-        if (route.covered !== null) return { kind: "error", code: "TARGET_OCCLUDED", message: `${route.covered} is at the click point, over the frame the element is in` };
-        // A frame in another process gets the press in its own session: by way of the page it goes wherever the last composited surface says,
-        // which is the page itself while nothing of the window is on a screen. (An emulated page is painted at a scale only the page's own route knows.)
-        const direct = sessionId !== undefined && route.own !== null && h.emulationScale === 1 ? route.own : null;
-        const to = direct ? { sessionId: sessionId!, structural: true } : { structural: true };
+        const route = rec ? await this.frameRoute(h, rec, lx, ly) : { x: lx, y: ly };
+        if ("kind" in route) return route;
+        // A frame in another process gets the press in its own session, at the frame's own point whatever the page is scaled by: by way of the
+        // page it goes wherever the last composited surface says, which is the page itself while nothing of the window is on a screen.
         // An emulated page is painted at a scale: the input goes where the element is painted in the view.
-        const x = direct ? direct.x : route.x * h.emulationScale;
-        const y = direct ? direct.y : route.y * h.emulationScale;
+        const x = sessionId ? lx : route.x * h.emulationScale;
+        const y = sessionId ? ly : route.y * h.emulationScale;
+        // A click whose handler opens a dialog holds the renderer, and the
+        // input's acknowledgement with it: the dispatch is not waited for
+        // past a bound — the dialog is reported on the next request.
+        const bounded = <T,>(p: Promise<T>) => Promise.race([p, new Promise<void>((r) => setTimeout(r, 1_500))]);
+        // The pointer goes first, and nothing is pressed until the element's own document says the pointer is on it: a point reckoned wrong, or
+        // something the pointer brought up over the element, is found out here. Moving is not acting, so the person's hook stays open.
+        const world = await this.ownWorld(h, sessionId, rec?.frameId);
+        const until = Date.now() + POINTER_WAIT_MS;
+        let before: number;
+        for (;;) {
+          const early = st.refusedNow();
+          if (early) return early;
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, { ...sopts, structural: true }));
+          const there = await within(look(), 2_000);
+          const held = st.refusedNow();
+          if (held) return held;
+          if (there && there.over !== null) return occluded(there.over);
+          if (there?.pointer) {
+            before = there.count;
+            break;
+          }
+          if (Date.now() >= until) return { kind: "error", code: "BROWSER_TIMEOUT", message: `the pointer did not get to the element within ${POINTER_WAIT_MS / 1000} s; nothing was pressed` };
+          await sleep(50);
+        }
+        st.arrived = async () => ((await within(this.trustedEvents(h, world, "pointerdown", sessionId), 2_000)) ?? before) > before;
         this.agentInputInFlight += 1;
         try {
-          // A click whose handler opens a dialog holds the renderer, and the
-          // input's acknowledgement with it: the dispatch is not waited for
-          // past a bound — the dialog is reported on the next request.
-          const bounded = <T,>(p: Promise<T>) => Promise.race([p, new Promise<void>((r) => setTimeout(r, 1_500))]);
           st.dispatched = true;
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, to));
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, to));
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, to));
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, { ...sopts, structural: true }));
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, { ...sopts, structural: true }));
         } finally {
           this.agentInputInFlight -= 1;
           this.agentInputUntil = Date.now() + 250;
@@ -1986,6 +2052,8 @@ export class BrowserHost {
         // through the clipboard.
         const editable = await call(EDITABLE_CHECK);
         if (editable.result.value !== "ok") return { kind: "error", code: "TARGET_NOT_EDITABLE", message: `the element does not take text (${String(editable.result.value)})` };
+        const held = st.refusedNow();
+        if (held) return held;
         this.agentInputInFlight += 1;
         try {
           await this.send(h, "DOM.focus", { backendNodeId }, sopts);
@@ -2018,6 +2086,8 @@ export class BrowserHost {
         if (secret === null || originNow() !== pageOrigin) return { kind: "error", code: "CREDENTIAL_UNAVAILABLE", message: `no credential ${credentialHandle ?? ""} for ${pageOrigin || "this page"}` };
         const tag = await call(EDITABLE_CHECK);
         if (tag.result.value !== "ok") return { kind: "error", code: "TARGET_NOT_EDITABLE", message: `a credential is filled into a text field (${String(tag.result.value)})` };
+        const held = st.refusedNow();
+        if (held) return held;
         this.agentInputInFlight += 1;
         try {
           await this.send(h, "DOM.focus", { backendNodeId }, sopts);
@@ -2033,6 +2103,8 @@ export class BrowserHost {
         break;
       }
       case "select": {
+        const held = st.refusedNow();
+        if (held) return held;
         st.dispatched = true;
         const r = await call("function(v) { if (this.tagName !== 'SELECT') return 'NOT_SELECT'; const o = [...this.options].find(o => o.value === v || o.textContent.trim() === v); if (!o) return 'NO_OPTION'; this.value = o.value; this.dispatchEvent(new Event('input', {bubbles:true})); this.dispatchEvent(new Event('change', {bubbles:true})); return 'ok'; }", [value]);
         if (r.result.value !== "ok") return { kind: "error", code: String(r.result.value ?? "SELECT_FAILED"), message: `select ${JSON.stringify(value)}` };
@@ -2040,12 +2112,19 @@ export class BrowserHost {
         break;
       }
       case "press": {
+        // A frame of another site draws nothing while it is out of view.
+        await this.send(h, "DOM.scrollIntoViewIfNeeded", { backendNodeId }, sopts).catch(() => {});
         if (!(await this.drawn(h, sessionId))) return this.notDrawn(action);
         await this.send(h, "DOM.focus", { backendNodeId }, sopts).catch(() => {});
         const codes: Record<string, number> = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Space: 32 };
         const code = codes[key];
         if (code === undefined) return { kind: "error", code: "UNSUPPORTED_KEY", message: key };
         const text = key === "Enter" ? "\r" : key === "Space" ? " " : undefined;
+        const world = await this.ownWorld(h, sessionId, rec?.frameId);
+        const before = await this.trustedEvents(h, world, "keydown", sessionId);
+        st.arrived = async () => ((await within(this.trustedEvents(h, world, "keydown", sessionId), 2_000)) ?? before) > before;
+        const held = st.refusedNow();
+        if (held) return held;
         this.agentInputInFlight += 1;
         try {
           st.dispatched = true;
@@ -2095,6 +2174,16 @@ export class BrowserHost {
     const r = (await this.send(h, "Runtime.evaluate", { expression: "typeof process !== 'undefined' || typeof require !== 'undefined' || typeof window.electron !== 'undefined' || typeof window.modbit !== 'undefined'", returnByValue: true })) as { result: { value?: unknown } };
     return { kind: "isolation", node_reachable: r.result.value === true, partition: h.partition, sandboxed: true, context_isolated: true };
   }
+}
+
+/** How far an action got. */
+interface Dispatch {
+  /** Input that can have an effect was sent. */
+  dispatched: boolean;
+  /** Why the agent's input may not run now, or null: the person may have stopped it or taken over since the request was admitted. */
+  refusedNow: () => Refusal | null;
+  /** For a press: whether the document of the element has had one since. */
+  arrived?: () => Promise<boolean>;
 }
 
 interface FrameTree {

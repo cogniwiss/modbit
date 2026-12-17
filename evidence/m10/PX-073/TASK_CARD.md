@@ -59,6 +59,8 @@ macOS arm64, Node 26, Electron 45.7.0, Playwright. The model is the repository's
 
 Hosted CI found clicks answered as done that no page got. The cause was in the product, not the runners: Chromium drops input for a page it considers hidden, and Playwright hid that by making every page believe it is visible. What was measured, the red run, the fix and the two mutations macOS cannot catch are in `hidden-input-2026-12-17.txt`; docs/22 has the behaviour. The earlier local and packaged runs above passed with this fault present.
 
+A review of that fix found more, all repaired on the same day: clicks that arrived were reported as unknown in documents rewritten by script; sandboxed documents and off-screen frames of another site could not be clicked or typed into; presses in scaled, nested or emulated frames went to the wrong place; and a stop or takeover during the wait for a frame did not hold the press. The red runs, the 16 mutations and what is still not shown are in the same file. Remaining limits: an element in a turned, skewed or mirrored frame, or in a frame held by a document the host does not read (a same-site frame inside another site's frame), is refused (`FRAME_NOT_ACTIONABLE`).
+
 ## The raw entry
 
 `MODBIT_BROWSER_RAW_CDP_PROBE=1` installs a function in the main process that sends one method through the same funnel and deny list. Unset, nothing is installed (asserted). It is not reachable from a renderer, a page or the model.
