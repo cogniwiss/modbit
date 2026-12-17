@@ -50120,6 +50120,11 @@
   },
   {
    "from": "30_PROTOCOL_APIS_AND_EVENT_SCHEMAS.md",
+   "to": "13_DOMAIN_MODEL_AND_STATE_MACHINES.md",
+   "type": "references"
+  },
+  {
+   "from": "30_PROTOCOL_APIS_AND_EVENT_SCHEMAS.md",
    "to": "14_AGENT_RUNTIME_AND_ORCHESTRATION.md",
    "type": "references"
   },

@@ -28,7 +28,7 @@ One JSON file that answers *what exists, what depends on what, what proves what,
 | Edge type | Count | Meaning |
 |---|---:|---|
 | `in_section` | 97 | doc → section |
-| `references` | 580 | doc → doc (explicit filename mention) |
+| `references` | 581 | doc → doc (explicit filename mention) |
 | `depends_on` | 21 | milestone → milestone it requires COMPLETE first |
 | `part_of` | 78 | milestone_task → milestone |
 | `after` | 711 | work item → required COMPLETE work item, including cross-milestone EPR dependencies |
