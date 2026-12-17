@@ -1,0 +1,42 @@
+PX-063: the five faults on the real Core before any product change.
+services/modbit-core/tests/projects_px.rs at the base 45878651 plus the new
+tests only, 2026-12-17, macOS arm64: 12 passed, 5 failed. The first failing
+line of each, shortened:
+
+1 qual_px_063_an_archived_draft_is_still_a_draft_and_is_refused
+  "the Core must refuse": AddProjectMember answered offset 8 with a member of
+  task_state "Queued", archived true.
+2 qual_px_063_the_live_project_limit_holds_for_a_create_and_for_a_return_from_the_archive
+  "the Core must refuse": ArchiveProject(archived false) answered offset 56 with
+  50 live projects already there.
+3 qual_px_063_a_full_project_refuses_one_more_and_re_adding_a_member_is_still_a_no_op
+  Err("PROJECT_FULL", "a project holds at most 200 tasks") for a current member.
+4 qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own_repositorys_project
+  Err("WORKSPACE_MISMATCH", "the task works in <data dir>/worktrees/<id> and
+  `Mine` belongs to <its own repository>").
+5 qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_project
+  GetAgentHeaders answered without project_members
+  ListProjects answered without tasks
+  GetProject answered without tasks
+
+Passed on the unchanged product, so they are proofs and not fixes:
+  qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing
+  qual_px_063_archiving_a_project_leaves_an_executing_member_running_to_its_normal_end
+
+The review's problems on the real Core at 2dc0a7a1 plus the new tests only, the
+same day and machine: 1 passed, 3 failed. Shortened:
+
+6 qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task
+  the project's workspace_root was <data dir>/worktrees/<id>, not the repository.
+7 qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there
+  Err("WORKSPACE_MISMATCH", "the task works in <repository> and `Stored` belongs
+  to <repository>.modbit-worktrees/feature").
+8 qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors
+  GetAttention, GetAgentHeaders, GetProject and ListProjects answered without approvals
+  GetAttention answered without tasks, and without events
+  GetAgentHeaders answered without the worktrees
+
+Not seen to fail before the fix: the desktop test of projects.spec.ts, and the
+one Core check that was added later (GetAttention without the open tasks). Each
+guard behind them was undone instead (mutation-checks.txt), the desktop one
+under its unit test.

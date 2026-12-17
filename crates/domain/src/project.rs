@@ -208,8 +208,6 @@ pub struct Candidate<'a> {
     pub origin: TaskOrigin,
     /// Its lifecycle state.
     pub state: TaskState,
-    /// Whether the person archived its conversation.
-    pub archived: bool,
     /// The workspace root it works in.
     pub workspace_root: Option<&'a str>,
 }
@@ -229,26 +227,53 @@ pub struct Target<'a> {
     pub members: usize,
 }
 
-/// A task that is not a top-level task of the person's own: a subagent's, a
-/// disposable review environment's or a counterfactual replay's. They exist
-/// inside another task's work and are shown inside it.
+/// Whether a task of this origin is a top-level task of the person's own. A
+/// subagent's, a disposable review environment's and a counterfactual
+/// replay's are not: they exist inside another task's work and are shown
+/// inside it.
+///
+/// Every origin is named, with no wildcard, so a new one (an imported
+/// session's, which docs/65 AFW-J03 keeps out of projects) does not compile
+/// until it is decided here.
 #[must_use]
 pub const fn is_top_level(origin: TaskOrigin) -> bool {
-    !matches!(
-        origin,
-        TaskOrigin::Subagent | TaskOrigin::Review | TaskOrigin::Replay
-    )
+    match origin {
+        TaskOrigin::Desktop
+        | TaskOrigin::Cli
+        | TaskOrigin::IdeAdapter
+        | TaskOrigin::ForgeIssue
+        | TaskOrigin::ForgeWebhook
+        | TaskOrigin::Fork
+        | TaskOrigin::Automation => true,
+        TaskOrigin::Subagent | TaskOrigin::Review | TaskOrigin::Replay => false,
+    }
 }
 
-/// A draft: created or queued and not yet started (the list shows it as a
-/// Draft). A draft is not yet work to group.
+/// A draft: created or queued and not yet started. A draft is not yet work to
+/// group. Archiving its conversation starts nothing, so it stays a draft.
 #[must_use]
-pub const fn is_draft(state: TaskState, archived: bool) -> bool {
-    matches!(state, TaskState::Created | TaskState::Queued) && !archived
+pub const fn is_draft(state: TaskState) -> bool {
+    matches!(state, TaskState::Created | TaskState::Queued)
+}
+
+/// Whether a workspace with `live` live projects has room for one more. It is
+/// asked whenever a project becomes live: made, or back from the archive.
+pub fn check_room(live: usize) -> Result<(), Refusal> {
+    if live >= MAX_LIVE_PROJECTS_PER_WORKSPACE {
+        return Err(refuse(
+            "PROJECT_LIMIT",
+            format!(
+                "a workspace holds at most {MAX_LIVE_PROJECTS_PER_WORKSPACE} live projects; archive one first"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Whether `task` may join `project`, given the project it is in now (if
-/// any). The rules of AFW-J03 in the order a person would meet them.
+/// any). The rules of AFW-J03 in the order a person would meet them. A task
+/// the project already holds is not joining: no rule about joining refuses
+/// it, only the project's own archive.
 pub fn check_add(
     target: &Target<'_>,
     task: &Candidate<'_>,
@@ -263,13 +288,16 @@ pub fn check_add(
             ),
         ));
     }
+    if in_project.is_some_and(|(p, _)| p == target.project_id) {
+        return Ok(());
+    }
     if !is_top_level(task.origin) {
         return Err(refuse(
             "TASK_NOT_TOP_LEVEL",
             "only a top-level task can join a project; this task belongs to another task's work",
         ));
     }
-    if is_draft(task.state, task.archived) {
+    if is_draft(task.state) {
         return Err(refuse(
             "TASK_IS_DRAFT",
             "a draft task cannot join a project; start it first",
@@ -293,9 +321,7 @@ pub fn check_add(
             ));
         }
     }
-    if let Some((other, other_name)) = in_project
-        && other != target.project_id
-    {
+    if let Some((_, other_name)) = in_project {
         return Err(refuse(
             "IN_ANOTHER_PROJECT",
             format!(
@@ -335,7 +361,6 @@ mod tests {
             task_id: TaskId::from_bytes([2; 16]),
             origin,
             state,
-            archived: false,
             workspace_root: root,
         }
     }
@@ -361,6 +386,47 @@ mod tests {
         // Already a member of this very project is not a refusal.
         let here = Some((ProjectId::from_bytes([1; 16]), "Alpha"));
         assert!(check_add(&target(false, 3), &ok, here).is_ok());
+        // Nor in a full one, nor when the task could not join today.
+        assert!(check_add(&target(false, MAX_MEMBERS), &ok, here).is_ok());
+        assert!(check_add(&target(false, 3), &other, here).is_ok());
+        assert_eq!(code(&target(true, 3), &ok, here), "PROJECT_ARCHIVED");
+    }
+
+    #[test]
+    fn every_origin_is_top_level_or_part_of_another_tasks_work() {
+        use TaskOrigin as O;
+        for (origin, top) in [
+            (O::Desktop, true),
+            (O::Cli, true),
+            (O::IdeAdapter, true),
+            (O::ForgeIssue, true),
+            (O::ForgeWebhook, true),
+            (O::Fork, true),
+            (O::Automation, true),
+            (O::Subagent, false),
+            (O::Review, false),
+            (O::Replay, false),
+        ] {
+            assert_eq!(is_top_level(origin), top, "{origin:?}");
+            let joins = check_add(
+                &target(false, 0),
+                &task(origin, TaskState::Running, Some("/w/a")),
+                None,
+            );
+            match joins {
+                Ok(()) => assert!(top, "{origin:?}"),
+                Err((code, _)) => assert_eq!((code, top), ("TASK_NOT_TOP_LEVEL", false)),
+            }
+        }
+    }
+
+    #[test]
+    fn a_workspace_has_room_up_to_its_limit() {
+        assert!(check_room(MAX_LIVE_PROJECTS_PER_WORKSPACE - 1).is_ok());
+        assert_eq!(
+            check_room(MAX_LIVE_PROJECTS_PER_WORKSPACE).unwrap_err().0,
+            "PROJECT_LIMIT"
+        );
     }
 
     #[test]

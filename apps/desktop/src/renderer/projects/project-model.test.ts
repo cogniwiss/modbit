@@ -54,8 +54,13 @@ test("the project menu offers every live project (the Core refuses what is not a
 
 test("workspace choices: the task's own first, then the tasks' and projects' workspaces once each; a subagent's is not offered", () => {
   const rows = [header({ workspaceRoot: "/w/b" }), header({ workspaceRoot: "/w/a" }), header({ workspaceRoot: "/w/a" }), header({ workspaceRoot: "/w/sub", subagent: true })];
-  assert.deepEqual(workspaceChoices(rows, [project({ workspaceRoot: "/w/c" })], "/w/a"), ["/w/a", "/w/b", "/w/c"]);
+  assert.deepEqual(workspaceChoices(rows, [project({ workspaceRoot: "/w/c" })], header({ workspaceRoot: "/w/a" })), ["/w/a", "/w/b", "/w/c"]);
   assert.deepEqual(workspaceChoices([], []), []);
+});
+
+test("workspace choices: the selected task's worktree is not a workspace; the checkout it was made from is, and is first", () => {
+  const isolated = header({ workspaceRoot: "/data/worktrees/2020", checkoutRoot: "/w/a" });
+  assert.deepEqual(workspaceChoices([header({ workspaceRoot: "/w/b" }), isolated], [], isolated), ["/w/a", "/w/b"]);
 });
 
 test("a command id is 32 hex characters and never repeats", () => {

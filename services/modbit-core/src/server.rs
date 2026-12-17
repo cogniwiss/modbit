@@ -5852,7 +5852,10 @@ pub(crate) async fn handle_command_as(
                 Ok(None) => return reject(cid, "UNKNOWN_SESSION", session_id.to_string()),
                 Err(e) => return reject(cid, error_code(&e), e.to_string()),
             }
-            let items = crate::attention::attention(&store, session_id);
+            let items = match crate::attention::attention(&store, session_id) {
+                Ok(items) => items,
+                Err(e) => return reject(cid, error_code(&e), e.to_string()),
+            };
             let view = wire::AttentionView {
                 items: items
                     .into_iter()

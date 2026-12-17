@@ -382,12 +382,18 @@ pub(crate) fn registry(store: &EventStore) -> Vec<Record> {
     fold(store, &events).into_values().collect()
 }
 
-/// The worktrees one session made.
+/// The worktrees one session made, none when the log cannot be read.
 pub(crate) fn registry_of_session(store: &EventStore, session: &SessionId) -> Vec<Record> {
-    let events = store
-        .read_session_of_types(session, REGISTRY_TYPES, 0)
-        .unwrap_or_default();
-    fold(store, &events).into_values().collect()
+    read_registry_of_session(store, session).unwrap_or_default()
+}
+
+/// The worktrees one session made, or why the log could not be read.
+pub(crate) fn read_registry_of_session(
+    store: &EventStore,
+    session: &SessionId,
+) -> modbit_event_store::Result<Vec<Record>> {
+    let events = store.read_session_of_types(session, REGISTRY_TYPES, 0)?;
+    Ok(fold(store, &events).into_values().collect())
 }
 
 /// The worktree record of `task`, when one was made for it.
@@ -404,6 +410,32 @@ pub(crate) fn origin_of(store: &EventStore, session: SessionId, root: &str) -> O
         .into_iter()
         .find(|r| !r.removed && same_path(&r.path, root))
         .map(|r| r.origin_root)
+}
+
+/// `root` and, when the log records it as a worktree (there or cleaned up, of
+/// any session), the checkout that was made from, and so on to a root that is
+/// no worktree: the workspace, last. It says where work belongs and grants
+/// nothing; trust is [`origin_of`]'s, which a removed worktree no longer has.
+pub(crate) fn recorded_checkouts_of(
+    store: &EventStore,
+    root: &str,
+) -> modbit_event_store::Result<Vec<String>> {
+    let events = store.read_all_of_types_to_end(REGISTRY_TYPES, 0)?;
+    let records = fold(store, &events);
+    let mut places = vec![root.to_owned()];
+    while let Some(origin) = records
+        .values()
+        .filter(|r| same_path(&r.path, &places[places.len() - 1]))
+        // A path used twice names the worktree that is there, else the last one.
+        .max_by_key(|r| (!r.removed, r.created_at_ms))
+        .map(|r| r.origin_root.clone())
+    {
+        if places.iter().any(|p| same_path(p, &origin)) {
+            break;
+        }
+        places.push(origin);
+    }
+    Ok(places)
 }
 
 // ---- provisioning ----

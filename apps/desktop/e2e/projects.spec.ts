@@ -304,7 +304,7 @@ test("PX-063/064: a project is created, filled by menu, drag and keyboard, refus
   }
 });
 
-test("PX-063: the main process rejects invalid project arguments before the Core sees them, and a lease-less or foreign command is the Core's refusal", async () => {
+test("PX-063: the main process rejects invalid project arguments before the Core sees them, and a well-formed command the Core refuses keeps the Core's code", async () => {
   test.setTimeout(120_000);
   const repo = makeRepo(mkdtempSync(join(tmpdir(), "modbit-proj-args-")));
   const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-projargs-"));
@@ -324,6 +324,58 @@ test("PX-063: the main process rejects invalid project arguments before the Core
     // The Core's own validation: a name that is too long reaches it and is refused with its code.
     expect(await call(`window.modbit.createProject("${sid}", { name: "${"n".repeat(81)}", workspaceRoot: "${repo}" })`)).toContain("PROJECT_NAME_INVALID");
     expect((await coreProjects(page)).projects).toEqual([]);
+  } finally {
+    await closeApp(app);
+  }
+});
+
+test("PX-063: a project made from a task in a worktree of its own is bound to the task's repository and takes the task, while the worktree is there and after its cleanup", async () => {
+  test.setTimeout(180_000);
+  const repo = makeRepo(mkdtempSync(join(tmpdir(), "modbit-proj-wt-")));
+  const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-projwt-"));
+  const { app, page } = await launch(dataDir, { env: { MODBIT_WORKTREE_PROTECT_MS: "1", MODBIT_WORKTREE_CLEANUP_CATCHUP_MS: "3600000", MODBIT_WORKTREE_CLEANUP_INTERVAL_MS: "3600000" } });
+  try {
+    await setContentSize(app, page, 1280, 800);
+    await queueTask(page, "Plain task", repo);
+    const sid = await session(page);
+    await page.evaluate(([s, r]) => window.modbit.trustRepository(s!, r!), [sid, repo]);
+    const { taskId } = await page.evaluate(([s, c, r]) => window.modbit.createTask(s!, "Isolated task", c!, r!, undefined, { isolation: "WORKTREE" }), [sid, hex32(), repo]);
+    await page.evaluate(([s, t]) => window.modbit.cancelTask(s!, t!), [sid, taskId]);
+    const header = async () => (await page.evaluate((s) => window.modbit.agentHeaders(s, true), sid)).headers.find((h) => h.taskId === taskId)!;
+    const { workspaceRoot: path, checkoutRoot } = await header();
+    expect(checkoutRoot).toBeTruthy();
+    expect(path).not.toBe(checkoutRoot);
+    await rowOf(page, taskId).click();
+    await expect(rowOf(page, taskId)).toHaveAttribute("data-selected", "true");
+
+    // Create with the workspace the dialog itself puts first, then add the task by its menu.
+    const createAndAdd = async (name: string, offered: string) => {
+      await openListMore(page);
+      await page.getByTestId("agents-new-project").click();
+      const dialog = page.getByTestId("project-new-dialog");
+      await expect(dialog.getByTestId("project-workspace")).toHaveValue(offered);
+      await dialog.getByTestId("project-name").fill(name);
+      await dialog.getByTestId("project-new-create").click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByTestId("project-page")).toHaveAttribute("data-state", "ready");
+      const pid = (await page.getByTestId("project-page").getAttribute("data-project-id"))!;
+      expect((await coreProjects(page)).projects.find((p) => p.projectId === pid)!.workspaceRoot).toBe(checkoutRoot);
+      await rowOf(page, taskId).hover();
+      await rowOf(page, taskId).getByTestId("agent-project-menu").click();
+      await page.getByRole("menuitemcheckbox", { name: `Add to ${name}` }).click();
+      await expect.poll(() => membersOf(page, pid)).toEqual([taskId]);
+      await page.evaluate(([s, p, t]) => window.modbit.removeProjectMember(s!, p!, t!), [sid, pid, taskId]);
+    };
+    await createAndAdd("While there", checkoutRoot!);
+
+    const worktreeId = (await page.evaluate(() => window.modbit.listWorktrees())).worktrees.find((w) => w.taskId === taskId)!.worktreeId;
+    await expect.poll(() => page.evaluate(([s, w]) => window.modbit.removeWorktree(s!, w!, false).then(() => "removed", (e: Error) => e.message), [sid, worktreeId])).toBe("removed");
+    expect((await header()).checkoutRoot || "").toBe("");
+    // A fresh window knows the task only by the path it worked in, and offers that path first.
+    await page.reload();
+    await rowOf(page, taskId).click();
+    await expect(rowOf(page, taskId)).toHaveAttribute("data-selected", "true");
+    await createAndAdd("Cleaned up", path);
   } finally {
     await closeApp(app);
   }
