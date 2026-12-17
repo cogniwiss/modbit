@@ -64,6 +64,24 @@ Further unit tests are in `accounting.rs`, `statistics.rs`, `outcome-statistics`
 
 `mutation-check-2026-12-17.txt`: 12 changes undone one at a time, 12 caught. One of them is the mutation QUAL-PX-133 names (the final leg credited with the whole request).
 
+## Suites at the commit before this table (macOS arm64)
+
+| Suite | Passed | Failed |
+| --- | --- | --- |
+| outcome-statistics, policy-lab, context-economics, protocol | 63 | 0 |
+| modbit-core binaries' unit tests | 138 | 0 |
+| px_133_leg_samples | 4 | 0 |
+| px_236_learning_tenants | 3 | 0 |
+| px_136_paired | 5 | 0 |
+| px_048_changes | 11 | 0 |
+| run_control | 31 | 0 |
+| context_rules_pack | 21 | 0 |
+| surface_protocol | 211 | 0 |
+| modbit-cli | 34 | 0 |
+| packages/surface-protocol (typecheck, and its tests) | 73 | 0 |
+
+`cargo fmt --all --check`, `cargo clippy --locked --workspace --all-targets -- -D warnings` and `tools/lint_policy.sh` exit 0. The other Core test files and the desktop suites were not run.
+
 ## Not proven
 
 - The live run QUAL-PX-133 asks for was not made. No live provider was used.
