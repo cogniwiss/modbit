@@ -78,6 +78,10 @@ As built (PX-224, first part): `crates/retrieval/src/history.rs` holds the newes
 
 `search.graph` states the history it answered from in `history`: `state` (`read`, `no_repository`, `no_commits`, `failed`), the `head`, the `window`, `commits_read`, whether that is `complete`, and the `reason` when something is missing. A failed read is never stored and takes the stored history from nobody. `GetIndexStatus` lists it as the component `history`, which may also be `refreshed` or `unavailable`.
 
+`search.graph` also returns `facts`: each owner and each co-changed file as a claim of the knowledge map's own type (`crates/retrieval/src/knowledge.rs`), kind `history_owner` or `cochange`. A claim names its `path` and `value`, its `sources` (path and digest of the bytes on disk at the moment of the answer; a file that is gone has none and stays in `names`) and its `basis`: the HEAD read, the newest commit that supports it, how many commits do of how many that touched the path, and the window. An owner here is an author name counted in commits. It is not an assignment.
+
+A claim of `knowledge.map` that a module is imported or tested by others has those files among its sources, for tests also the files through which the test reaches the module, so editing or deleting one makes the claim `stale` or `missing`.
+
 ## Answers to a child that reads part of the worktree
 
 As built (REQ-PX-116, PX-224): `services/modbit-core/src/tools.rs::scope_results` cuts every answer of the search port to the `fs.read` selectors of the child's lease. Every key an answer may carry is classified in `scope_key`; an object that names a file outside the scope, at its own level, in an object nested in it or in what it was derived from, is dropped whole. A key nobody classified is removed with its value and counted in `withheld_unclassified`, so a new field that bears a path fails closed. `evidence.search` with `scope: session` is answered from the child's own task, and the answer's `scope` says so.

@@ -3707,9 +3707,9 @@ fn scope_key(key: &str) -> ScopeKey {
             ScopeKey::Open
         }
         // The evidence graph and the knowledge map.
-        "history" | "state" | "head" | "window" | "commits_read" | "revision" | "owners"
-        | "commits" | "changed_lines" | "sha" | "author" | "date" | "subject" | "exports"
-        | "claim" | "status" | "text" => ScopeKey::Open,
+        "facts" | "basis" | "value" | "commit" | "of" | "history" | "state" | "head" | "window"
+        | "commits_read" | "revision" | "owners" | "commits" | "changed_lines" | "sha"
+        | "author" | "date" | "subject" | "exports" | "claim" | "status" | "text" => ScopeKey::Open,
         // Recorded evidence, the pack and the ledger.
         "offset"
         | "event_type"
@@ -4173,7 +4173,19 @@ impl IndexPort {
                                     .filter(|sym| sym.container.is_none())
                                     .map(|sym| (sym.kind.clone(), sym.name.clone()))
                                     .collect(),
-                                imports: view.imports.iter().map(|(p, _)| p.clone()).collect(),
+                                // All of them: a claim about who imports a
+                                // module rests on these (PX-224).
+                                imports: graph
+                                    .query(&modbit_retrieval::GraphQuery {
+                                        path: p.clone(),
+                                        relation: "imports".into(),
+                                        depth: 1,
+                                        max: usize::MAX,
+                                    })
+                                    .imports
+                                    .into_iter()
+                                    .map(|(p, _)| p)
+                                    .collect(),
                                 tests: view.tests.clone(),
                             }
                         })
@@ -4589,7 +4601,27 @@ impl IndexPort {
                     depth,
                     max: req.max_hits,
                 });
-                serde_json::json!({"graph": view})
+                // The history's owners and co-changed files again, each as a
+                // claim with what it rests on (PX-224). The digest is that of
+                // the file as it is on disk, also when it was edited since
+                // the index last looked; a file above the index's own ceiling
+                // is not read again for it.
+                let digest = |p: &str| match idx.file(p) {
+                    Some(f) if f.size as usize > modbit_retrieval::index::MAX_FILE_BYTES => {
+                        Some(f.content_hash.clone())
+                    }
+                    _ => idx
+                        .read_now(p)
+                        .map(|b| hex::encode(sha2::Sha256::digest(&b))),
+                };
+                let facts = modbit_retrieval::knowledge::history_claims(
+                    &view.path,
+                    graph.history(),
+                    &view.owners,
+                    &view.cochange,
+                    &digest,
+                );
+                serde_json::json!({"graph": view, "facts": facts})
             }
             "symbol_graph" => {
                 let args: serde_json::Value = serde_json::from_str(&req.query)

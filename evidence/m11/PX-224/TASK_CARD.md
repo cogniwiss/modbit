@@ -38,3 +38,17 @@ Existing assertions changed: the component counts of `px_111_*`, the memory qual
 Cost: one more Git process on each answer that reads history. Not measured on a large repository or on Windows.
 
 Found afterwards, in this branch's own work and before it: the searches of one turn run side by side and a search took each index lock by one try, so the second was answered `INDEX_BUSY`. That could happen before this branch; asking Git while the graph was locked made it frequent enough to fail a `px_224` test in `surface_protocol.rs`. Git is now asked with no index locked, and a search waits up to two seconds for each lock. `px_224_searches_side_by_side_wait_for_the_indexes_and_are_not_refused` runs 90 answers over six connections; with the wait set to zero it failed in two runs of three, so it catches the fault often, not always. `GetImpact` still tries each lock once, as before.
+
+## 2. Facts with provenance
+
+Reproduced first: `knowledge.map` on a real Core still called the `tests` claim of a module `fresh` after its only test file had been emptied (`px_224_a_tests_claim_of_the_knowledge_map_is_stale_once_its_test_changed`); the crate test `a_tests_or_dependents_claim_follows_the_files_it_is_really_derived_from` failed the same way. The cause: both kinds of claim listed only the module's own files as sources. Seen to fail for want of the thing: `search.graph` had no `facts`.
+
+Built, on the existing `Claim` and `ClaimSource`:
+
+- `Claim` gains `path`, `value` and `basis` (`CommitBasis`), empty for a claim about a module. `knowledge::history_claims` makes one claim per owner and per co-changed file; `search.graph` returns them as `facts`, beside the old arrays, which are unchanged.
+- `dependents` claims carry the importing files as sources; `tests` claims carry the test files and the files between test and module, up to the graph's depth of three. The map now receives every import of a file; it was cut at 100.
+- A child with a read scope gets no fact whose source or named file lies outside it (the `files`, `sources` and `names` rules of section 0; mutation M2.7).
+
+Tests: the two above and `px_224_owners_and_cochange_name_their_digest_commit_and_window` (real Core, real Git), which also edits a file behind the Core's back and expects the new digest.
+
+Not done: a file that starts to import a module after the map was made does not mark the map's `dependents` claim stale; only files named by a claim are followed.

@@ -4637,6 +4637,145 @@ async fn px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history
     assert_eq!(g["history"]["state"], "no_commits", "{g}");
 }
 
+/// sha256 of a file as it is now.
+fn digest_of(root: &std::path::Path, path: &str) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha256::digest(
+        std::fs::read(root.join(path)).unwrap(),
+    ))
+}
+
+/// PX-224: an owner and a co-changed file are each a claim that names the
+/// path, what it rests on (the files' digests as they are now and the newest
+/// commit that supports it) and the window it was counted in.
+#[tokio::test]
+async fn px_224_owners_and_cochange_name_their_digest_commit_and_window() {
+    let (repo, root) = self::repo(&[("README.md", "r\n")]);
+    let first = commit_as(
+        repo.path(),
+        "ann",
+        "one",
+        &[
+            ("src/a.rs", "// 1\n"),
+            ("src/b.rs", "// 1\n"),
+            ("src/gone.rs", "// 1\n"),
+        ],
+    );
+    let second = commit_as(
+        repo.path(),
+        "ann",
+        "two",
+        &[("src/a.rs", "// 2\n"), ("src/b.rs", "// 2\n")],
+    );
+    std::fs::remove_file(repo.path().join("src/gone.rs")).unwrap();
+    let head = commit_as(repo.path(), "bea", "three", &[("src/a.rs", "// 3\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "facts").await;
+    let ask = json!({"path": "src/a.rs", "relation": "all"});
+    let v = s.tool_json(&t, "search.graph", ask.clone()).await;
+    let facts = v["facts"].as_array().expect("facts").clone();
+    let find = |kind: &str, value: &str| {
+        facts
+            .iter()
+            .find(|f| f["kind"] == kind && f["value"] == value)
+            .unwrap_or_else(|| panic!("no {kind} {value}: {v}"))
+            .clone()
+    };
+    let window = |commit: &str, commits: u32| {
+        json!({"head": head, "commit": commit, "commits": commits, "of": 3,
+               "window": 200, "commits_read": 4, "complete": true})
+    };
+    let a = json!({"path": "src/a.rs", "content_hash": digest_of(repo.path(), "src/a.rs")});
+    let b = json!({"path": "src/b.rs", "content_hash": digest_of(repo.path(), "src/b.rs")});
+    let ann = find("history_owner", "ann");
+    assert_eq!(ann["path"], "src/a.rs");
+    assert_eq!(ann["sources"], json!([a]));
+    assert_eq!(ann["basis"], window(&second, 2));
+    assert_eq!(find("history_owner", "bea")["basis"], window(&head, 1));
+    let with_b = find("cochange", "src/b.rs");
+    assert_eq!(with_b["sources"], json!([a, b]));
+    assert_eq!(with_b["basis"], window(&second, 2));
+    // A file that is gone has no digest; the commit still says where it is from.
+    let with_gone = find("cochange", "src/gone.rs");
+    assert_eq!(with_gone["sources"], json!([a]));
+    assert_eq!(with_gone["names"], json!(["src/gone.rs"]));
+    assert_eq!(with_gone["basis"]["commit"], json!(head), "deleted in it");
+    let _ = first;
+    // The old arrays say the same, and each entry has its fact.
+    assert_eq!(v["graph"]["owners"], json!([["ann", 2], ["bea", 1]]));
+    assert_eq!(
+        facts.len(),
+        v["graph"]["owners"].as_array().unwrap().len()
+            + v["graph"]["cochange"].as_array().unwrap().len()
+    );
+    // An edit the Core did not make: the fact carries the digest of now.
+    std::fs::write(repo.path().join("src/a.rs"), "// 4\n").unwrap();
+    let v = s.tool_json(&t, "search.graph", ask).await;
+    for f in v["facts"].as_array().unwrap() {
+        assert_eq!(
+            f["sources"][0]["content_hash"],
+            json!(digest_of(repo.path(), "src/a.rs")),
+            "{f}"
+        );
+    }
+    // No history, no fact, and the reason is stated.
+    let plain = tempfile::tempdir().unwrap();
+    std::fs::write(plain.path().join("a.txt"), "a\n").unwrap();
+    let t = s.task(&plain.path().to_string_lossy(), "plain").await;
+    let v = s
+        .tool_json(
+            &t,
+            "search.graph",
+            json!({"path": "a.txt", "relation": "owners"}),
+        )
+        .await;
+    assert_eq!(v["facts"], json!([]), "{v}");
+    assert_eq!(v["graph"]["history"]["state"], "no_repository");
+}
+
+/// PX-224 on REQ-EV-0060's map: the claim that a module is exercised by a test
+/// goes stale when the test changes, not only when the module does.
+#[tokio::test]
+async fn px_224_a_tests_claim_of_the_knowledge_map_is_stale_once_its_test_changed() {
+    let (_repo, root) = self::repo(&[
+        ("src/a.ts", "export function a() { return 1; }\n"),
+        ("tests/a.test.ts", "import { a } from \"../src/a\";\na();\n"),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "map").await;
+    let status = |v: &serde_json::Value, kind: &str| {
+        v["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["claim"]["module"] == "src" && c["claim"]["kind"] == kind)
+            .unwrap_or_else(|| panic!("no {kind} claim: {v}"))["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let v = s.tool_json(&t, "knowledge.map", json!({})).await;
+    assert_eq!(status(&v, "tests"), "fresh", "{v}");
+    assert_eq!(status(&v, "dependents"), "fresh", "{v}");
+    let hash = digest_of(std::path::Path::new(&root), "tests/a.test.ts");
+    s.tool_json(&t, "fs.read", json!({"path": "tests/a.test.ts"}))
+        .await;
+    s.tool_json(
+        &t,
+        "change.apply",
+        json!({"path": "tests/a.test.ts", "op": "replace", "content": "// nothing left\n", "expected_content_hash": hash}),
+    )
+    .await;
+    let v = s.tool_json(&t, "knowledge.map", json!({})).await;
+    assert_eq!(status(&v, "tests"), "stale", "{v}");
+    assert_eq!(status(&v, "dependents"), "stale", "{v}");
+    assert_eq!(status(&v, "contents"), "fresh", "{v}");
+}
+
 /// PX-224: the searches of one turn run side by side over one set of indexes.
 /// The second waits for the first; it is not refused for coming second.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
