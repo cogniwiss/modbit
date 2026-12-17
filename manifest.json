@@ -7,8 +7,8 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2695,
-    "docs_bytes": 2534268
+    "root_and_tooling": 2696,
+    "docs_bytes": 2536761
   },
   "sections": [
     {
@@ -239,8 +239,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Browser and Computer-Use Architecture",
-      "bytes": 34654,
-      "sha256": "56f890702cbab120a8c16235193e7f7ef524a9726659a27fc1f84581388fe595"
+      "bytes": 37147,
+      "sha256": "120d7691bb20ad20d6841b41bb201611413c3733b8d07b1c2d7fc676352bfb07"
     },
     {
       "path": "docs/23_SECURITY_POLICY_EFFECT_LEDGER.md",
@@ -2990,13 +2990,18 @@
     },
     {
       "path": "evidence/m10/PX-073/TASK_CARD.md",
-      "bytes": 10365,
-      "sha256": "0138d673bbada02bc635a0be3fef0150c127cdbd6dc49cefe57c3b40fa93c76c"
+      "bytes": 11525,
+      "sha256": "3195df46587764c5803680e52cdfb9b62fa6ca5afb589ce590f646a4879c7098"
     },
     {
       "path": "evidence/m10/PX-073/browser-e2e-final-2026-12-16.txt",
       "bytes": 4168,
       "sha256": "fffe9906a104e8678de839b6ccc05b3ee4cd334e7356373f43015ba333d97d42"
+    },
+    {
+      "path": "evidence/m10/PX-073/hidden-input-2026-12-17.txt",
+      "bytes": 6614,
+      "sha256": "d69c74fbfa0275041bca9bd16ecd16cc19015a321c8f6dfe4256226d022e1154"
     },
     {
       "path": "evidence/m10/PX-073/mutation-check-2026-12-16.txt",

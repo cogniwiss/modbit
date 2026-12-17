@@ -14,14 +14,14 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | Section | Range | Files | Bytes |
 |---|---|---:|---:|
 | Authority and orientation | 00–09 | 8 | 94232 |
-| Architecture and subsystems | 10–29 | 20 | 423551 |
+| Architecture and subsystems | 10–29 | 20 | 426044 |
 | Implementation specifications | 30–39 | 10 | 197282 |
 | Requirements, tasks and traceability | 40–49 | 10 | 352558 |
 | Verification and testing | 50–69 | 20 | 1084489 |
 | Delivery and operations | 70–79 | 10 | 136461 |
 | Agent process and governance | 80–97 | 18 | 230476 |
 | Live state | 98–99 | 1 | 15219 |
-| **Total docs** | | **97** | **2534268** |
+| **Total docs** | | **97** | **2536761** |
 
 ## Specification files (`docs/`)
 
@@ -47,7 +47,7 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | 19 | `docs/19_DURABLE_STATE_MEMORY_COMPACTION_CHECKPOINTS.md` | Durable State, Memory, Compaction, and Checkpoints | architecture | 19543 | `ca76cc720da6a417520949022612758b9fd8b500eb0eec9ba5087ee270263976` |
 | 20 | `docs/20_WORKSPACE_GIT_AND_TRUSTED_CODE_SURFACE.md` | Workspace, Git, Worktrees, Diagnostics, and Trusted Code Surface | architecture | 14525 | `f91bd256389dfc413f944e08e051c3e300ca3724f6694365a56e611f26f272df` |
 | 21 | `docs/21_TERMINAL_EXECUTION_AND_SANDBOX.md` | Terminal, Execution Router, and Sandbox Architecture | architecture | 32872 | `c42c38783adb46671bf7c0a3d3d078b39b4f58a31fe524308f72547f36e673d2` |
-| 22 | `docs/22_BROWSER_AND_COMPUTER_USE.md` | Browser and Computer-Use Architecture | architecture | 34654 | `56f890702cbab120a8c16235193e7f7ef524a9726659a27fc1f84581388fe595` |
+| 22 | `docs/22_BROWSER_AND_COMPUTER_USE.md` | Browser and Computer-Use Architecture | architecture | 37147 | `120d7691bb20ad20d6841b41bb201611413c3733b8d07b1c2d7fc676352bfb07` |
 | 23 | `docs/23_SECURITY_POLICY_EFFECT_LEDGER.md` | Security, Policy, Capabilities, Secrets, and Effect Ledger | architecture | 20729 | `785dbcda2a18b0a49e4f4f4252f15328220265aa3bb8d2bd93916e4378de3429` |
 | 24 | `docs/24_CLOUD_CONTROL_PLANE_AND_SYNC.md` | Cloud Control Plane, Remote Execution, and Sync | architecture | 19688 | `ecd189c97f56b8f286422e5782a970987b3c3ba548f725239e41087a951a1884` |
 | 25 | `docs/25_MULTIMODAL_MEDIA_AND_NOTEBOOK_RUNTIME.md` | Multimodal, Media and Notebook Runtime | architecture | 11439 | `faad15c28375e2199e68b0876fb9add890dbc52bf36ebb562480b132d7bb23b2` |
@@ -541,8 +541,9 @@ A dossier package is valid only if every path below exists with the listed SHA-2
 | `evidence/m10/PX-071/real-helper-ax-tests-run1-flake.log` | retained evidence | 4183 | `0637344aa756af398a932ec90aec41497c915e6e70e64abd466bbcc64653ea82` |
 | `evidence/m10/PX-071/real-helper-ax-tests.log` | retained evidence | 6785 | `dae03071b069c1ac8fd42619c2c43db556a7c0653a13e08e8217ae3c1346104d` |
 | `evidence/m10/PX-071/tests.log` | retained evidence | 1630 | `1d569d7766f2993dd811ebf61c7f59271b599cfc27e69844648906cf280d404e` |
-| `evidence/m10/PX-073/TASK_CARD.md` | retained evidence | 10365 | `0138d673bbada02bc635a0be3fef0150c127cdbd6dc49cefe57c3b40fa93c76c` |
+| `evidence/m10/PX-073/TASK_CARD.md` | retained evidence | 11525 | `3195df46587764c5803680e52cdfb9b62fa6ca5afb589ce590f646a4879c7098` |
 | `evidence/m10/PX-073/browser-e2e-final-2026-12-16.txt` | retained evidence | 4168 | `fffe9906a104e8678de839b6ccc05b3ee4cd334e7356373f43015ba333d97d42` |
+| `evidence/m10/PX-073/hidden-input-2026-12-17.txt` | retained evidence | 6614 | `d69c74fbfa0275041bca9bd16ecd16cc19015a321c8f6dfe4256226d022e1154` |
 | `evidence/m10/PX-073/mutation-check-2026-12-16.txt` | retained evidence | 5472 | `ffcbc85260a78fc4c54aaedb201498af5f4855638e2b99b87cd53f2432ff3f1c` |
 | `evidence/m10/PX-073/neighbours-e2e-2026-12-16.txt` | retained evidence | 5237 | `4b6f18eafeb3130b8fe965c89cb0c4382995f494f7f722b75682ed5bd6a68f33` |
 | `evidence/m10/PX-073/packaged-e2e-2026-12-16.txt` | retained evidence | 3266 | `52d6bd7b95082a922094a548dc445c699620dfbed577608e833acd9c9dcb523b` |

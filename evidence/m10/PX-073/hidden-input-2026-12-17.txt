@@ -57,3 +57,23 @@ GREEN: browser-unwatched.spec.ts --repeat-each=10: 110 of 110. All browser specs
 
 NOT SHOWN: the same check before a credential is filled (the same code as a fill, no spec of its own); any of this on Linux or Windows
 (the hosted runs will); a page that puts something else under the pointer in the moment between the last look and the press.
+
+LATER THE SAME DAY, on 507d8b3a, which repairs the review's faults.
+
+PACKAGED, macOS arm64 (unsigned): browser-boundary, browser-hardening, browser-emulation, packaged-harness: 20 of 20.
+
+LINUX, the real app with the real Core in a local container (Debian 12, arm64, xvfb; the hosted runners are Ubuntu on x64, and this is the
+development build, not the package):
+  browser-unwatched, -boundary, -hardening, -emulation, two rounds: 29 of 29, then 28 of 29.
+  The one failure was the test's: browser-boundary.spec.ts:102 asked that nothing at all be sent to the page while the denied methods were
+  tried, and the Core's own reading of the page at the end of the turn fell in that window (Page.getFrameTree, DOM.getDocument,
+  Accessibility.getFullAXTree, DOM.getBoxModel; no denied method). It now asks that no denied method was sent, and that the recorder
+  recorded. Corrected: 12 of 12 on Linux, 5 of 5 on macOS.
+  browser-unwatched --repeat-each=3: 33 of 33.
+
+MUTATIONS on Linux, the first two cases of browser-unwatched, twice each:
+  not put in the window    caught, 4 of 4 failed
+  not kept awake           caught, 4 of 4 failed
+  no frame awaited         SURVIVES, 4 of 4 passed: no spec shows on either system that the wait is needed; it rests on the probe
+
+STILL NOT SHOWN: anything on Windows; the package on Linux; x64 Linux.

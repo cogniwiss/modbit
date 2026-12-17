@@ -153,7 +153,11 @@ test("PX-073: every denied DevTools-protocol domain and method is refused typed 
     // The rung reaches the page for a method that is not denied, so a refusal below is the list's and not a dead wire.
     expect(await raw("Runtime.evaluate", { expression: "document.title", returnByValue: true })).toMatchObject({ ok: true, result: { result: { value: "Guarded" } } });
     for (const [m, p] of methods) expect(await raw(m, p), m).toMatchObject({ ok: false, code: "CDP_DENIED" });
-    expect(await app.evaluate(() => (globalThis as { __sent?: string[] }).__sent!.filter((m) => m !== "Runtime.evaluate"))).toEqual([]);
+    // The Core reads the page on its own when a turn ends, and that read can fall in this window: what may never leave is a denied method.
+    const sent = await app.evaluate(() => (globalThis as { __sent?: string[] }).__sent!);
+    expect(sent, "the recorder sees what leaves").toContain("Runtime.evaluate");
+    const denied = new Set(methods.map(([m]) => m));
+    expect(sent.filter((m) => denied.has(m))).toEqual([]);
     expect(await facts()).toEqual(before);
     expect(site.hits.length, "nothing was fetched").toBe(hits);
 
