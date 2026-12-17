@@ -225,7 +225,7 @@
         "modbit-observability"
       ],
       "boundary": "in-tree",
-      "counterparty": "an OpenTelemetry collector over OTLP/HTTP JSON at a configured endpoint: off by default, refused when device policy says telemetry is off or the host is outside its allow-list, redacted and bounded, never blocking a run. The suite uses a collector stub on a real local socket; no production collector (Grafana, Honeycomb, Datadog) has been run against it",
+      "counterparty": "an OpenTelemetry collector over OTLP/HTTP JSON at a configured endpoint: off by default, named only by the device or organization policy, refused when device policy says telemetry is off or the host is outside its allow-list, allow-listed, redacted and bounded, never blocking a run. The suite uses its own collector process, which decodes OTLP/JSON strictly; neither the OpenTelemetry project's otelcol nor a production collector (Grafana, Honeycomb, Datadog) has been run against it",
       "levels": {
         "integration": [
           "services/modbit-core/tests/px_139_otel.rs::qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs",

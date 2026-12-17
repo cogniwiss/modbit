@@ -279,6 +279,10 @@ pub struct AgentExecutionCapsule {
     /// Domain context from the profile's body.
     #[serde(default)]
     pub profile_context: String,
+    /// REQ-PX-230: what the harness configuration adds to the profile's own
+    /// instructions. Absent from a capsule without any, as before it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile_guidance: String,
 }
 
 /// The typed result a child hands back (docs/14 "Agent-to-agent
@@ -357,8 +361,8 @@ pub struct DelegationOutcome {
     pub wall_clock_ms: u64,
     /// `PASSED` | `FAILED` | `NO_CHECKS` | `NOT_RUN`.
     pub verification: String,
-    /// The record's verified success with a final outcome of `pass` and no
-    /// independent review still under way.
+    /// The record's verified success with a final outcome of `pass`, no
+    /// independent review still under way and none required that did not run.
     pub verified: bool,
     /// Verified with no repair attempt, escalation or revision.
     pub first_pass: bool,
@@ -366,6 +370,11 @@ pub struct DelegationOutcome {
     pub final_outcome: String,
     /// An independent review of the child's candidate was under way.
     pub review_pending: bool,
+    /// The child's candidate needs an independent review that nothing has
+    /// decided and that is not under way: it could not be started, or it
+    /// ended without a report. The obligation stands for a person.
+    #[serde(default)]
+    pub review_unmet: bool,
     /// Repair attempts the child recorded.
     pub repair_turns: u32,
 }
@@ -376,7 +385,7 @@ impl DelegationOutcome {
     /// summary or status never does.
     #[must_use]
     pub fn settles_done(&self) -> bool {
-        self.verified && !self.review_pending
+        self.verified && !self.review_pending && !self.review_unmet
     }
 }
 

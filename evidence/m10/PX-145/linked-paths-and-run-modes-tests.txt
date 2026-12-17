@@ -1,0 +1,14 @@
+PX-145 / PX-144 gap closure, 2026-12-16, macOS arm64, rustc 1.97.1, worktree of origin/main b8240349. Scripted model only; no live provider.
+
+cargo fmt --all --check: exit 0
+cargo clippy --locked --workspace --all-targets -- -D warnings: exit 0
+tools/lint_policy.sh: exit 0
+python3 tools/example_runner.py: exit 0
+apps/desktop pnpm typecheck: exit 0; pnpm test: 492 pass, 0 fail
+apps/desktop e2e approvals.spec.ts and autonomy.spec.ts: 11 passed, 2 skipped (the live specs)
+cargo test -p modbit-retrieval -p modbit-prompt-compiler -p modbit-policy -p modbit-verification -p modbit-workspace -p modbit-context: 0 failed
+cargo test --locked --no-fail-fast -p modbit-core: 792 passed, 2 failed, 29 ignored, with other builds on the machine (load average 12 to 15).
+  The two: px_132_services qual_px_132_three_dev_servers_are_reported_ready_and_the_agent_is_told_without_asking and
+  surface_protocol qual_px_116_a_child_that_exhausts_its_wall_clock_ends_typed_and_its_reservation_returns.
+  Each was then run alone three times: 3 of 3 passed. Both wait on a wall clock; neither touches the changed code.
+Every qual_px_144, qual_px_145 and qual_px_146 test, px_145_linked_paths, px_144_run_modes and review_return_race passed in that run.

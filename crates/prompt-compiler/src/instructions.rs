@@ -71,6 +71,15 @@ pub struct Discovery {
     pub not_loaded: Vec<(String, String)>,
 }
 
+/// The repository a workspace is in, canonical; `None` when the workspace is
+/// not there.
+#[must_use]
+pub fn repository_of(workspace: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(workspace)
+        .ok()
+        .map(|w| repo_root_of(&w))
+}
+
 /// The repository root of `workspace`: the nearest directory at or above it
 /// that holds a `.git`, else the workspace itself. Both are canonical.
 fn repo_root_of(workspace: &Path) -> PathBuf {

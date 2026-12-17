@@ -1,0 +1,153 @@
+PX-139 local gates, 2026-12-16, macOS arm64, branch feat/px-139-otel-export.
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings   (second run; the first failed on a lint in the
+        new test-support file, since fixed)
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  architecture-lint (dependencies, spawns, credentials)
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy
+exit 101 cargo test --locked -p modbit-core --no-fail-fast : one failure, below. With the two crates above:
+        880 passed, 1 failed, 30 ignored.
+
+The failure: worktrees_px::qual_px_119_an_external_sigkill_while_git_holds_a_conflicted_merge_resumes_it_whole. The test
+waits for conflict markers in the working file and then asserts MERGE_HEAD at once; under load Git has not written
+MERGE_HEAD yet. It is on main as well. One test binary, the Core binary swapped in alternation (five full pairs; the
+run was stopped there), other sessions loading the machine:
+1 main load=10.02 8.77 9.23 test result: ok. 42 passed; 0 failed; 0 ignored; 0 
+1 branch load=8.69 8.73 9.19 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+2 main load=8.94 8.81 9.18 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+2 branch load=11.50 9.99 9.62 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_066_an_external_sigkill_while_the_apply_is_writ
+3 main load=7.68 9.27 9.38 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+3 branch load=18.46 12.62 10.68 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+4 main load=12.34 11.33 10.43 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+4 branch load=7.24 9.44 9.79 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+5 main load=13.04 10.55 10.15 test result: FAILED. 41 passed; 1 failed; 0 ignore test qual_px_119_an_external_sigkill_while_git_holds_a_confl
+5 branch load=20.45 12.53 10.88 test result: ok. 42 passed; 0 failed; 0 ignored; 0 
+Branch run 2 failed elsewhere: the test's own tree walk (worktrees_px.rs:65) read a file that had just vanished.
+Before that, whole-file runs in two separate blocks: branch failed 5 of 6, main 1 of 6.
+Alone, the px_119 test passed 5 of 5 on the branch. worktrees_px.rs was unchanged when these runs were made; it was changed
+afterwards, in 7fec0110, for both races (the px_119 test waits for Git's finished merge state, the px_066 tree walk
+tolerates a file renamed away under it).
+
+Final run of px_139_otel.rs:
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_spans_a_collector_rejects_in_a_partial_success_are_counted_lost ... ok
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... ok
+test qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_span ... ok
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... ok
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... ok
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... ok
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+test result: ok. 11 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 49.67s
+
+After the review fixes, on commit 58fa6f04 (the runs above are of the source before them):
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy -p modbit-event-store
+exit 0  cargo build --locked -p modbit-execd -p modbit-core
+exit 0  architecture-lint (dependencies, spawns, credentials)
+exit 0  cargo test --locked -p modbit-core --no-fail-fast : 807 passed, 0 failed, 30 ignored.
+
+An earlier full run failed one test, surface_protocol::fix_05_a_corrupt_configuration_file_refuses_the_task_start_and_names_the_file:
+the reworded policy error had dropped the parser's 'EOF while parsing'. The source was corrected (a file that is not JSON
+keeps the parser's words, which quote nothing); the test was not changed.
+
+px_139_otel.rs in that run:
+test otlp_collector_process ... ignored, the body of the collector process the other tests start
+test qual_px_139_a_collector_credential_is_neither_sent_in_the_clear_nor_repeated ... ok
+test qual_px_139_a_recovered_metrics_export_is_not_reported_as_a_fault ... ok
+test qual_px_139_only_the_devices_proxy_carries_telemetry ... ok
+test qual_px_139_a_run_cut_off_by_a_kill_and_then_cancelled_is_in_the_metrics ... ok
+test qual_px_139_a_run_cancelled_while_suspended_exports_the_record_of_its_end ... ok
+test qual_px_139_after_a_restart_health_reports_the_previous_state_with_its_age ... ok
+test qual_px_139_spans_undelivered_when_the_core_is_killed_are_sent_after_the_restart ... ok
+test qual_px_139_a_place_in_the_log_that_cannot_be_read_is_said_and_the_export_goes_on ... ok
+test qual_px_139_a_cancelled_parent_leaves_no_orphan_spans ... ok
+test qual_px_139_an_invoice_lowers_the_cost_metric_also_across_a_restart ... ok
+test qual_px_139_a_child_that_outlives_its_parents_run_still_has_a_parent_span ... ok
+test qual_px_139_a_request_that_ran_twice_is_counted_once_in_the_cost_metric ... ok
+test qual_px_139_the_last_known_state_outlives_a_kill_until_the_component_is_observed_again ... ok
+test qual_px_139_only_policy_names_the_endpoint_and_a_broken_policy_exports_nothing ... ok
+test qual_px_139_another_tenants_imported_run_is_not_exported ... ok
+test qual_px_139_a_parent_with_two_children_exports_one_trace_with_the_accounting_costs ... ok
+test qual_px_139_a_long_or_broken_answer_hides_no_refused_span ... ok
+test qual_px_139_with_export_off_nothing_is_sent ... ok
+test qual_px_139_what_was_recorded_while_the_device_said_off_never_leaves ... ok
+test qual_px_139_what_was_recorded_while_the_host_was_not_admitted_never_leaves ... ok
+test qual_px_139_a_hung_refusing_or_vanished_collector_costs_the_run_nothing_and_the_loss_is_counted ... ok
+
+After the second review's fixes, on commit 16ed6496:
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo build --locked -p modbit-execd -p modbit-core
+exit 0  architecture-lint (dependencies, spawns, credentials, modules, locked against main b8240349)
+exit 0  cargo test --locked -p modbit-observability -p modbit-policy -p modbit-event-store
+exit 0  cargo test --locked -p modbit-core --test px_139_otel : 25 passed, 0 failed, 1 ignored
+exit 0  cargo test --locked -p modbit-core --no-fail-fast : 813 passed, 0 failed, 30 ignored.
+
+Only the ignored test below, comments and documents changed after that; fmt, clippy and px_139_otel were run again on the
+result (exit 0, 25 passed, 2 ignored).
+
+The OpenTelemetry project's collector. An earlier version of the card said it was not on this machine; the local
+image grafana/otel-lgtm@sha256:4985d774edb38c05314eb517b929af7464340d8e025e4aff789d395ca74281f1 contains it. Nothing was
+downloaded (--pull=never), and the container was removed afterwards. With otelcol-config.yaml of this directory and an
+empty directory OUT:
+
+docker run -d --rm --pull=never --name px139-otelcol -p 127.0.0.1:14318:4318 -v "$PWD/otelcol-config.yaml:/cfg.yaml:ro" \
+  -v "$OUT:/out" --entrypoint /otel-lgtm/otelcol-contrib/otelcol-contrib <image> --config /cfg.yaml
+MODBIT_TEST_OTELCOL=http://127.0.0.1:14318 MODBIT_TEST_OTELCOL_OUT="$OUT/otlp.jsonl" \
+  cargo test --locked -p modbit-core --test px_139_otel -- --ignored opentelemetry_projects
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 6.18s   (and again, in 5.61s)
+
+What it decoded and wrote:
+43 spans, 1 trace: {'modbit.model_request': 15, 'modbit.turn': 15, 'modbit.tool_call': 5, 'modbit.verification_run': 3, 'modbit.run': 3, 'modbit.subagent': 2}
+  modbit.run d670278b06307cd3 parent e560c93015803789 cost 235 children 0 subtree 235
+  modbit.run 7ed675892c52b32c parent 5b086c7f6f3e4758 cost 235 children 0 subtree 235
+  modbit.subagent e560c93015803789 parent 5bb0cfe1f8e3b3a8 cost 235 children None subtree None
+  modbit.subagent 5b086c7f6f3e4758 parent a931ff83e1e4811c cost 235 children None subtree None
+  modbit.run 399d8672fcafd6e0 parent - cost 1173 children 470 subtree 1643
+
+After the fixes for the two findings before CI (branch fix/pre-ci-telemetry):
+
+exit 0  cargo fmt --all --check
+exit 0  cargo clippy --locked --workspace --all-targets -- -D warnings
+exit 0  tools/lint_policy.sh
+exit 0  python3 tools/example_runner.py
+exit 0  python3 tools/integration_gate.py
+exit 0  cargo test --locked -p modbit-observability
+exit 0  cargo test --locked -p modbit-core --bins --test px_139_otel --test context_rules_pack --test px_220_delegation_outcome :
+        130, 28 (2 ignored), 20 and 7 passed, 0 failed. The rest of the Core's suites were not run again.
+
+The two fault tests and the whole file, 4 test threads. "starved" is everything at background QoS (taskpolicy -b) beside 8 CPU
+hogs, where the test of 781af1aa failed 2 of 2 (pre-ci-tests-on-the-reviewed-source.txt). The test binary of these
+runs is byte for byte the one built from the test file as committed in 4aeecd19:
+
+new tests, starved 1: exit 0 108s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 107.38s'] load 14
+new tests, starved 2: exit 0 122s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 121.57s'] load 12
+new tests, starved 3: exit 0 288s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 288.02s'] load 26
+new tests, starved 4: exit 0 157s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 156.90s'] load 21
+new tests, starved 5: exit 0 98s ['test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 28 filtered out; finished in 98.28s'] load 14
+new tests, starved passed 5 of 5
+whole file, normal 1: exit 0 39s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 38.61s'] load 3
+whole file, normal 2: exit 0 37s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 37.42s'] load 5
+whole file, normal 3: exit 0 36s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 36.15s'] load 6
+whole file, normal 4: exit 0 34s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 34.37s'] load 5
+whole file, normal 5: exit 0 35s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 34.79s'] load 5
+whole file, normal passed 5 of 5
+whole file, starved 1: exit 0 217s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 216.63s'] load 16
+whole file, starved 2: exit 0 182s ['test result: ok. 28 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 182.15s'] load 15
+whole file, starved passed 2 of 2

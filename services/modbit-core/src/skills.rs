@@ -1283,14 +1283,17 @@ const TRACE_TEXT_CHARS: usize = 2_000;
 /// nothing — and seals one trace into the lab with every text passed through
 /// the one redactor. A completed run whose request still awaits its
 /// independent review is held (in memory, bounded) and sealed when the
-/// request's record settles, or when its candidate is sent back to work. The lab proposes only; nothing it writes reaches a run,
+/// request's record settles, or when its candidate is sent back to work. One
+/// whose review cannot be had is sealed when a person decides, in this process
+/// or a later one. The lab proposes only; nothing it writes reaches a run,
 /// the registry, memory or policy.
 pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
     let Some(dir) = std::env::var_os("MODBIT_SKILL_LAB_DIR").map(PathBuf::from) else {
         return;
     };
     tokio::spawn(async move {
-        let Ok(lab) = modbit_skills::evolution::Lab::open(&dir) else {
+        let tenant = modbit_domain::learning::LearningBinding::tenant(&core.tenant_id.to_string());
+        let Ok(lab) = modbit_skills::evolution::Lab::open_for(&dir, &tenant) else {
             eprintln!(
                 "modbit-core: the skill lab at {} could not be opened; no traces",
                 dir.display()
@@ -1298,19 +1301,25 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
             return;
         };
         let mut cursor = core.store.lock().await.last_offset().unwrap_or(0);
-        // Completed runs whose request was still open when they ended (an
-        // independent review pending): sealed once the record settles.
+        // Completed runs whose reviewer was still at work when they ended:
+        // sealed once the record settles. A run that waits for a person is
+        // not held here, for that can take days, outlive this process and
+        // pile up: it is found again on the log when the request is decided.
         let mut open: Vec<(TaskId, modbit_domain::RunId, String)> = Vec::new();
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            let (mut due, moved): (Vec<(TaskId, modbit_domain::RunId, String)>, bool) = {
+            let (mut due, decided, moved) = {
                 let store = core.store.lock().await;
                 let batch = store.read_all_after(cursor, 1_000).unwrap_or_default();
                 if let Some(last) = batch.last() {
                     cursor = last.offset;
                 }
-                let ended = batch
+                // REQ-PX-236: a log admitted from another tenant (a handoff)
+                // keeps its origin on its envelopes, and what ran there is
+                // that tenant's to learn from.
+                let ended: Vec<(TaskId, modbit_domain::RunId, String)> = batch
                     .iter()
+                    .filter(|e| e.envelope.tenant_id == core.tenant_id)
                     .filter(|e| {
                         matches!(
                             e.envelope.event_type.as_str(),
@@ -1325,11 +1334,41 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                         ))
                     })
                     .collect();
-                (ended, !batch.is_empty())
+                let decided: Vec<(TaskId, u64)> = batch
+                    .iter()
+                    .filter(|e| e.envelope.tenant_id == core.tenant_id)
+                    .filter(|e| {
+                        matches!(
+                            e.envelope.event_type.as_str(),
+                            "ReviewDecisionRecorded" | "TaskReturnedToWork" | "TaskCancelled"
+                        )
+                    })
+                    .filter_map(|e| Some((e.envelope.task_id?, e.offset)))
+                    .collect();
+                (ended, decided, !batch.is_empty())
             };
             // The log moved: what was open may have settled.
             if moved {
                 due.append(&mut open);
+            }
+            // A decision settles the run whose candidate it is about, unless
+            // that run's trace is sealed already.
+            let sealed = if decided.is_empty() {
+                Vec::new()
+            } else {
+                lab.traces_of(&core.tenant_id.to_string())
+                    .unwrap_or_default()
+            };
+            for (task, at) in decided {
+                let store = core.store.lock().await;
+                if let Some((run, first)) = completed_before(&core, &store, task, at)
+                    && !due.iter().any(|(_, r, _)| *r == run)
+                    && !sealed
+                        .iter()
+                        .any(|t| is_trace_of(&t.trace, &task.to_string(), first))
+                {
+                    due.push((task, run, "RunCompleted".into()));
+                }
             }
             for (task, run, end) in due {
                 let trace = {
@@ -1337,7 +1376,8 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
                     trace_of_run(&core, &store, task, run, &end)
                 };
                 match trace {
-                    Some((_, true)) if open.len() < OPEN_TRACE_BOUND => {
+                    Some((_, TraceState::AwaitsPerson)) => {}
+                    Some((_, TraceState::UnderReview)) if open.len() < OPEN_TRACE_BOUND => {
                         open.push((task, run, end));
                     }
                     // Beyond the bound it is sealed as it stands: not verified.
@@ -1351,22 +1391,69 @@ pub(crate) fn spawn_trace_producer(core: Arc<Core>) {
     });
 }
 
-/// The most completed runs the producer holds while their request is open.
+/// The most completed runs the producer holds while their review is pending.
 const OPEN_TRACE_BOUND: usize = 64;
+
+/// Whether a run's trace is the one to seal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum TraceState {
+    /// The record settled: seal it.
+    Settled,
+    /// Its reviewer is at work.
+    UnderReview,
+    /// The review it requires is not to be had: a person decides.
+    AwaitsPerson,
+}
+
+/// The run whose candidate stood at `at`: the task's last run to end before
+/// it, when that one completed, with the offset of its first event.
+fn completed_before(
+    core: &Core,
+    store: &modbit_event_store::EventStore,
+    task: TaskId,
+    at: u64,
+) -> Option<(modbit_domain::RunId, u64)> {
+    let session = store.task(&task).ok()??.session_id;
+    let events = store.read_session(&session, 0, usize::MAX).ok()?;
+    let mine = || {
+        events
+            .iter()
+            .filter(|e| e.envelope.tenant_id == core.tenant_id && e.envelope.task_id == Some(task))
+    };
+    let end = mine().rfind(|e| {
+        e.offset < at
+            && matches!(
+                e.envelope.event_type.as_str(),
+                "RunCompleted" | "RunFailed" | "RunCancelled"
+            )
+    })?;
+    if end.envelope.event_type != "RunCompleted" {
+        return None;
+    }
+    let run = end.envelope.run_id?;
+    let first = mine().find(|e| e.envelope.run_id == Some(run))?.offset;
+    Some((run, first))
+}
+
+/// Whether `trace` is the one of the task's run that began at `first`. A
+/// trace names its run by the events it was read from.
+fn is_trace_of(trace: &modbit_skills::evolution::EvolutionTrace, task: &str, first: u64) -> bool {
+    let from = format!("events:{first}..");
+    trace.task == task && trace.evidence_refs.iter().any(|r| r.starts_with(&from))
+}
 
 /// One run as a lab trace: the compiled skill configuration, the memory its
 /// prompts carried, each tool call with its arguments and response, the
 /// capability snapshot, the verification outcome and the cost — redacted.
-/// With it, whether the run's request is still open (its review pending), in
-/// which case the trace is not yet the one to seal. `None` for a run that is
-/// not on the log.
+/// With it, whether that is the trace to seal. `None` for a run that is not
+/// on the log.
 fn trace_of_run(
     core: &Core,
     store: &modbit_event_store::EventStore,
     task: TaskId,
     run: modbit_domain::RunId,
     end: &str,
-) -> Option<(modbit_skills::evolution::EvolutionTrace, bool)> {
+) -> Option<(modbit_skills::evolution::EvolutionTrace, TraceState)> {
     use modbit_skills::evolution::{EvolutionTrace, TraceCost, TraceStep};
     let t = store.task(&task).ok()??;
     let redactor = core.tools.redactor();
@@ -1385,6 +1472,7 @@ fn trace_of_run(
             .unwrap_or_default()
     };
     let mut events = store.read_session(&t.session_id, 0, usize::MAX).ok()?;
+    events.retain(|e| e.envelope.tenant_id == core.tenant_id);
     // A candidate sent back to work: what the request came to after that is
     // the next run's, and no part of this one's trace.
     let returned = events
@@ -1504,9 +1592,10 @@ fn trace_of_run(
     // Whether the run is a verified one is the accounting record's to say
     // (EPR-010, docs/27 §11.3): the request passed — a candidate stands, its
     // COMPLETION run passed with checks, neither the gate nor the independent
-    // reviewer turned it down at that revision, and no review is pending. A
-    // second definition here once sealed a candidate as VERIFIED the moment
-    // its run ended, and left it so when its reviewer returned it.
+    // reviewer turned it down at that revision, and no review it requires is
+    // still to be had. A second definition here once sealed a candidate as
+    // VERIFIED the moment its run ended, and left it so when its reviewer
+    // returned it.
     //
     // The record is the whole request's. A run whose candidate was sent back
     // is judged by it as of then: no candidate of this run stands, and the
@@ -1520,6 +1609,8 @@ fn trace_of_run(
                 task_state: "Running",
                 stop: String::new(),
                 review_pending: false,
+                // That run is over: its end is on the log.
+                at: None,
             }),
             at,
         ),
@@ -1528,9 +1619,12 @@ fn trace_of_run(
     let request = record.as_ref().map(|r| &r.request);
     let verified = request.is_some_and(|r| r.verified_success && r.final_outcome == "pass");
     // A completed run whose request is open is not yet either: the caller
-    // holds it until the record settles.
-    let pending =
-        end == "RunCompleted" && returned.is_none() && request.is_some_and(|r| r.review_pending);
+    // waits until the record settles.
+    let state = match request.filter(|_| end == "RunCompleted" && returned.is_none()) {
+        Some(r) if r.review_pending => TraceState::UnderReview,
+        Some(r) if r.review_unmet && r.final_outcome == "open" => TraceState::AwaitsPerson,
+        _ => TraceState::Settled,
+    };
     if let Some(r) = request.filter(|r| !r.verification.is_empty()) {
         verification.clone_from(&r.verification);
     }
@@ -1571,5 +1665,5 @@ fn trace_of_run(
             .map(crate::memory::repository_identity)
             .unwrap_or_default(),
     };
-    Some((trace, pending))
+    Some((trace, state))
 }

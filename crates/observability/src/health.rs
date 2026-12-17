@@ -5,7 +5,8 @@
 //! and reset to "unknown" at every restart. Each observation now lands in a
 //! small file beside the Core's store; a restarted Core opens it and reports
 //! the last known state *with its age* until a fresh observation replaces it,
-//! marking the old one as not observed in this run. It is an operational
+//! marking the old one as not observed in this run. "Nothing observed yet" is
+//! not an observation: it never replaces what the previous run saw. It is an operational
 //! record, not a source of truth for any task: nothing decides anything from
 //! it.
 
@@ -132,8 +133,22 @@ impl HealthStore {
 
     /// Record an observation made `now_ms`. The file is rewritten when the
     /// state or the detail changed, and otherwise every [`REWRITE_MS`].
+    ///
+    /// [`HealthState::Unknown`] says this run has observed nothing; while the
+    /// previous run left an observation of the component, that one stands.
     pub fn observe(&self, name: &str, state: HealthState, detail: &str, now_ms: i64) {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if state == HealthState::Unknown
+            && !g.current.contains_key(name)
+            && g.previous.get(name).is_some_and(|o| {
+                matches!(
+                    o.state,
+                    HealthState::Ok | HealthState::Degraded | HealthState::Down
+                )
+            })
+        {
+            return;
+        }
         let detail = crate::otlp::bounded(detail, 300);
         let changed = g
             .current
@@ -226,6 +241,44 @@ mod tests {
             .find(|c| c.observation.name == "provider:openai")
             .unwrap();
         assert!(!p.observed_this_run && p.observation.state == HealthState::Down);
+    }
+
+    #[test]
+    fn having_observed_nothing_does_not_replace_what_the_previous_run_observed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("health.json");
+        {
+            let h = HealthStore::open(path.clone());
+            h.observe("provider:openai", HealthState::Down, "refused", 1_000);
+            h.observe("telemetry", HealthState::Disabled, "off", 1_000);
+        }
+        let h = HealthStore::open(path.clone());
+        for (name, t) in [("provider:openai", 5_000), ("telemetry", 5_000)] {
+            h.observe(name, HealthState::Unknown, "nothing yet", t);
+        }
+        let at = |h: &HealthStore, name: &str| {
+            h.view(9_000)
+                .into_iter()
+                .find(|c| c.observation.name == name)
+                .unwrap()
+        };
+        let p = at(&h, "provider:openai");
+        assert_eq!(p.observation.state, HealthState::Down);
+        assert!(!p.observed_this_run && p.age_ms == 8_000);
+        // Having been switched off is not a state of the component.
+        assert_eq!(at(&h, "telemetry").observation.state, HealthState::Unknown);
+        // It survives a second restart that observed nothing either.
+        let again = HealthStore::open(path);
+        assert_eq!(
+            at(&again, "provider:openai").observation.state,
+            HealthState::Down
+        );
+        // A component nobody ever observed is unknown, never healthy.
+        h.observe("provider:new", HealthState::Unknown, "nothing yet", 5_000);
+        assert_eq!(
+            at(&h, "provider:new").observation.state,
+            HealthState::Unknown
+        );
     }
 
     #[test]

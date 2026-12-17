@@ -1,0 +1,39 @@
+PX-220: what the Core did before the change, 2026-12-16, macOS arm64.
+Tree: b8240349 plus the tests and one fault point (MODBIT_FAULT_SPAWN=START); no product behaviour changed.
+Command: cargo test --locked -p modbit-core --test px_220_delegation_outcome
+Five tests fail, each on a defect of the product. Messages are cut at 300 characters.
+
+test qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges ... FAILED
+test qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node ... FAILED
+test qual_px_220_a_child_with_no_check_to_pass_cannot_complete_and_settles_nothing ... ok
+test qual_px_220_a_completed_child_under_review_does_not_close_the_node_it_owned ... ok
+test qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned ... FAILED
+test qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it ... FAILED
+test qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node ... FAILED
+thread 'qual_px_220_a_core_killed_between_the_childs_end_and_the_node_update_converges' (875150) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1199:9:
+assertion `left == right` failed: ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"): the child ended true, and the parent's record says otherwise: [
+  left: true
+ right: false
+thread 'qual_px_220_a_core_killed_at_an_unverified_childs_end_leaves_no_closed_node' (875149) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1287:9:
+assertion `left == right` failed: ("MODBIT_FAULT_KILL_BEFORE_EVENT", "SubagentResultRecorded:1"): the node follows the child: [
+  left: "BACKGROUND"
+ right: "WAITING"
+thread 'qual_px_220_a_delegation_records_its_cost_and_verdict_and_settles_the_node_it_owned' (875151) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:148:5:
+assertion `left == right` failed: wa: time
+  left: Number(3638)
+ right: Number(7496)
+thread 'qual_px_220_a_failed_child_fails_the_node_it_owned_and_never_closes_it' (875152) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1467:5:
+assertion `left == right` failed: [
+  left: 0
+ right: 1
+thread 'qual_px_220_a_cancelled_child_leaves_its_envelope_and_a_blocked_node' (875146) panicked at services/modbit-core/tests/px_220_delegation_outcome.rs:1331:5:
+assertion `left == right` failed: a parked child: [
+  left: 0
+ right: 1
+test result: FAILED. 2 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.17s
+
+An earlier run of the same test, without the check that follows the restart, went on to resume the parent. The child's log
+held RunCompleted and TaskReadyForReview; the parent's held no SubagentResultRecorded. The parent was then told:
+  agent.wait    -> status: RUNNING / agent_status: BACKGROUND / not done within 20000 ms
+  task.complete -> COMPLETION_REFUSED: CHILDREN_NOT_SETTLED: child `k1` is BACKGROUND
+and ended Waiting(UserInput), NO_PROGRESS. Nothing in the Core would ever have moved the child's node: the crash window is real.

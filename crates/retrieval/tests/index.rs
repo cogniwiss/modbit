@@ -508,3 +508,68 @@ fn semantic_index_finds_nearest_chunks_and_reembeds_only_changed_files() {
             .all(|h| h.chunk.path != "cart.rs")
     );
 }
+
+/// `at` becomes a link to the directory `target` (a junction on Windows,
+/// which needs no privilege).
+fn link_dir(target: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, at).unwrap();
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            // `mklink` reads a `/` in a path as a switch.
+            .args([at, target].map(|p| p.to_string_lossy().replace('/', "\\")))
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(at.is_dir(), "control: the link resolves");
+}
+
+/// A listed path that leads out of the root through a link is not indexed by
+/// a build, a resync or a refresh, and is not read back for a pack.
+#[test]
+fn a_path_that_leads_out_of_the_root_through_a_link_is_never_indexed() {
+    let d = repo();
+    let r = d.path();
+    let outside = tempfile::tempdir().unwrap();
+    for f in ["lib.rs", "main.rs"] {
+        std::fs::write(outside.path().join(f), "outside_only_value\n").unwrap();
+    }
+    let hits = |idx: &RepositoryIndex| {
+        idx.search_exact("outside_only_value", &SearchOptions::default())
+            .len()
+    };
+    // Indexed while `src` was a directory; then it becomes a link, with Git
+    // still listing the files under it.
+    let mut before = RepositoryIndex::build(r, 1).unwrap();
+    assert!(before.read_now("src/lib.rs").is_some());
+    std::fs::remove_dir_all(r.join("src")).unwrap();
+    link_dir(outside.path(), &r.join("src"));
+    assert!(before.read_now("src/lib.rs").is_none());
+    before.refresh(&["src/lib.rs".into()], 2);
+    assert!(before.file("src/lib.rs").is_none());
+    let changed = before.resync(3).unwrap();
+    assert!(changed.contains(&"src/main.rs".to_owned()), "{changed:?}");
+    assert!(before.file("src/main.rs").is_none() && before.file("README.md").is_some());
+    assert_eq!(hits(&before), 0);
+
+    #[cfg(unix)]
+    {
+        let link = |to: &Path, at: &str| std::os::unix::fs::symlink(to, r.join(at)).unwrap();
+        link(&outside.path().join("lib.rs"), "out.rs");
+        link(Path::new("node_modules/pkg/index.js"), "dep.js");
+        link(Path::new("README.md"), "ALIAS.md");
+    }
+    let built = RepositoryIndex::build(r, 4).unwrap();
+    assert_eq!(hits(&built), 0);
+    for p in ["src/lib.rs", "src/main.rs", "out.rs", "dep.js"] {
+        assert!(built.file(p).is_none(), "{p}");
+    }
+    #[cfg(unix)]
+    assert!(
+        built.file("ALIAS.md").is_some(),
+        "a link to a file of the workspace is one of its files"
+    );
+}

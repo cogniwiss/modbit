@@ -40,9 +40,16 @@ const UNTRUSTED_INSTRUCTIONS: &str = "not loaded: a repository's AGENTS.md / CLA
 pub fn layers(core: &Core, task: &Task, trusted: bool) -> Vec<Layer> {
     let mut out = Vec::new();
     if let Some(root) = task.workspace_root.as_ref().filter(|_| trusted) {
+        let root = std::path::PathBuf::from(root);
         out.push(Layer {
             name: "project".into(),
-            dir: std::path::PathBuf::from(root).join(".modbit").join("rules"),
+            // A link in the repository is the repository's word, not the
+            // user's: it may not put a file from elsewhere in the prompt.
+            within: Some(
+                modbit_prompt_compiler::instructions::repository_of(&root)
+                    .unwrap_or_else(|| root.clone()),
+            ),
+            dir: root.join(".modbit").join("rules"),
         });
     }
     // REQ-EV-0137/0183: an active extension's rules (an imported agent's
@@ -53,11 +60,16 @@ pub fn layers(core: &Core, task: &Task, trusted: bool) -> Vec<Layer> {
             .and_then(|p| p.file_name())
             .map(|n| format!("extension:{}", n.to_string_lossy()))
             .unwrap_or_else(|| "extension".into());
-        out.push(Layer { name, dir });
+        out.push(Layer {
+            name,
+            dir,
+            within: None,
+        });
     }
     out.push(Layer {
         name: "user".into(),
         dir: core.data_dir.join("rules"),
+        within: None,
     });
     out
 }

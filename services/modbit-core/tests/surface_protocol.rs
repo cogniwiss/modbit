@@ -20288,11 +20288,10 @@ async fn qual_ev_0012_0013_e2e_007_checkpoint_epochs_are_fenced_and_restore_vali
     let env = [
         ("OPENAI_API_KEY", ""),
         ("ANTHROPIC_API_KEY", ""),
-        // docs/54 fault 9: epoch 1 is held for 5 s between capture and commit.
-        // The hold has to outlast epoch 2's whole capture and commit; 1.5 s
-        // did not on a loaded Windows runner, where epoch 1 then committed
-        // first and epoch 2 superseded it instead of refusing it.
-        ("MODBIT_FAULT_CHECKPOINT_DELAY", "1:5000"),
+        // docs/54 fault 9: epoch 1 is held between capture and commit, for far
+        // longer than epoch 2 needs. 1.5 s was too short on a busy Windows
+        // runner: epoch 1 committed first (main run 49794008026).
+        ("MODBIT_FAULT_CHECKPOINT_DELAY", "1:10000"),
     ];
     let mut core = CoreProcess::spawn_with_env(dir.path(), &env);
     let mut c = core.client().await;
@@ -31081,6 +31080,25 @@ async fn qual_ev_0118_a_reviewed_plan_version_is_the_one_the_resumed_run_execute
     );
 }
 
+/// QUAL-PX-144 (negative clause): a task nobody attends starts in ASK, so a
+/// rule a person made for their own sessions approves nothing of its.
+async fn assert_starts_in_ask(c: &mut Client, task: &Id, origin: &str) {
+    use modbit_protocol::v1::{GetRunMode, RunModeView};
+    let task_id = Some(task.clone());
+    let ack = c
+        .command(envelope(
+            Id {
+                value: (0..16).map(|_| rand::random::<u8>()).collect(),
+            },
+            "GetRunMode",
+            GetRunMode { task_id }.encode_to_vec(),
+        ))
+        .await
+        .unwrap();
+    let v: RunModeView = Client::result(&ack).unwrap();
+    assert_eq!(v.mode, "ASK", "{origin}: {v:?}");
+}
+
 /// EPR-018 (docs/27 §9.5, docs/21 `review_isolated`, docs/49): the
 /// Isolated Non-Committing Reviewer's environment is real. Admission takes
 /// the host's actual sandbox or refuses; the environment is a scratch
@@ -31143,6 +31161,7 @@ async fn qual_epr_018_the_review_environment_is_sandboxed_confined_and_disposed(
     );
     assert_eq!(e.candidate_task_id.as_ref(), Some(&task));
     let review_task = e.review_task_id.clone().unwrap();
+    assert_starts_in_ask(&mut c, &review_task, "review").await;
     let scratch = std::path::Path::new(&e.worktree);
     assert!(
         scratch.starts_with(dir.path().join("review").canonicalize().unwrap()) || scratch.exists(),
@@ -34130,6 +34149,7 @@ async fn qual_px_010_a_task_from_a_forge_issue_carries_the_issue_as_untrusted_co
     let evs = task_events(&core, &session, &task).await;
     let tc = evs.iter().find(|(_, t, _)| t == "TaskCreated").unwrap();
     assert_eq!(tc.2["origin"], "forge_issue");
+    assert_starts_in_ask(&mut c, &task, "forge_issue").await;
     let doc = evs
         .iter()
         .find(|(_, t, _)| t == "ContextDocumentAttached")
@@ -45601,6 +45621,152 @@ fn repo_state(root: &std::path::Path) -> String {
     )
 }
 
+/// A replay of a risky change owes a review, and its reviewer ends without a
+/// report (the scripted model never files one). Nobody will decide about a scratch copy, so the replay
+/// is observed as it stands, with its cost: open, and not verified.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_epr_011_a_replay_owing_a_review_it_cannot_have_is_observed_as_it_stands() {
+    use ed25519_dalek::SigningKey;
+    use modbit_protocol::v1::{CounterfactualReplayView, ReplayCounterfactual, TaskRunStarted};
+    use serde_json::json;
+    let key = SigningKey::from_bytes(&[82u8; 32]);
+    let keys = format!("ops:{}", hex::encode(key.verifying_key().to_bytes()));
+    let (_repo, root) = plain_repo(&[
+        ("notes.txt", "line 1\n"),
+        (
+            "src/auth/login.py",
+            "def login(u, p):\n    return u == 'a'\n",
+        ),
+        ("check.sh", "grep -q '^line 1' notes.txt\n"),
+        (
+            ".modbit/verification.json",
+            "{\"commands\": [{\"id\": \"notes\", \"argv\": [\"sh\", \"check.sh\"]}]}",
+        ),
+    ]);
+    let script = |path: &str, content: &str| {
+        vec![
+            json!({"calls": [{"name": "plan.update", "args": {"outcome": "change it", "expected_files": [path]}}]}),
+            json!({"calls": [{"name": "fs.read", "args": {"path": path}}]}),
+            json!({"calls": [{"name": "change.apply", "args": {"path": path, "op": "replace", "content": content}}]}),
+            json!({"calls": [{"name": "task.complete", "args": {"summary": "changed", "self_review": {"findings": []}}}]}),
+        ]
+    };
+    let (base, _seen) = scripted_model_reactive(
+        vec![],
+        vec![],
+        None,
+        None,
+        vec![],
+        false,
+        vec![
+            (
+                "gpt-5-mini".to_owned(),
+                script("notes.txt", "line 1 by the request\n"),
+            ),
+            (
+                "gpt-5".to_owned(),
+                script(
+                    "src/auth/login.py",
+                    "def login(u, p):\n    return u == 'a' and p\n",
+                ),
+            ),
+        ],
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("admin-config.json"),
+        r#"{"permissions": {"eval.replay": "ALLOW"}}"#,
+    )
+    .unwrap();
+    let env: Vec<(&str, &str)> = vec![
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_REGISTRY_KEYS", keys.as_str()),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    activate_registry(
+        &mut c,
+        &accounting_registry(
+            "registry-no-report",
+            &key,
+            &[("gpt-5-mini", 25, 5, 200), ("gpt-5", 125, 25, 1_000)],
+        ),
+    )
+    .await;
+    let (session, _) = create_session(&mut c, id16(0x21)).await;
+    let g = lease_for(&session);
+    let task = create_task_with_profile(&mut c, &session, g, &root, 0x22, "local_trusted").await;
+    let _: TaskRunStarted =
+        Client::result(&c.command(start_task(&task, 0x23, g)).await.unwrap()).unwrap();
+    wait_for_state(&mut c, &task, "ReadyForReview", 180).await;
+    let alternative = task_events(&core, &session, &task)
+        .await
+        .into_iter()
+        .find(|(_, ty, _)| ty == "RoutingDecisionRecorded")
+        .and_then(|(_, _, d)| {
+            d["candidates"]
+                .as_array()?
+                .iter()
+                .find(|k| k["bindings"] == json!(["openai/gpt-5"]) && k["hard_eligible"] == true)
+                .and_then(|k| k["plan_id"].as_str().map(str::to_owned))
+        })
+        .expect("a plan of the other model");
+    let ack = c
+        .command(envelope_fenced(
+            id16(0x24),
+            "ReplayCounterfactual",
+            ReplayCounterfactual {
+                task_id: Some(task.clone()),
+                plan_id: alternative,
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let v: CounterfactualReplayView = Client::result(&ack).unwrap();
+    let replay_task = v.replay_task_id.clone().unwrap();
+    let st = wait_for_state(&mut c, &replay_task, "ReadyForReview", 180).await;
+    assert_eq!(st.state, "ReadyForReview", "{st:?}");
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        let (recorded, own) = request_outcome(&mut c, &replay_task).await;
+        if own["request"]["review_unmet"] == true && recorded.final_outcome == "open" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the premise, a review that ended without a report: {}",
+            own["request"]
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // The replay is read from its recorded outcome, written after the
+    // reviewer's end.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let record = loop {
+        let (_, record) = request_outcome(&mut c, &task).await;
+        if record["counterfactual"]["observed_label"] == "OBSERVED"
+            || std::time::Instant::now() > deadline
+        {
+            break record;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let cf = &record["counterfactual"];
+    let r0 = &cf["replays"][0];
+    assert_eq!(r0["status"], "OBSERVED", "{cf:#}");
+    assert_eq!(r0["final_outcome"], "open", "{cf:#}");
+    assert_eq!(r0["verified_success"], false, "{cf:#}");
+    assert!(r0["total_minor"].as_u64().is_some(), "{cf:#}");
+    assert_eq!(cf["observed_label"], "OBSERVED", "{cf:#}");
+    assert_eq!(cf["observed_minor"], r0["total_minor"]);
+}
+
 /// QUAL-EPR-011 / EPR-E2E-011 / EPR-FI-011 (REQ-EPR-011; docs/38
 /// "CounterfactualReplay") on the real Core, the real terminal broker and
 /// its sandbox, a signed registry and a scripted provider reached through
@@ -45795,6 +45961,7 @@ async fn qual_epr_011_an_alternative_replays_isolated_on_the_exact_snapshot_and_
     assert_eq!(v.bindings, vec!["openai/gpt-5"]);
     assert_eq!(v.sanitized, vec![".env"]);
     let replay_task = v.replay_task_id.clone().unwrap();
+    assert_starts_in_ask(&mut c, &replay_task, "replay").await;
     let st = wait_task(&mut c, &replay_task, 180).await;
     assert!(!st.loop_alive, "{st:?}");
     let scratch = std::path::Path::new(&v.scratch);
@@ -50709,6 +50876,8 @@ async fn qual_px_189_a_finished_run_becomes_a_sealed_redacted_trace_the_lab_prop
         "the producer appended to the log it reads"
     );
     // The real lab turns it into a proposal, and that changes no skill.
+    // REQ-PX-236: for the tenant and repository whose run it was.
+    let lab = Lab::open_for(&lab_dir, &t.binding()).unwrap();
     Maintainer::consolidate(&lab, &traces, 1).unwrap();
     let ids: Vec<String> = KnowledgeStore::index(&lab)
         .unwrap()

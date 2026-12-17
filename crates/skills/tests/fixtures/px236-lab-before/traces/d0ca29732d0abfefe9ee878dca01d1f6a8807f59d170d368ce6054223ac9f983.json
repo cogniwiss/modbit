@@ -1,0 +1,31 @@
+{
+  "trace_id": "d0ca29732d0abfefe9ee878dca01d1f6a8807f59d170d368ce6054223ac9f983",
+  "trace": {
+    "task": "t-b",
+    "task_class": "agent-run",
+    "repository_revision": "rev-1",
+    "model_config": "openai/gpt-5",
+    "instruction_manifest_hash": "",
+    "tool_capability_snapshot_hash": "",
+    "environment_revision": "",
+    "evidence_refs": [
+      "events:t-b:0..40"
+    ],
+    "observations": [
+      "read-before-edit"
+    ],
+    "outcome": "VERIFIED",
+    "verification_result": "PASSED",
+    "cost": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tool_calls": 0,
+      "wall_ms": 0
+    },
+    "redaction_status": "REDACTED",
+    "tenant": "b2b2b2b2-b2b2-b2b2-b2b2-b2b2b2b2b2b2",
+    "learning_scope": "REPOSITORY",
+    "repository": "git:0f0f"
+  },
+  "sealed_at_ms": 1000
+}

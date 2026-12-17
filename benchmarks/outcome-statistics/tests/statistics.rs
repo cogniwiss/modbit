@@ -2,8 +2,8 @@
 //! refuses, and what it will not let a caller conclude.
 
 use modbit_bench_outcome_statistics::{
-    MIN_CONFIDENT_SAMPLES, Materialization, Sample, StatKey, StatsRefused, materialize,
-    samples_from_baseline, wilson,
+    LEARNING_SCOPE, MIN_CONFIDENT_SAMPLES, Materialization, Sample, Snapshot, StatKey,
+    StatsRefused, materialize, samples_from_baseline, wilson,
 };
 
 fn solver(model: &str) -> StatKey {
@@ -237,4 +237,55 @@ fn baseline_outcomes_become_attributable_samples() {
     assert_eq!((a.samples, a.successes), (2, 1));
     assert!(a.low_confidence, "two observations are a prior: {a:?}");
     assert_eq!(snap.source_digests, vec![bundle.bundle_digest.clone()]);
+}
+
+/// REQ-PX-236: a snapshot carries its learning scope and its digest covers
+/// it; one that the build before the scope wrote still verifies, under the
+/// digest it had, and is still its tenant's alone.
+#[test]
+fn px_236_a_snapshot_carries_its_scope_and_an_older_one_still_verifies() {
+    let samples = [
+        sample("o1", solver("gpt-5-mini"), true),
+        sample("o2", solver("gpt-5-mini"), false),
+    ];
+    let now = materialize(&m(None), &samples).unwrap();
+    assert_eq!(now.learning_scope, LEARNING_SCOPE);
+    assert!(now.verifies());
+
+    let text = include_str!("fixtures/px236_snapshot_before.json");
+    assert!(!text.contains("learning_scope"));
+    let before: Snapshot = serde_json::from_str(text).unwrap();
+    assert!(before.verifies());
+    assert_eq!(
+        before.digest, "b35ab2a0c3c38b7fb9db13c202a9657d14d39f3a5766d7c7938ef34d38d396b5",
+        "the digest that build gave it"
+    );
+    assert_eq!(before.aggregates[0].key, now.aggregates[0].key);
+    assert_eq!((before.samples, before.aggregates[0].successes), (2, 1));
+    let back = serde_json::to_value(&before).unwrap();
+    assert!(
+        back.get("learning_scope").is_none(),
+        "read, it stays as it was"
+    );
+    let mut inflated = before.clone();
+    inflated.aggregates[0].interval.0 = 0.9;
+    assert!(!inflated.verifies());
+    assert!(before.joined("stats-1").is_ok() && before.for_tenant("tenant-a").is_ok());
+    assert!(before.for_tenant("tenant-b").is_err());
+
+    // What the label says is part of the content; a snapshot relabelled as
+    // public, or as nobody's, is nobody's to read.
+    for (tenant, scope) in [
+        ("tenant-a", "GLOBAL_PUBLIC"),
+        ("", "GLOBAL_PUBLIC"),
+        ("", ""),
+    ] {
+        let mut relabelled = now.clone();
+        relabelled.tenant_id = tenant.into();
+        relabelled.learning_scope = scope.into();
+        assert!(!relabelled.verifies(), "{tenant} {scope}");
+        for reader in ["tenant-a", "tenant-b", ""] {
+            assert!(relabelled.for_tenant(reader).is_err(), "{tenant} {scope}");
+        }
+    }
 }

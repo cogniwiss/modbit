@@ -1448,3 +1448,39 @@ async fn list_rules(core: &Arc<Core>, p: wire::ListAllowRules) -> Done {
         .collect();
     Ok((false, wire::AllowRuleList { rules }.encode_to_vec()))
 }
+
+#[cfg(test)]
+mod default_mode_tests {
+    use super::*;
+
+    /// QUAL-PX-144: only a task a person attends starts in a mode that a
+    /// person's allowlist rules apply in. The inner match has no wildcard, so
+    /// a new origin does not compile until someone decides which it is.
+    #[test]
+    fn only_an_attended_origin_starts_in_allowlist() {
+        use TaskOrigin as O;
+        for origin in [
+            O::Desktop,
+            O::Cli,
+            O::IdeAdapter,
+            O::Fork,
+            O::ForgeIssue,
+            O::ForgeWebhook,
+            O::Review,
+            O::Replay,
+            O::Subagent,
+            O::Automation,
+        ] {
+            let want = match origin {
+                O::Desktop | O::Cli | O::IdeAdapter | O::Fork => RunMode::Allowlist,
+                O::ForgeIssue
+                | O::ForgeWebhook
+                | O::Review
+                | O::Replay
+                | O::Subagent
+                | O::Automation => RunMode::Ask,
+            };
+            assert_eq!(default_mode_for(origin), want, "{origin:?}");
+        }
+    }
+}

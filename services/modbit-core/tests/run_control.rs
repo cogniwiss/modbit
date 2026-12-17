@@ -30,6 +30,7 @@ use modbit_protocol::v1::{
     TaskResumeResult, TaskRunStarted, ToolCallReconciledAck,
 };
 use prost::Message;
+use px_common::contained::Contained;
 use px_common::*;
 use serde_json::{Value, json};
 
@@ -1570,34 +1571,6 @@ fn command_model() -> Script {
     })
 }
 
-struct Bin {
-    dir: tempfile::TempDir,
-}
-
-/// A directory with one executable `mytool` that writes `out.txt` in its
-/// working directory: a program the classifier does not know, so a call to it
-/// is a protected effect that asks in the default mode.
-fn tool_dir() -> Bin {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mytool");
-    std::fs::write(&path, "#!/bin/sh\necho \"ran $*\" > out.txt\n").unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // A package manager that fetches nothing: it records what it was asked.
-    let npm = dir.path().join("npm");
-    std::fs::write(&npm, "#!/bin/sh\necho \"$*\" >> npm.log\n").unwrap();
-    std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-    Bin { dir }
-}
-
-fn path_with(bin: &Bin) -> String {
-    format!(
-        "{}:{}",
-        bin.dir.path().display(),
-        std::env::var("PATH").unwrap_or_default()
-    )
-}
-
 async fn pending_approvals(c: &mut Client, session: &Id) -> Vec<modbit_protocol::v1::ApprovalView> {
     let l: ApprovalList = cmd(
         c,
@@ -1758,11 +1731,11 @@ fn scope_of(a: &modbit_protocol::v1::ApprovalView) -> Value {
 #[tokio::test]
 async fn qual_px_057_ask_allowlist_rules_scope_expiry_and_revocation_against_the_real_approval_flow()
  {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(command_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &env_of(&base, &[("PATH", &path_with(&bin))]));
+    let core = bin.spawn(dir.path(), &env_of(&base, &[]));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let out = std::path::Path::new(&root).join("out.txt");
@@ -2112,12 +2085,12 @@ fn hex_uuid(id: &Id) -> String {
 #[tokio::test]
 async fn qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everything_dies_with_the_process()
  {
-    let (repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(command_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let env = env_of(&base, &[("PATH", &path_with(&bin))]);
-    let mut core = spawn(dir.path(), &env);
+    let env = env_of(&base, &[]);
+    let mut core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, mut g) = session_with_lease(&mut c, 0x10).await;
     let out = std::path::Path::new(&root).join("out.txt");
@@ -2222,7 +2195,7 @@ async fn qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everyth
     drop(c);
     core.kill();
     drop(core);
-    let core = spawn(dir.path(), &env);
+    let core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     g = lease_again(&mut c, &session).await;
     let after = cmd::<RunModeView>(
@@ -2283,11 +2256,11 @@ async fn qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everyth
 /// ignores every rule.
 #[tokio::test]
 async fn qual_px_144_a_rule_made_in_the_default_mode_takes_effect_and_ask_still_ignores_rules() {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(command_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &env_of(&base, &[("PATH", &path_with(&bin))]));
+    let core = bin.spawn(dir.path(), &env_of(&base, &[]));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let out = std::path::Path::new(&root).join("out.txt");
@@ -2349,14 +2322,14 @@ async fn qual_px_144_a_rule_made_in_the_default_mode_takes_effect_and_ask_still_
 /// survives a Core restart with the acknowledgement that set it.
 #[tokio::test]
 async fn qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_the_rest_gated() {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     std::fs::create_dir_all(std::path::Path::new(&root).join("dist")).unwrap();
     std::fs::write(std::path::Path::new(&root).join("dist/x.js"), "x").unwrap();
     let (base, _seen) = model(command_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let env = env_of(&base, &[("PATH", &path_with(&bin))]);
-    let mut core = spawn(dir.path(), &env);
+    let env = env_of(&base, &[]);
+    let mut core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, mut g) = session_with_lease(&mut c, 0x10).await;
     let npm_log = std::path::Path::new(&root).join("npm.log");
@@ -2463,7 +2436,7 @@ async fn qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_t
     drop(c);
     core.kill();
     drop(core);
-    core = spawn(dir.path(), &env);
+    core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     g = lease_again(&mut c, &session).await;
     let after = cmd::<RunModeView>(
@@ -2494,17 +2467,28 @@ async fn qual_px_144_autonomous_installs_dependencies_without_asking_and_keeps_t
 
 /// The repository's own `tsc`, reached through the `node_modules/.bin/tsc` a
 /// project would have. `None` (the test then says it did not run) when this
-/// checkout has not installed TypeScript.
+/// checkout has not installed TypeScript; in CI, which installs it first,
+/// that is a failure and never a pass.
 fn repo_tsc() -> Option<std::path::PathBuf> {
     let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/.bin/tsc");
-    p.canonicalize().ok().filter(|p| p.exists())
+    let found = p.canonicalize().ok().filter(|p| p.exists());
+    assert!(
+        found.is_some() || std::env::var_os("CI").is_none(),
+        "CI must run `pnpm install` before the tests: no {}",
+        p.display()
+    );
+    found
 }
 
 /// A committed TypeScript project whose build is broken: `files` are its
 /// sources; `npm run build` is `tsc -p .` through a `node_modules/.bin/tsc`
 /// that runs the checkout's TypeScript. There is no `.modbit/verification.json`
 /// check: the plan the engine derives from `package.json` is all there is.
-fn broken_ts_project(tsc: &std::path::Path, files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+fn broken_ts_project(
+    tools: &Contained,
+    tsc: &std::path::Path,
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, String) {
     use std::os::unix::fs::PermissionsExt;
     let mut all: Vec<(&str, &str)> = vec![
         (
@@ -2520,7 +2504,7 @@ fn broken_ts_project(tsc: &std::path::Path, files: &[(&str, &str)]) -> (tempfile
         (".modbit/verification.json", r#"{"commands":[]}"#),
     ];
     all.extend_from_slice(files);
-    let (repo, root) = plain_repo(&all);
+    let (repo, root) = tools.repo(&all);
     let bin = repo.path().join("node_modules/.bin");
     std::fs::create_dir_all(&bin).unwrap();
     let wrapper = bin.join("tsc");
@@ -2533,9 +2517,16 @@ fn broken_ts_project(tsc: &std::path::Path, files: &[(&str, &str)]) -> (tempfile
     (repo, root)
 }
 
+/// The real `node` and `npm` of a project's build and what the checkout's
+/// `tsc` starts, without the settings, cache and network of the person here.
+fn build_tools() -> Contained {
+    Contained::with_real(&["node", "npm", "basename", "dirname", "sed", "uname"])
+}
+
 /// Run the project's build the way a person would; whether it passes.
-fn build_passes(root: &str) -> bool {
-    std::process::Command::new("npm")
+fn build_passes(tools: &Contained, root: &str) -> bool {
+    tools
+        .command("npm")
         .args(["run", "build", "--silent"])
         .current_dir(root)
         .output()
@@ -2639,11 +2630,13 @@ async fn qual_px_145_a_broken_typescript_build_is_verified_by_the_core_after_the
         eprintln!("SKIPPED: this checkout has no node_modules/.bin/tsc");
         return;
     };
+    let tools = build_tools();
     let (_repo, root) = broken_ts_project(
+        &tools,
         &tsc,
         &[("src/index.ts", "export const total: number = \"oops\";\n")],
     );
-    assert!(!build_passes(&root), "the fixture really is broken");
+    assert!(!build_passes(&tools, &root), "the fixture really is broken");
     let script: Script = Arc::new(|body, _| {
         if let Some(n) = auto_notices(body).last() {
             return if n.contains("every mandatory check passed") {
@@ -2661,7 +2654,7 @@ async fn qual_px_145_a_broken_typescript_build_is_verified_by_the_core_after_the
     });
     let (base, seen) = model(script).await;
     let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &env_of(&base, &[]));
+    let core = tools.spawn(dir.path(), &env_of(&base, &[]));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = create_task(
@@ -2677,7 +2670,10 @@ async fn qual_px_145_a_broken_typescript_build_is_verified_by_the_core_after_the
     start(&mut c, &t, g, "gpt-5-mini", 4).await;
     wait_task(&mut c, &t, 180).await;
     assert_eq!(task_state(&mut c, &t).await, "ReadyForReview");
-    assert!(build_passes(&root), "the build passes after the run");
+    assert!(
+        build_passes(&tools, &root),
+        "the build passes after the run"
+    );
     let events = replay(&core, &session).await;
     let delivered = kinds(&events, "AutoVerificationDelivered");
     assert_eq!(
@@ -2724,7 +2720,9 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
         eprintln!("SKIPPED: this checkout has no node_modules/.bin/tsc");
         return;
     };
+    let tools = build_tools();
     let (_repo, root) = broken_ts_project(
+        &tools,
         &tsc,
         &[
             ("src/a.ts", "export const a: number = \"one\";\n"),
@@ -2735,7 +2733,7 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
             ),
         ],
     );
-    assert!(!build_passes(&root));
+    assert!(!build_passes(&tools, &root));
     let script: Script = Arc::new(|body, _| {
         let notices = auto_notices(body);
         let results = tool_result_count(body);
@@ -2774,7 +2772,7 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
     });
     let (base, seen) = model(script).await;
     let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &env_of(&base, &[]));
+    let core = tools.spawn(dir.path(), &env_of(&base, &[]));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = create_task(
@@ -2790,7 +2788,7 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
     start(&mut c, &t, g, "gpt-5-mini", 4).await;
     wait_task(&mut c, &t, 240).await;
     assert_eq!(task_state(&mut c, &t).await, "ReadyForReview");
-    assert!(build_passes(&root));
+    assert!(build_passes(&tools, &root));
     let events = replay(&core, &session).await;
     let delivered = kinds(&events, "AutoVerificationDelivered");
     let oks: Vec<bool> = delivered
@@ -2813,6 +2811,12 @@ async fn qual_px_145_sequential_build_failures_are_repaired_through_the_cores_ow
     assert!(
         notices[1].contains("attempt 1") && notices[1].contains("UNCHANGED"),
         "{}",
+        notices[1]
+    );
+    assert!(
+        notices[1].contains("source the diagnostics point at:")
+            && notices[1].contains(">    1  export const b: number = \"2\";"),
+        "the second notice quotes the source as the first attempt left it: {}",
         notices[1]
     );
     let attempts = kinds(&events, "RepairAttemptRecorded");
@@ -2864,7 +2868,9 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
         eprintln!("SKIPPED: this checkout has no node_modules/.bin/tsc");
         return;
     };
+    let tools = build_tools();
     let (_repo, root) = broken_ts_project(
+        &tools,
         &tsc,
         &[("src/index.ts", "export const total: number = \"oops\";\n")],
     );
@@ -2908,7 +2914,7 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
     let (base, seen) = model(script).await;
     let dir = tempfile::tempdir().unwrap();
     let env = env_of(&base, &[]);
-    let mut core = spawn(dir.path(), &env);
+    let mut core = tools.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, mut g) = session_with_lease(&mut c, 0x10).await;
     let t = create_task(
@@ -2933,7 +2939,7 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
     core.kill();
     drop(core);
 
-    let core = spawn(dir.path(), &env);
+    let core = tools.spawn(dir.path(), &env);
     let mut c = core.client().await;
     g = lease_again(&mut c, &session).await;
     let mode = cmd::<RunModeView>(
@@ -2989,7 +2995,7 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
             tail.join("\n")
         );
     }
-    assert!(build_passes(&root));
+    assert!(build_passes(&tools, &root));
     // The request after the restart carried the notice the dead process
     // delivered, from the rebuilt transcript, once.
     let bodies = seen.lock().unwrap().clone();
@@ -3001,6 +3007,17 @@ async fn qual_px_145_a_killed_core_resumes_with_the_notice_the_model_had_and_the
     assert_eq!(auto_notices(after[0]).len(), 1);
     assert_eq!(auto_notices(after[1]).len(), 1, "once, not twice");
     let events = replay(&core, &session).await;
+    assert_eq!(
+        auto_notices(after[0]),
+        auto_notices(after[1]),
+        "the same notice, word for word"
+    );
+    let recorded = kinds(&events, "AutoVerificationDelivered");
+    assert_eq!(
+        pl(&recorded[0])["notice"].as_str().map(str::trim),
+        Some(auto_notices(after[1])[0].trim()),
+        "and it is the one on the log"
+    );
     assert_eq!(
         kinds(&events, "RunModeSet")
             .iter()
@@ -4213,12 +4230,12 @@ fn shown_tool_results(seen: &Seen) -> Vec<String> {
 #[tokio::test]
 async fn qual_px_153_three_refusals_in_a_row_park_the_task_once_and_the_notice_survives_a_restart()
 {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, seen) = model(refused_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let env = env_of(&base, &[("PATH", &path_with(&bin))]);
-    let mut core = spawn(dir.path(), &env);
+    let env = env_of(&base, &[]);
+    let mut core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = task_for(&mut c, &session, g, &root, 0x11, "g-refused").await;
@@ -4284,7 +4301,7 @@ async fn qual_px_153_three_refusals_in_a_row_park_the_task_once_and_the_notice_s
     drop(c);
     core.kill();
     drop(core);
-    let core = spawn(dir.path(), &env);
+    let core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let g = lease_again(&mut c, &session).await;
     let events = replay(&core, &session).await;
@@ -4322,11 +4339,11 @@ async fn qual_px_153_three_refusals_in_a_row_park_the_task_once_and_the_notice_s
 /// A model that changes approach after a refusal is never parked.
 #[tokio::test]
 async fn qual_px_153_a_model_that_changes_approach_after_a_refusal_is_never_parked() {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(refused_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let core = spawn(dir.path(), &env_of(&base, &[("PATH", &path_with(&bin))]));
+    let core = bin.spawn(dir.path(), &env_of(&base, &[]));
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = task_for(&mut c, &session, g, &root, 0x11, "g-adapts").await;
@@ -4375,12 +4392,12 @@ async fn qual_px_153_a_model_that_changes_approach_after_a_refusal_is_never_park
 /// on its approval, and the third refusal still parks the task.
 #[tokio::test]
 async fn qual_px_153_the_count_survives_a_restart_because_it_is_folded_from_the_log() {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(refused_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let env = env_of(&base, &[("PATH", &path_with(&bin))]);
-    let mut core = spawn(dir.path(), &env);
+    let env = env_of(&base, &[]);
+    let mut core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = task_for(&mut c, &session, g, &root, 0x11, "g-refused").await;
@@ -4431,7 +4448,7 @@ async fn qual_px_153_the_count_survives_a_restart_because_it_is_folded_from_the_
         break;
     }
     drop(core);
-    let core = spawn(dir.path(), &env);
+    let core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let g = lease_again(&mut c, &session).await;
     // The suspended task resumes at the same call, which is still asking. The
@@ -4549,12 +4566,12 @@ async fn undecided_of(
 /// 46378187552 asked a fourth time and never parked).
 #[tokio::test]
 async fn qual_px_153_a_refusal_given_while_the_run_is_down_is_replayed_and_parks() {
-    let (_repo, root) = plain_repo(&[("a.txt", "alpha\n")]);
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
     let (base, _seen) = model(refused_model()).await;
-    let bin = tool_dir();
     let dir = tempfile::tempdir().unwrap();
-    let env = env_of(&base, &[("PATH", &path_with(&bin))]);
-    let mut core = spawn(dir.path(), &env);
+    let env = env_of(&base, &[]);
+    let mut core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let (session, g) = session_with_lease(&mut c, 0x10).await;
     let t = task_for(&mut c, &session, g, &root, 0x11, "g-refused").await;
@@ -4578,7 +4595,7 @@ async fn qual_px_153_a_refusal_given_while_the_run_is_down_is_replayed_and_parks
     core.kill();
     drop(core);
 
-    let core = spawn(dir.path(), &env);
+    let core = bin.spawn(dir.path(), &env);
     let mut c = core.client().await;
     let g = lease_again(&mut c, &session).await;
     // The run is suspended; its third call still asks. The person refuses it

@@ -20,13 +20,15 @@
 //! is not verified here (an empty set is never a pass, and never a failure
 //! either): the model's own `task.complete` still meets the gate.
 
-use std::path::Path;
+use std::io::Read;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use modbit_core_runtime::harness::{HarnessState, MAX_AUTO_VERIFICATIONS, RepairEscalation};
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::task::Task;
 use modbit_verification::Stage;
+use modbit_workspace::PathPolicy;
 use serde_json::json;
 
 use crate::changes::{record, records_aggregate};
@@ -41,6 +43,8 @@ const MAX_NOTICE_CHARS: usize = 7_000;
 /// Files whose lines are quoted for the model, and lines either side.
 const MAX_SNIPPET_FILES: usize = 3;
 const SNIPPET_CONTEXT: usize = 6;
+/// Largest file a snippet is taken from.
+const MAX_SNIPPET_FILE_BYTES: u64 = 512 * 1024;
 /// Most of the raw output searched for locations.
 const MAX_RAW_BYTES: usize = 256 * 1024;
 
@@ -223,11 +227,16 @@ fn compose(
 
 /// The lines around the first locations the failing output names, read from
 /// the workspace as it is now. Data for the model to read, nothing more: a
-/// path outside the workspace or under `node_modules`, `target` or `.git` is
-/// not quoted.
+/// path outside the workspace, reached through a link, protected, or under
+/// `node_modules`, `target` or `.git` is not quoted.
 async fn diagnosis_context(core: &Arc<Core>, task: &Task, observation: &str) -> String {
     let Some(root) = task.workspace_root.as_deref() else {
         return String::new();
+    };
+    // The same path policy the model's own `fs.read` goes through.
+    let policy = match core.tools.workspace(root).await {
+        Ok((ws, _)) => ws.lock().await.policy().clone(),
+        Err(_) => return String::new(),
     };
     // The observation names the raw output of each report; the locations are
     // in that output, not in the tail the model was shown.
@@ -256,7 +265,7 @@ async fn diagnosis_context(core: &Arc<Core>, task: &Task, observation: &str) -> 
         if seen.contains(&path) {
             continue;
         }
-        let Some(snippet) = snippet(Path::new(root), &path, line) else {
+        let Some(snippet) = snippet(&policy, &path, line) else {
             continue;
         };
         seen.push(path.clone());
@@ -333,28 +342,62 @@ fn looks_like_path(p: &str) -> bool {
             .is_some_and(|f| f.contains('.') && !f.starts_with('.'))
 }
 
+/// Whether `resolved` is `root` joined with `rel`, name by name: no hop of
+/// `rel` was a link (a symbolic link, a junction or a mount point). Where the
+/// filesystem ignores case the resolved spelling may differ from the one a
+/// tool printed.
+fn is_direct(root: &Path, rel: &Path, resolved: &Path) -> bool {
+    let Ok(real) = resolved.strip_prefix(root) else {
+        return false;
+    };
+    let names = |p: &Path| -> Vec<String> {
+        p.components()
+            .filter(|c| !matches!(c, Component::CurDir))
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect()
+    };
+    let (given, real) = (names(rel), names(real));
+    given.len() == real.len()
+        && given.iter().zip(&real).all(|(g, r)| {
+            g == r
+                || (cfg!(any(windows, target_os = "macos")) && g.to_lowercase() == r.to_lowercase())
+        })
+}
+
 /// The numbered lines around `line` of the workspace-relative `rel`, or
-/// `None` when it is not a regular file the workspace holds.
-fn snippet(root: &Path, rel: &str, line: usize) -> Option<String> {
-    let rel = rel.trim_start_matches("./");
-    let p = Path::new(rel);
+/// `None` when it is not a regular file the workspace itself holds.
+///
+/// The workspace's path policy resolves every hop, so a file behind a linked
+/// directory is refused as one behind a linked name is, wherever the link
+/// points. The resolved path is opened once and read from that handle; a
+/// directory replaced by a link between the two is as far as the policy
+/// itself reaches.
+fn snippet(policy: &PathPolicy, rel: &str, line: usize) -> Option<String> {
+    let p = Path::new(rel.trim_start_matches("./"));
     if p.is_absolute()
-        || p.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir | std::path::Component::Prefix(_)
-            ) || matches!(c, std::path::Component::Normal(n) if
-                n == "node_modules" || n == "target" || n == ".git" || n == "dist")
+        || p.components().any(|c| match c {
+            Component::ParentDir | Component::Prefix(_) => true,
+            Component::Normal(n) => ["node_modules", "target", ".git", "dist"]
+                .iter()
+                .any(|d| n.eq_ignore_ascii_case(d)),
+            _ => false,
         })
     {
         return None;
     }
-    let full = root.join(p);
-    let meta = std::fs::symlink_metadata(&full).ok()?;
-    if !meta.is_file() || meta.len() > 512 * 1024 {
+    let full = policy.check(p.to_str()?).ok()?.absolute;
+    if !is_direct(policy.root(), p, &full) || !std::fs::symlink_metadata(&full).ok()?.is_file() {
         return None;
     }
-    let text = std::fs::read_to_string(&full).ok()?;
+    let file = std::fs::File::open(&full).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_SNIPPET_FILE_BYTES {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_SNIPPET_FILE_BYTES)
+        .read_to_string(&mut text)
+        .ok()?;
     let lines: Vec<&str> = text.lines().collect();
     if line == 0 || line > lines.len() {
         return None;
@@ -461,26 +504,68 @@ Found 4 errors in 3 files.
         let body: String = (1..=20).map(|i| format!("line {i}\n")).collect();
         std::fs::write(d.path().join("src/a.ts"), &body).unwrap();
         std::fs::write(d.path().join("node_modules/x/i.js"), &body).unwrap();
-        let s = snippet(d.path(), "src/a.ts", 10).unwrap();
+        let policy = PathPolicy::new(d.path(), &[]).unwrap();
+        let s = snippet(&policy, "src/a.ts", 10).unwrap();
         assert!(s.contains(">   10  line 10"), "{s}");
         assert!(
             s.contains("    4  line 4") && s.contains("   16  line 16"),
             "{s}"
         );
         assert!(!s.contains("line 17"), "{s}");
-        assert!(snippet(d.path(), "node_modules/x/i.js", 3).is_none());
-        assert!(snippet(d.path(), "../etc/passwd", 1).is_none());
-        assert!(snippet(d.path(), "/etc/passwd", 1).is_none());
-        assert!(snippet(d.path(), "src/missing.ts", 1).is_none());
-        assert!(snippet(d.path(), "src/a.ts", 99).is_none());
+        assert!(snippet(&policy, "node_modules/x/i.js", 3).is_none());
+        assert!(snippet(&policy, "../etc/passwd", 1).is_none());
+        assert!(snippet(&policy, "/etc/passwd", 1).is_none());
+        assert!(snippet(&policy, "src/missing.ts", 1).is_none());
+        assert!(snippet(&policy, "src/a.ts", 99).is_none());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("/etc/hosts", d.path().join("src/link.ts")).unwrap();
             assert!(
-                snippet(d.path(), "src/link.ts", 1).is_none(),
+                snippet(&policy, "src/link.ts", 1).is_none(),
                 "a link is not followed"
             );
         }
+        // A linked directory on the way is the same refusal: out of the
+        // workspace, into what is never quoted, and inside the workspace.
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("a.ts"), &body).unwrap();
+        for (target, at) in [
+            (outside.path().to_path_buf(), "src/out"),
+            (d.path().join("node_modules/x"), "src/deps"),
+            (d.path().join("src"), "alias"),
+        ] {
+            link_dir(&target, &d.path().join(at));
+            let name = if at == "src/deps" { "i.js" } else { "a.ts" };
+            assert!(
+                d.path().join(at).join(name).is_file(),
+                "control: {at} resolves"
+            );
+            assert!(
+                snippet(&policy, &format!("{at}/{name}"), 1).is_none(),
+                "{at} is a link and is not followed"
+            );
+        }
+        // Protected files are not quoted either, and a `./` is not a link.
+        std::fs::write(d.path().join(".npmrc"), &body).unwrap();
+        assert!(snippet(&policy, ".npmrc", 1).is_none());
+        assert!(snippet(&policy, "./src/./a.ts", 1).is_some());
+    }
+
+    /// `at` becomes a link to the directory `target`: a symbolic link, or on
+    /// Windows a junction, which needs no privilege.
+    fn link_dir(target: &Path, at: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, at).unwrap();
+        #[cfg(windows)]
+        assert!(
+            std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                // `mklink` reads a `/` in a path as a switch.
+                .args([at, target].map(|p| p.to_string_lossy().replace('/', "\\")))
+                .status()
+                .unwrap()
+                .success()
+        );
     }
 
     #[test]

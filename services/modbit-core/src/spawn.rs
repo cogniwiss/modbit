@@ -143,6 +143,7 @@ pub(crate) async fn spawn(
     let mut profile_name = String::new();
     let mut narrowed_tools: Vec<String> = Vec::new();
     let mut profile_context = String::new();
+    let mut profile_guidance = String::new();
     let mut lowered: (Option<u32>, Option<u32>) = (None, None);
     if let Some(name) = req.spec.profile.clone().filter(|n| !n.trim().is_empty()) {
         let roots = crate::agent_profiles::roots(core, parent);
@@ -152,14 +153,16 @@ pub(crate) async fn spawn(
         };
         // REQ-PX-230: tuned for the model the child will run on, which is
         // the profile's own where the gateway serves it.
-        let mut loaded = load(&req.binding.model);
+        let mut tuned_for = req.binding.model.clone();
+        let mut loaded = load(&tuned_for);
         if let Ok(Some(p)) = &loaded
             && core
                 .gateway
                 .capability(&req.binding.endpoint, p.model.trim())
                 .is_some()
         {
-            loaded = load(p.model.trim());
+            tuned_for = p.model.trim().to_owned();
+            loaded = load(&tuned_for);
         }
         let profile = match loaded {
             Ok(Some(p)) => p,
@@ -255,6 +258,11 @@ pub(crate) async fn spawn(
         }
         profile_name = profile.name.clone();
         profile_context = profile.context.clone();
+        crate::agent_profiles::guidance(
+            &profile.name,
+            &core.harness.for_model(&tuned_for).specialists,
+        )
+        .clone_into(&mut profile_guidance);
         if profile.name == crate::agent_profiles::COMPUTER_USE {
             // What the parent recorded about the environment is the child's
             // starting context - the parent's word, not the child's finding.
@@ -941,6 +949,7 @@ pub(crate) async fn spawn(
         profile: profile_name.clone(),
         narrowed_tools: narrowed_tools.clone(),
         profile_context: profile_context.clone(),
+        profile_guidance: profile_guidance.clone(),
     };
     // The same change again, now that the worktree and ticket are held: the
     // validated graph can only have moved if a sibling's node did, and a
@@ -1177,9 +1186,9 @@ pub(crate) async fn spawn(
         fail_node(
             core,
             parent,
-            lt,
             actor,
             agent_id,
+            child_task_id,
             "the child task was not readable",
         )
         .await;
@@ -1226,11 +1235,17 @@ pub(crate) async fn spawn(
     // spawning from inside its turn): the start goes through the
     // type-erased `start_boxed`, so the loop's future type does not
     // contain itself.
-    match core
-        .runtime
-        .start_boxed(core, child_task, cfg, req.parent_generation, child_actor)
-        .await
-    {
+    let started = if injected_fault("START") {
+        Err((
+            "INJECTED_FAULT".to_owned(),
+            "injected fault at the child's start".to_owned(),
+        ))
+    } else {
+        core.runtime
+            .start_boxed(core, child_task, cfg, req.parent_generation, child_actor)
+            .await
+    };
+    match started {
         Ok((run_id, _)) => {
             let mut store = core.store.lock().await;
             let _ = append(
@@ -1291,9 +1306,9 @@ pub(crate) async fn spawn(
             fail_node(
                 core,
                 parent,
-                lt,
                 actor,
                 agent_id,
+                child_task_id,
                 &format!("{code}: {detail}"),
             )
             .await;
@@ -1867,32 +1882,50 @@ async fn rollback_fork(
     rolled_back.push(format!("child task {} cancelled", f.task_id));
 }
 
+/// A child whose start failed after its admission: its task is over and it
+/// never ran. Its envelope says so, and fails the work node it was given
+/// (REQ-PX-220); the agent's node fails in the same append.
 async fn fail_node(
     core: &Core,
     parent: &Task,
-    lt: Lineage,
     actor: &Actor,
     agent_id: AgentId,
+    child_task_id: TaskId,
     reason: &str,
 ) {
     let mut store = core.store.lock().await;
-    let _ = append(
+    let Ok(Some(child)) = store.task(&child_task_id) else {
+        // No task to account for: the node alone.
+        let _ = append(
+            &mut store,
+            core,
+            Lineage::task(core.tenant_id, parent.session_id, parent.task_id),
+            AggregateType::Task,
+            *parent.task_id.as_bytes(),
+            vec![typed(
+                "AgentNodeTransitioned",
+                &TaskEvent::AgentNodeTransitioned {
+                    agent_id,
+                    from: AgentStatus::Admitted,
+                    to: AgentStatus::Failed,
+                    run_id: None,
+                    reason: reason.to_owned(),
+                },
+                actor.clone(),
+            )],
+        );
+        return;
+    };
+    let capsule = without_loop_capsule(&store, parent, agent_id);
+    record_result(
         &mut store,
         core,
-        lt,
-        AggregateType::Task,
-        *parent.task_id.as_bytes(),
-        vec![typed(
-            "AgentNodeTransitioned",
-            &TaskEvent::AgentNodeTransitioned {
-                agent_id,
-                from: AgentStatus::Admitted,
-                to: AgentStatus::Failed,
-                run_id: None,
-                reason: reason.to_owned(),
-            },
-            actor.clone(),
-        )],
+        &child,
+        &capsule,
+        &modbit_core_runtime::harness::HarnessState::default(),
+        AgentStatus::Failed,
+        reason,
+        actor,
     );
 }
 
@@ -2045,9 +2078,19 @@ pub(crate) async fn cancel_children(
                 task
             };
             crate::sandboxes::release_if_ended(core, child_task_id, actor).await;
-            // The node: from where it stands now to CANCELLED.
+            // The node: from where it stands now to CANCELLED, with the
+            // child's envelope (REQ-PX-220) when it has a capsule to name.
             {
                 let mut store = core.store.lock().await;
+                settle_without_loop(
+                    &mut store,
+                    core,
+                    &p,
+                    child.agent_id,
+                    &child_task_id,
+                    reason,
+                    actor,
+                );
                 let current = store
                     .agent_nodes(&p.task_id)
                     .unwrap_or_default()
@@ -2084,11 +2127,9 @@ pub(crate) async fn cancel_children(
     touched
 }
 
-/// The child's typed result envelope, on the parent's log (M6.5; docs/14
-/// "Agent-to-agent communication"): summary, evidence refs, artifacts,
-/// unresolved risks, the branch to merge. Written by the child's loop as
-/// it ends, whatever way it ended; the parent's `agent.wait` reads it.
-/// The parent's node for the child moves with it.
+/// Append a child's result on its own, for a child whose end is already on
+/// the log: one no loop ended (its start failed, or it was cancelled while it
+/// had none), or whose loop's last append was refused. Whether it landed.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record_result(
     store: &mut modbit_event_store::EventStore,
@@ -2099,7 +2140,177 @@ pub(crate) fn record_result(
     end: AgentStatus,
     end_reason: &str,
     actor: &Actor,
-) {
+) -> bool {
+    result_events(
+        store, core, child, capsule, state, end, end_reason, None, actor,
+    )
+    .is_some_and(|(lt, parent, events)| {
+        append(
+            store,
+            core,
+            lt,
+            AggregateType::Task,
+            *parent.as_bytes(),
+            events,
+        )
+        .is_ok()
+    })
+}
+
+/// Whether the child's current attempt has its last word on `parent`'s log:
+/// an envelope that is not of a child parked or waiting.
+fn has_result(store: &modbit_event_store::EventStore, parent: &Task, agent_id: AgentId) -> bool {
+    attempt_envelope(store, parent, agent_id).is_some_and(|p| {
+        matches!(
+            p["status"].as_str(),
+            Some("COMPLETED" | "FAILED" | "CANCELLED")
+        )
+    })
+}
+
+/// The latest `SubagentResultRecorded` of the child's current attempt on
+/// `parent`'s log. An envelope recorded before the child's latest
+/// (re)admission belongs to an earlier attempt (REQ-EV-0050): the current
+/// one has none until it ends.
+pub(crate) fn attempt_envelope(
+    store: &modbit_event_store::EventStore,
+    parent: &Task,
+    agent_id: AgentId,
+) -> Option<serde_json::Value> {
+    let events = store
+        .read_session(&parent.session_id, 0, usize::MAX)
+        .unwrap_or_default();
+    let agent = agent_id.to_string();
+    for e in events
+        .iter()
+        .rev()
+        .filter(|e| e.envelope.task_id == Some(parent.task_id))
+    {
+        let ty = e.envelope.event_type.as_str();
+        if !matches!(
+            ty,
+            "SubagentResultRecorded" | "AgentNodeCreated" | "AgentNodeTransitioned"
+        ) {
+            continue;
+        }
+        let Ok(p) = store.payload(&e.envelope) else {
+            continue;
+        };
+        let mine = |v: &serde_json::Value| v.as_str() == Some(agent.as_str());
+        match ty {
+            "SubagentResultRecorded" if mine(&p["agent_id"]) => return Some(p),
+            "AgentNodeCreated" if mine(&p["node"]["agent_id"]) => return None,
+            "AgentNodeTransitioned"
+                if mine(&p["agent_id"]) && p["to"].as_str() == Some("ADMITTED") =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// REQ-PX-220: a child that ended with no loop to say so — cancelled while
+/// parked or suspended, or before it ever ran — leaves the same envelope and
+/// settles the same node as one whose loop ended it. Nothing is recorded for
+/// a child that is not over or whose attempt already has its result, so
+/// saying it twice, or after a restart, is harmless. Whether it recorded one.
+pub(crate) fn settle_without_loop(
+    store: &mut modbit_event_store::EventStore,
+    core: &Core,
+    parent: &Task,
+    agent_id: AgentId,
+    child_task_id: &TaskId,
+    reason: &str,
+    actor: &Actor,
+) -> bool {
+    let Ok(Some(child)) = store.task(child_task_id) else {
+        return false;
+    };
+    let end = match child.state {
+        TaskState::Cancelled => AgentStatus::Cancelled,
+        TaskState::Failed => AgentStatus::Failed,
+        _ => return false,
+    };
+    if has_result(store, parent, agent_id) {
+        return false;
+    }
+    let capsule = without_loop_capsule(store, parent, agent_id);
+    record_result(
+        store,
+        core,
+        &child,
+        &capsule,
+        &modbit_core_runtime::harness::HarnessState::default(),
+        end,
+        reason,
+        actor,
+    )
+}
+
+/// The parent of a subagent's task and its node there, as bound on the
+/// child's own log. `None` for a task that is no subagent's.
+pub(crate) fn bound_parent(
+    store: &modbit_event_store::EventStore,
+    child: &Task,
+) -> Option<(TaskId, AgentId)> {
+    let events = store.read_session(&child.session_id, 0, usize::MAX).ok()?;
+    events
+        .iter()
+        .rev()
+        .filter(|e| {
+            e.envelope.task_id == Some(child.task_id)
+                && e.envelope.event_type == "SubagentCapsuleBound"
+        })
+        .find_map(|e| {
+            let p = store.payload(&e.envelope).ok()?;
+            Some((
+                TaskId::parse(p["parent_task_id"].as_str()?).ok()?,
+                AgentId::parse(p["agent_id"].as_str()?).ok()?,
+            ))
+        })
+}
+
+/// What [`result_events`] reads of a capsule, for a child no loop holds one
+/// for.
+fn without_loop_capsule(
+    store: &modbit_event_store::EventStore,
+    parent: &Task,
+    agent_id: AgentId,
+) -> serde_json::Value {
+    let admitted = latest_admission(store, parent, agent_id);
+    let profile = admitted
+        .as_ref()
+        .and_then(|a| store.objects().get(&a.1).ok())
+        .and_then(|b| serde_json::from_slice::<AgentExecutionCapsule>(&b).ok())
+        .map(|c| c.profile);
+    serde_json::json!({
+        "agent_id": agent_id.to_string(),
+        "parent_task_id": parent.task_id.to_string(),
+        "branch": admitted.map(|a| a.4).unwrap_or_default(),
+        "profile": profile.unwrap_or_default(),
+    })
+}
+
+/// The child's typed result envelope, for the parent's log (M6.5; docs/14
+/// "Agent-to-agent communication"): summary, evidence refs, artifacts,
+/// unresolved risks, the branch to merge, and the work node it settles. The
+/// child's loop appends it with its own end, whatever way it ended
+/// (`pending` describes an end not on the log yet); the parent's `agent.wait`
+/// reads it. The parent's node for the child moves with it.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn result_events(
+    store: &modbit_event_store::EventStore,
+    core: &Core,
+    child: &Task,
+    capsule: &serde_json::Value,
+    state: &modbit_core_runtime::harness::HarnessState,
+    end: AgentStatus,
+    end_reason: &str,
+    pending: Option<&crate::accounting::Pending>,
+    actor: &Actor,
+) -> Option<(Lineage, TaskId, Vec<modbit_event_store::NewEvent>)> {
     let (Some(agent_id), Some(parent_task_id)) = (
         capsule["agent_id"]
             .as_str()
@@ -2108,7 +2319,7 @@ pub(crate) fn record_result(
             .as_str()
             .and_then(|s| TaskId::parse(s).ok()),
     ) else {
-        return;
+        return None;
     };
     let status = match end {
         AgentStatus::Completed => "COMPLETED",
@@ -2201,7 +2412,7 @@ pub(crate) fn record_result(
     // REQ-PX-220: what the delegation cost and whether it was verified, from
     // the child's own accounting record - the same derivation every other
     // reader of the record uses - and never from what the child said.
-    let outcome = delegation_outcome(store, core, child);
+    let outcome = delegation_outcome(store, core, child, pending);
     // The node of the parent's WorkGraph this child owns.
     let work_nodes = store.work_nodes(&parent_task_id).unwrap_or_default();
     let owned = work_nodes
@@ -2250,9 +2461,12 @@ pub(crate) fn record_result(
         .objects()
         .put(&serde_json::to_vec(&result).unwrap_or_default())
         .unwrap_or_default();
-    let Ok(Some(parent)) = store.task(&parent_task_id) else {
-        return;
-    };
+    // A parent that is over takes no more events; the child ends without it.
+    let parent = store
+        .task(&parent_task_id)
+        .ok()
+        .flatten()
+        .filter(|p| !p.state.is_terminal())?;
     let lt = Lineage::task(core.tenant_id, parent.session_id, parent.task_id);
     let node_status = store
         .agent_nodes(&parent.task_id)
@@ -2313,7 +2527,9 @@ pub(crate) fn record_result(
             | AgentStatus::Parked => end,
             _ => AgentStatus::Waiting,
         };
-        if from != to && from.can_transition(to) {
+        // A child whose start failed goes from admitted to failed.
+        let start_failed = from == AgentStatus::Admitted && to == AgentStatus::Failed;
+        if from != to && (start_failed || from.can_transition(to)) {
             events.push(typed(
                 "AgentNodeTransitioned",
                 &TaskEvent::AgentNodeTransitioned {
@@ -2327,14 +2543,7 @@ pub(crate) fn record_result(
             ));
         }
     }
-    let _ = append(
-        store,
-        core,
-        lt,
-        AggregateType::Task,
-        *parent.task_id.as_bytes(),
-        events,
-    );
+    Some((lt, parent.task_id, events))
 }
 
 /// REQ-PX-220: the delegation's measured outcome, from the child's own
@@ -2343,8 +2552,9 @@ fn delegation_outcome(
     store: &modbit_event_store::EventStore,
     core: &Core,
     child: &Task,
+    pending: Option<&crate::accounting::Pending>,
 ) -> Option<modbit_domain::agent::DelegationOutcome> {
-    let record = crate::accounting::derive(store, core.tenant_id, child.task_id, None)?;
+    let record = crate::accounting::derive(store, core.tenant_id, child.task_id, pending)?;
     let (r, c) = (&record.request, &record.cost);
     Some(modbit_domain::agent::DelegationOutcome {
         accounting_version: record.accounting_version.clone(),
@@ -2361,6 +2571,7 @@ fn delegation_outcome(
         first_pass: r.first_pass_success,
         final_outcome: r.final_outcome.clone(),
         review_pending: r.review_pending,
+        review_unmet: r.review_unmet,
         repair_turns: r.repair_turns,
     })
 }
@@ -2390,8 +2601,13 @@ fn settlement(
         "COMPLETED" => (
             WorkStatus::Blocked,
             vec![format!(
-                "the child completed without a verified outcome (verification {})",
-                outcome.map_or("NOT_RECORDED", |o| o.verification.as_str())
+                "the child completed without a verified outcome (verification {}){}",
+                outcome.map_or("NOT_RECORDED", |o| o.verification.as_str()),
+                if outcome.is_some_and(|o| o.review_unmet) {
+                    ": its change requires an independent review, and none ran"
+                } else {
+                    ""
+                }
             )],
         ),
         "FAILED" => (
@@ -2580,7 +2796,9 @@ pub(crate) async fn resume_child(
 
 /// M6.7: every child of `parent` a restart left suspended, resumed (each
 /// on a fresh ticket; one that finds no capacity stays `WAITING` and is
-/// reported by `agent.wait`).
+/// reported by `agent.wait`). REQ-PX-220: a child the dead Core was
+/// cancelling is not brought back: its cancellation is finished, with the
+/// envelope and the settled node a cancelled child leaves.
 pub(crate) async fn resume_suspended_children(
     core: &Arc<Core>,
     parent: &Task,
@@ -2591,15 +2809,41 @@ pub(crate) async fn resume_suspended_children(
         let store = core.store.lock().await;
         store.agent_nodes(&parent.task_id).unwrap_or_default()
     };
-    for n in nodes
-        .into_iter()
-        .filter(|n| n.kind == "SUBAGENT" && matches!(n.status.as_str(), "WAITING" | "ADMITTED"))
-    {
+    for n in nodes.into_iter().filter(|n| {
+        n.kind == "SUBAGENT"
+            && matches!(
+                n.status.as_str(),
+                "WAITING" | "ADMITTED" | "PARKED" | "CANCELLED"
+            )
+    }) {
         let admitted = {
             let store = core.store.lock().await;
             latest_admission(&store, parent, n.agent_id)
         };
-        if let Some(a) = admitted {
+        let Some(a) = admitted else { continue };
+        if !core.runtime.is_running(&a.0).await {
+            let mut store = core.store.lock().await;
+            if n.status == "CANCELLED"
+                && !has_result(&store, parent, n.agent_id)
+                && let Ok(Some(child)) = store.task(&a.0)
+                && matches!(child.state, TaskState::Waiting(_))
+                && let Err(e) = crate::runtime::cancel_without_loop(&mut store, core, &child, actor)
+            {
+                eprintln!("modbit-core: finishing the cancellation of {}: {e}", a.0);
+            }
+            if settle_without_loop(
+                &mut store,
+                core,
+                parent,
+                n.agent_id,
+                &a.0,
+                "the Core stopped before the child's cancellation was recorded",
+                actor,
+            ) {
+                continue;
+            }
+        }
+        if matches!(n.status.as_str(), "WAITING" | "ADMITTED") {
             let _ = resume_child(core, parent, &n, &a.0, &a.1, lease_generation, actor).await;
         }
     }

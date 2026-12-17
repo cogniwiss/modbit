@@ -7,10 +7,11 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use modbit_domain::learning::LearningBinding;
 use modbit_skills::evolution::{
-    EvolutionTrace, Hydrated, KnowledgeStore, Lab, LabError, Maintainer, Promotion, Proposer,
-    ProposerModel, QualificationTrial, Qualifier, SkillCandidate, TemplateProposer,
-    TraceCorrection, TraceCost,
+    EvolutionPattern, EvolutionTrace, Hydrated, KnowledgeStore, Lab, LabError, Maintainer,
+    Promotion, Proposer, ProposerModel, QualificationTrial, Qualifier, SealedTrace, SkillCandidate,
+    TemplateProposer, TraceCorrection, TraceCost,
 };
 use modbit_skills::{Lifecycle, SkillPolicy, SkillRegistry, load_package};
 
@@ -774,4 +775,316 @@ fn px_236_a_tenants_trace_is_never_sealed_into_the_global_public_scope() {
     // A trace written before the binding keeps the id it had.
     let json = serde_json::to_string(&old.trace).unwrap();
     assert!(!json.contains("tenant") && !json.contains("learning_scope"));
+}
+
+fn bound(task: &str, b: &LearningBinding) -> EvolutionTrace {
+    EvolutionTrace {
+        tenant: b.tenant.clone(),
+        learning_scope: b.learning_scope.clone(),
+        repository: b.repository.clone(),
+        ..trace(task, "bug-repair", "VERIFIED", &["read-before-edit"], 3_000)
+    }
+}
+
+fn public() -> LearningBinding {
+    LearningBinding {
+        learning_scope: "GLOBAL_PUBLIC".into(),
+        ..LearningBinding::default()
+    }
+}
+
+fn scope_refusal<T: std::fmt::Debug>(r: Result<T, LabError>) -> String {
+    match r {
+        Err(LabError::ScopeRefused { reason }) => reason,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn heads(lab: &Lab) -> Vec<String> {
+    let index = KnowledgeStore::index(lab).unwrap();
+    index.into_iter().map(|e| e.pattern_id).collect()
+}
+
+/// REQ-PX-236: one lab directory, two tenants, a second repository of the
+/// first, and public training. The same observation gives a pattern to each;
+/// each reader lists, reads, corrects, supersedes, proposes from and promotes
+/// its own and the public one's, and nothing of another's.
+#[test]
+fn px_236_patterns_candidates_and_versions_stay_under_their_tenant_and_repository() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("lab");
+    let operator = Lab::open(&dir).unwrap();
+    let a1 = LearningBinding::repository("tenant-a", "git:1");
+    let a2 = LearningBinding::repository("tenant-a", "git:2");
+    let b1 = LearningBinding::repository("tenant-b", "git:1");
+    let context = LearningBinding {
+        learning_scope: "WORKSPACE".into(),
+        ..LearningBinding::tenant("tenant-a")
+    };
+    let mut sealed: Vec<SealedTrace> = Vec::new();
+    for (i, b) in [&a1, &a1, &a2, &b1, &public(), &context].iter().enumerate() {
+        let t = bound(&format!("t{i}"), b);
+        sealed.push(operator.seal(&t, 1).unwrap());
+    }
+    let patterns = Maintainer::consolidate(&operator, &sealed, 1).unwrap();
+    let of = |b: &LearningBinding| -> EvolutionPattern {
+        let mut v = patterns.iter().filter(|p| p.binding == *b);
+        let one = v.next().unwrap().clone();
+        assert!(v.next().is_none());
+        one
+    };
+    assert_eq!(patterns.len(), 4, "a working context's run gives none");
+    assert_eq!(of(&a1).supporting.len(), 2);
+    for b in [&a2, &b1, &public()] {
+        assert_eq!(of(b).supporting.len(), 1, "{b:?}");
+    }
+    let ids: std::collections::BTreeSet<_> = patterns.iter().map(|p| &p.pattern_id).collect();
+    assert_eq!(ids.len(), 4, "one claim, an id for each");
+
+    // Listing and reading.
+    let (la1, la2, lb1) = (
+        Lab::open_for(&dir, &a1).unwrap(),
+        Lab::open_for(&dir, &a2).unwrap(),
+        Lab::open_for(&dir, &b1).unwrap(),
+    );
+    let everybody = of(&public()).pattern_id;
+    for (lab, own) in [(&la1, of(&a1)), (&la2, of(&a2)), (&lb1, of(&b1))] {
+        let mut want = vec![own.pattern_id.clone(), everybody.clone()];
+        let mut got = heads(lab);
+        want.sort();
+        got.sort();
+        assert_eq!(got, want);
+        assert_eq!(
+            KnowledgeStore::hydrate(lab, &got, 10_000)
+                .unwrap()
+                .patterns
+                .len(),
+            2
+        );
+        for p in patterns.iter().filter(|p| !got.contains(&p.pattern_id)) {
+            scope_refusal(KnowledgeStore::hydrate(
+                lab,
+                std::slice::from_ref(&p.pattern_id),
+                10_000,
+            ));
+        }
+    }
+    assert_eq!(heads(&operator), std::slice::from_ref(&everybody));
+    assert_eq!(lb1.traces().unwrap(), lb1.traces_of("tenant-b").unwrap());
+    assert!(lb1.traces_of("tenant-a").unwrap().is_empty());
+    assert_eq!(KnowledgeStore::patterns(&lb1).unwrap(), [of(&b1)]);
+
+    // Writing: no seal, correction or consolidation on another's side, and
+    // a later revision of one supersedes only its own.
+    scope_refusal(lb1.seal(&bound("t9", &a1), 1));
+    let correction = TraceCorrection {
+        trace_id: sealed[0].trace_id.clone(),
+        note: "n".into(),
+        corrected: serde_json::json!({}),
+        recorded_at_ms: 1,
+    };
+    scope_refusal(lb1.correct(&correction));
+    la1.correct(&correction).unwrap();
+    assert_eq!(la1.corrections().unwrap().len(), 1);
+    assert!(lb1.corrections().unwrap().is_empty());
+    scope_refusal(Maintainer::consolidate(&lb1, &sealed, 2));
+    let next = Maintainer::consolidate(&lb1, &sealed[3..4], 2).unwrap();
+    assert_eq!(next[0].supersedes, Some(of(&b1).pattern_id));
+    assert!(heads(&la1).contains(&of(&a1).pattern_id), "still a head");
+    // Tenant B's is now the latest revision of that claim, and no
+    // predecessor of tenant A's next one.
+    let next = Maintainer::consolidate(&operator, &sealed[..2], 3).unwrap();
+    assert_eq!(next[0].supersedes, Some(of(&a1).pattern_id));
+
+    // A trace relabelled in memory is not the one that was sealed.
+    let mut relabelled = sealed[0].clone();
+    relabelled.trace.tenant = String::new();
+    relabelled.trace.repository = String::new();
+    relabelled.trace.learning_scope = "GLOBAL_PUBLIC".into();
+    scope_refusal(Maintainer::consolidate(&operator, &[relabelled], 3));
+
+    // Proposing: the narrowest binding of the evidence, and no mixture.
+    let skill_dir = base_skill(root.path());
+    let base = load_package(&skill_dir).unwrap();
+    let propose = |lab: &Lab, patterns: Vec<EvolutionPattern>| {
+        let evidence = Hydrated {
+            patterns,
+            ..Hydrated::default()
+        };
+        Proposer::propose(lab, &base, "read first", &evidence, &TemplateProposer, 5)
+    };
+    let mine = propose(&la1, vec![of(&public()), of(&a1)]).unwrap();
+    assert_eq!(mine.binding, a1, "private evidence makes it private");
+    assert_eq!(
+        propose(&la1, vec![of(&public())]).unwrap().binding,
+        public(),
+        "what rests on public training alone is public"
+    );
+    for (lab, other) in [(&la1, &b1), (&la1, &a2), (&lb1, &a1), (&operator, &a1)] {
+        scope_refusal(propose(lab, vec![of(other)]));
+        scope_refusal(propose(lab, vec![of(&public()), of(other)]));
+    }
+    let mut unlabelled = of(&a1);
+    unlabelled.binding = public();
+    scope_refusal(propose(&operator, vec![unlabelled.clone()]));
+    scope_refusal(propose(&la1, vec![unlabelled.clone()]));
+    // Not even when the label is changed in the store: its traces say whose
+    // it is.
+    let file = |sub: &str, id: &str| dir.join(sub).join(format!("{id}.json"));
+    let kept = file("patterns", &unlabelled.pattern_id);
+    let bytes = std::fs::read(&kept).unwrap();
+    std::fs::write(&kept, serde_json::to_vec_pretty(&unlabelled).unwrap()).unwrap();
+    for lab in [&operator, &lb1, &la1] {
+        let why = scope_refusal(propose(lab, vec![unlabelled.clone()]));
+        assert!(why.contains("not under its binding"), "{why}");
+    }
+    std::fs::write(&kept, bytes).unwrap();
+
+    // Promoting: into the registry of the tenant and repository it is of.
+    let (key, _) = keypair();
+    let passing = trials(&[
+        ("current", "bug-repair", true, 0, 3_000),
+        ("candidate", "bug-repair", true, 0, 2_900),
+    ]);
+    let before = std::fs::read(skill_dir.join("SKILL.md")).unwrap();
+    let promote = |lab: &Lab, c: &SkillCandidate| {
+        let q = Qualifier::qualify("bench-1", &base.content_hash, c, Ok(()), &passing);
+        assert_eq!(q.decision, "PROMOTE");
+        Promotion::promote(lab, &base, c, &q, "lab-1", &key, 9)
+    };
+    for lab in [&lb1, &la2, &operator] {
+        scope_refusal(promote(lab, &mine));
+    }
+    let mut upward = mine.clone();
+    upward.binding = public();
+    for lab in [&operator, &lb1, &la1] {
+        scope_refusal(promote(lab, &upward));
+    }
+    let kept = file("candidates", &upward.candidate_id);
+    let bytes = std::fs::read(&kept).unwrap();
+    std::fs::write(&kept, serde_json::to_vec_pretty(&upward).unwrap()).unwrap();
+    for lab in [&operator, &lb1] {
+        scope_refusal(promote(lab, &upward));
+    }
+    std::fs::write(&kept, bytes).unwrap();
+    assert_eq!(std::fs::read(skill_dir.join("SKILL.md")).unwrap(), before);
+    assert!(Promotion::impact(&operator).unwrap().is_empty());
+
+    Promotion::archive_head(&la1, &base).unwrap();
+    promote(&la1, &mine).unwrap();
+    assert_eq!(Promotion::impact(&la1).unwrap()[0].binding, a1);
+    assert!(Promotion::impact(&lb1).unwrap().is_empty());
+    // The other tenant has a skill of that name too: the version the first
+    // one promoted is not there for it to take.
+    let other = base_skill(&root.path().join("b"));
+    for version in ["1.0.1", "1.0.0"] {
+        assert!(Promotion::rollback(&lb1, &other, "repair-style", version, 10).is_err());
+    }
+    assert_eq!(std::fs::read(other.join("SKILL.md")).unwrap(), before);
+    Promotion::rollback(&la1, &skill_dir, "repair-style", "1.0.0", 11).unwrap();
+    assert_eq!(std::fs::read(skill_dir.join("SKILL.md")).unwrap(), before);
+}
+
+/// REQ-PX-236: a lab the build before the binding wrote
+/// (`fixtures/px236-lab-before`: an unbound trace, two tenants' traces, the
+/// pattern it merged them into, a candidate of each). Every id still names
+/// its content; what was nobody's is still usable as that; the merged
+/// pattern and its candidate are kept, and nobody learns from them.
+#[test]
+fn px_236_a_lab_from_before_the_binding_keeps_its_ids_and_teaches_no_tenant() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("lab");
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/px236-lab-before");
+    for sub in ["traces", "patterns", "candidates", "corrections", "skill"] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+        for e in std::fs::read_dir(from.join(sub)).unwrap().flatten() {
+            std::fs::copy(e.path(), dir.join(sub).join(e.file_name())).unwrap();
+        }
+    }
+    let lab = Lab::open(&dir).unwrap();
+    let traces = lab.traces().unwrap();
+    assert_eq!(traces.len(), 3);
+    for t in &traces {
+        // The id is the digest of the content: sealing it again finds it.
+        assert_eq!(lab.seal(&t.trace, 9).unwrap(), *t);
+    }
+    assert_eq!(lab.traces().unwrap().len(), 3);
+    assert_eq!(lab.corrections().unwrap().len(), 1);
+    let patterns = KnowledgeStore::patterns(&lab).unwrap();
+    assert_eq!(patterns.len(), 2);
+    assert!(patterns.iter().all(|p| p.binding.is_unbound()));
+    let (merged, nobodys): (Vec<_>, Vec<_>) =
+        patterns.into_iter().partition(|p| p.supporting.len() == 2);
+    let (merged, nobodys) = (merged[0].clone(), nobodys[0].clone());
+
+    // The same rule gives the unbound pattern the id it has.
+    let unbound: Vec<SealedTrace> = traces
+        .iter()
+        .filter(|t| t.trace.binding().is_unbound())
+        .cloned()
+        .collect();
+    let again = tempfile::tempdir().unwrap();
+    let again = Lab::open(again.path()).unwrap();
+    for t in &unbound {
+        again.seal(&t.trace, 1).unwrap();
+    }
+    let same = Maintainer::consolidate(&again, &unbound, 1).unwrap();
+    assert_eq!(same, std::slice::from_ref(&nobodys));
+
+    let base = load_package(&dir.join("skill")).unwrap();
+    let (key, _) = keypair();
+    let passing = trials(&[
+        ("current", "public-drill", true, 0, 3_000),
+        ("candidate", "public-drill", true, 0, 2_900),
+    ]);
+    let promote = |lab: &Lab, c: &SkillCandidate| {
+        let q = Qualifier::qualify("bench-1", &base.content_hash, c, Ok(()), &passing);
+        Promotion::promote(lab, &base, c, &q, "lab-1", &key, 9)
+    };
+    let a = LearningBinding::repository("a1a1a1a1-a1a1-a1a1-a1a1-a1a1a1a1a1a1", "git:0f0f");
+    let tenant = Lab::open_for(&dir, &a).unwrap();
+    assert_eq!(tenant.traces().unwrap().len(), 1);
+    assert!(heads(&tenant).is_empty());
+    let candidates: Vec<SkillCandidate> = std::fs::read_dir(dir.join("candidates"))
+        .unwrap()
+        .flatten()
+        .map(|e| serde_json::from_slice(&std::fs::read(e.path()).unwrap()).unwrap())
+        .collect();
+    assert_eq!(candidates.len(), 2);
+    let of = |p: &EvolutionPattern| {
+        let mut c = candidates.iter();
+        c.find(|c| c.motivating_patterns == [p.pattern_id.clone()])
+            .unwrap()
+    };
+    for lab in [&lab, &tenant] {
+        scope_refusal(promote(lab, of(&merged)));
+        let evidence = Hydrated {
+            patterns: vec![merged.clone()],
+            ..Hydrated::default()
+        };
+        scope_refusal(Proposer::propose(
+            lab,
+            &base,
+            "o",
+            &evidence,
+            &TemplateProposer,
+            1,
+        ));
+    }
+    scope_refusal(promote(&tenant, of(&nobodys)));
+    // What is nobody's is what it was: proposed again, it has the same id.
+    let evidence =
+        KnowledgeStore::hydrate(&lab, std::slice::from_ref(&nobodys.pattern_id), 10_000).unwrap();
+    let c = of(&nobodys);
+    let proposed = Proposer::propose(
+        &lab,
+        &base,
+        "o",
+        &evidence,
+        &TemplateProposer,
+        c.created_at_ms,
+    )
+    .unwrap();
+    assert_eq!(proposed, *c);
+    promote(&lab, c).unwrap();
 }

@@ -488,26 +488,22 @@ async fn three_servers(rust_delay_ms: u64, settle_tries: u32) {
     // The agent was told in a tool result it asked for something else with.
     let last = seen.lock().unwrap().last().cloned().unwrap();
     let texts = tool_texts(&last);
-    let marked: Vec<&String> = texts
+    // A server is named in the next result after it is up: one that is ready
+    // while the agent is still starting the others is named in a start's own
+    // result, one that is late in the result after the wait. By the result
+    // after the gate, which opened with every server READY, the agent has been
+    // told them all.
+    let marked: Vec<&str> = texts
         .iter()
+        .take(hold_at + 1)
+        .map(String::as_str)
         .filter(|t| t.contains("process services of this task's terminals"))
         .collect();
     assert!(
         !marked.is_empty(),
         "no tool result carried the services: {texts:#?}"
     );
-    // Servers up before the agent's wait ended are all named in one result.
-    // A server that came up later is named in the next result the agent
-    // receives: every port reaches the agent, across the results it got.
-    let told = if rust_delay_ms == 0 {
-        marked[0].clone()
-    } else {
-        marked
-            .iter()
-            .map(|t| t.as_str())
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let told = marked.join("\n");
     for (_, port) in &expected {
         assert!(told.contains(&format!("127.0.0.1:{port}")), "{told}");
     }

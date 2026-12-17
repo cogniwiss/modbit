@@ -53,6 +53,11 @@ pub struct Layer {
     pub name: String,
     /// The directory of `*.md` rule files.
     pub dir: PathBuf,
+    /// The repository the files must be in once links are followed; `None`
+    /// for a layer the user owns. A file that resolves outside it is named
+    /// as invalid and not read, as `AGENTS.md` is.
+    #[serde(default)]
+    pub within: Option<PathBuf>,
 }
 
 /// One rule as loaded.
@@ -285,7 +290,20 @@ pub fn load(layers: &[Layer]) -> RuleSet {
         files.sort();
         for file in files {
             let source = file.display().to_string();
-            let Ok(bytes) = std::fs::read(&file) else {
+            let at = match &layer.within {
+                None => file.clone(),
+                Some(repo) => match (repo.canonicalize(), file.canonicalize()) {
+                    (Ok(repo), Ok(real)) if real.starts_with(&repo) => real,
+                    _ => {
+                        set.invalid.push((
+                            source,
+                            "not loaded: it resolves outside the repository".into(),
+                        ));
+                        continue;
+                    }
+                },
+            };
+            let Ok(bytes) = std::fs::read(&at) else {
                 set.invalid.push((source, "unreadable".into()));
                 continue;
             };
@@ -478,10 +496,12 @@ mod tests {
             Layer {
                 name: "project".into(),
                 dir: project.clone(),
+                within: None,
             },
             Layer {
                 name: "user".into(),
                 dir: user.clone(),
+                within: None,
             },
         ]);
         assert_eq!(set.rules.len(), 5);

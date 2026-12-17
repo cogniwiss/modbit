@@ -42,7 +42,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use modbit_domain::TaskId;
-use modbit_policy::config::{Authority, Layer, ResolvedConfig, resolve};
+use modbit_policy::config::{Authority, Layer, ResolvedConfig, TelemetryExport, resolve};
 
 /// A configuration layer that is present and cannot be used (FIX-05).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -95,9 +95,38 @@ fn read_layer(path: &Path, authority: Authority) -> Result<Option<Layer>, Config
         }
         Err(e) => return Err(fail(format!("cannot be read ({e})"))),
     };
-    serde_json::from_str::<Layer>(&text)
-        .map(Some)
-        .map_err(|e| fail(format!("is not a configuration layer ({e})")))
+    serde_json::from_str::<Layer>(&text).map(Some).map_err(|e| {
+        fail(format!(
+            "is not a configuration layer ({})",
+            parse_problem(&e)
+        ))
+    })
+}
+
+/// What is wrong with a configuration and where, without what it holds. A
+/// file that is not JSON is described by the parser's fixed words; for a
+/// value of the wrong kind serde quotes the value, which may be a credential
+/// written there by mistake, and this is shown, logged and kept (REQ-PX-139).
+fn parse_problem(e: &serde_json::Error) -> String {
+    const KINDS: &[&str] = &[
+        "unknown variant",
+        "unknown field",
+        "missing field",
+        "duplicate field",
+        "invalid type",
+        "invalid value",
+        "invalid length",
+    ];
+    let text = e.to_string();
+    if !e.is_data() {
+        return text;
+    }
+    let kind = KINDS
+        .iter()
+        .find(|k| text.starts_with(*k))
+        .copied()
+        .unwrap_or("a value of the wrong kind");
+    format!("{kind} at line {} column {}", e.line(), e.column())
 }
 
 #[cfg(test)]
@@ -209,11 +238,56 @@ fn gather(
             Err(e) => problems.push(ConfigError {
                 authority: Authority::Admin,
                 source: "MODBIT_MCP_SERVERS".into(),
-                detail: format!("is not a JSON array of server definitions ({e})"),
+                detail: format!(
+                    "is not a JSON array of server definitions ({})",
+                    parse_problem(&e)
+                ),
             }),
         }
     }
+    // A collector handed to the Core at boot (`MODBIT_OTLP_ENDPOINT`,
+    // `MODBIT_OTLP_HEADERS_ENV`) is an admin-layer declaration for the same
+    // reason (REQ-PX-139): one resolution path. The organization's own file
+    // stands when it names one.
+    if let Some(export) = telemetry_export_from_env() {
+        layers
+            .entry(Authority::Admin)
+            .or_default()
+            .telemetry_export
+            .get_or_insert(export);
+    }
     (layers, problems)
+}
+
+/// The telemetry endpoint the operator started this process with.
+/// `MODBIT_OTLP_HEADERS_ENV` is `name=VARIABLE` pairs, comma separated: the
+/// names of variables, never values.
+fn telemetry_export_from_env() -> Option<TelemetryExport> {
+    let endpoint = std::env::var("MODBIT_OTLP_ENDPOINT")
+        .ok()
+        .map(|e| e.trim().to_owned())
+        .filter(|e| !e.is_empty())?;
+    let headers = std::env::var("MODBIT_OTLP_HEADERS_ENV")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|pair| {
+            let (name, var) = pair.split_once('=')?;
+            let (name, var) = (name.trim(), var.trim());
+            (!name.is_empty() && !var.is_empty()).then(|| (name.to_owned(), var.to_owned()))
+        })
+        .collect();
+    Some(TelemetryExport { endpoint, headers })
+}
+
+/// The Core's own configuration (no repository in it), for a decision that
+/// must fail closed: a layer that is present and cannot be read is an error,
+/// because what it forbade is not known.
+pub(crate) fn core_policy(data_dir: &Path) -> Result<ResolvedConfig, ConfigError> {
+    let (layers, problems) = gather(data_dir, None, None);
+    match problems.into_iter().next() {
+        Some(p) => Err(p),
+        None => Ok(resolve(&layers)),
+    }
 }
 
 /// Every layer problem in force for `workspace_root` (the Core's own
@@ -591,6 +665,16 @@ mod tests {
                 e.detail.contains("MAYBE") || e.detail.contains("variant"),
                 "{e}"
             );
+            // Where and what kind of problem; never the value, which may be
+            // a credential somebody wrote there (REQ-PX-139).
+            std::fs::write(
+                &admin,
+                r#"{"telemetry_export":{"endpoint":"http://127.0.0.1:1","headers":"authorization=Bearer hdr-literal-4411"}}"#,
+            )
+            .expect("write");
+            let e = try_layers_for(dir.path(), None).expect_err("headers is a map");
+            assert!(e.detail.contains("invalid type at line 1"), "{e}");
+            assert!(!e.to_string().contains("hdr-literal"), "{e}");
             std::fs::write(&admin, r#"{"mcp_deny":["shadow"]}"#).expect("write");
             assert_eq!(
                 try_layers_for(dir.path(), None).expect("fixed").len(),

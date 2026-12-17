@@ -1,0 +1,10 @@
+PX-230: the configured computer-use guidance did not reach the child's model (reproduced on the real Core with the fixture
+actuator before the fix; services/modbit-core/tests/px_computer.rs::qual_px_230_a_tuned_specialist_reaches_the_child_that_runs)
+
+MODBIT_HARNESS_CONFIG set specialists.computer_use.guidance = "Prefer the menu bar to a toolbar.". The child's request held
+  "profile_context": "You operate one native application on the person's own computer ... Every start and every input[+1155 chars clipped]"
+and the guidance nowhere: it was appended to the profile's instructions, and the prompt compiler clips every string of the
+state at STATE_STRING_CAP (400 characters), long before the end of the instructions.
+
+The same clip cuts the built-in instructions themselves, with or without a configuration. That is the behaviour of the build
+before PX-230 and was left alone here: this row's default must not change a prompt. It is recorded as a gap for PX-075.

@@ -62,7 +62,14 @@ fn tree_hashes(root: &Path) -> BTreeMap<String, String> {
                     .unwrap()
                     .to_string_lossy()
                     .replace('\\', "/");
-                out.insert(rel, hex::encode(Sha256::digest(std::fs::read(&p).unwrap())));
+                // A temp file can be renamed away between the listing and
+                // this read; a path that is gone is not in the tree.
+                let bytes = match std::fs::read(&p) {
+                    Ok(b) => b,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => panic!("read {}: {e}", p.display()),
+                };
+                out.insert(rel, hex::encode(Sha256::digest(bytes)));
             }
         }
     }
@@ -2805,14 +2812,20 @@ async fn qual_px_119_an_external_sigkill_while_git_holds_a_conflicted_merge_resu
             fx.g,
         ));
         tokio::pin!(call);
-        // Wait, on the filesystem, for Git's conflicted merge.
+        // Wait, on the filesystem, for Git's conflicted merge. Git writes the
+        // conflict markers first, then MERGE_HEAD, and lists the conflicts in
+        // MERGE_MSG last; a poll that stops at the markers can land before
+        // MERGE_HEAD exists (main run 49748448090, Linux).
+        let merge_msg = wt.join(git(&wt, &["rev-parse", "--git-path", "MERGE_MSG"]));
         let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
         loop {
             tokio::select! {
                 r = &mut call => panic!("the prepare returned while it should be held mid-merge: {r:?}"),
                 _ = tokio::time::sleep(Duration::from_millis(50)) => {}
             }
-            if std::fs::read_to_string(&shared).is_ok_and(|t| t.contains("<<<<<<<")) {
+            if std::fs::read_to_string(&shared).is_ok_and(|t| t.contains("<<<<<<<"))
+                && std::fs::read_to_string(&merge_msg).is_ok_and(|t| t.contains("Conflicts:"))
+            {
                 break;
             }
             assert!(

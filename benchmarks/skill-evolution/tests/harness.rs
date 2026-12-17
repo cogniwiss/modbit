@@ -28,6 +28,7 @@ fn candidate() -> SkillCandidate {
         proposer_config: "template".into(),
         created_at_ms: 1,
         proposed_version: "1.0.1".into(),
+        binding: Default::default(),
     }
 }
 

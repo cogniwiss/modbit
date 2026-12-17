@@ -104,9 +104,12 @@ pub(crate) async fn assemble(
     let mut tasks: Vec<TaskOutcome> = Vec::new();
     {
         let store = core.store.lock().await;
-        let events = store
+        let mut events = store
             .read_session(&session_id, 0, 500_000)
             .unwrap_or_default();
+        // REQ-PX-236: what another tenant did in the session (a handoff's
+        // origin) is not this tenant's outcome.
+        events.retain(|e| e.envelope.tenant_id == core.tenant_id);
         let mut order: Vec<modbit_domain::TaskId> = Vec::new();
         for e in &events {
             if let Some(t) = e.envelope.task_id

@@ -5,6 +5,7 @@
 //! drive. The model is a stand-in; everything the Core does with it is real.
 #![allow(dead_code)]
 
+pub mod contained;
 pub mod mcp_support;
 
 use std::io::{BufRead, BufReader};
@@ -36,12 +37,18 @@ impl CoreProcess {
         env: &[(&str, &str)],
         args: &[&str],
     ) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_modbit-core"))
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_modbit-core"));
+        cmd.envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        Self::launch(cmd, data_dir, args)
+    }
+
+    /// Start `cmd`, which is the Core with its environment decided.
+    fn launch(mut cmd: Command, data_dir: &std::path::Path, args: &[&str]) -> Self {
+        let mut child = cmd
             .arg("--data-dir")
             .arg(data_dir)
             .args(args)
             .stdin(Stdio::piped())
-            .envs(env.iter().map(|(k, v)| (k.to_string(), v.to_string())))
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -320,11 +327,19 @@ pub const NOOP_CHECK: (&str, &str) = (
 
 /// A committed repository of `files` with the no-op mandatory check (FIX-03).
 pub fn plain_repo(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+    plain_repo_in(&std::env::temp_dir(), files)
+}
+
+/// The same in a directory of `parent`.
+pub fn plain_repo_in(
+    parent: &std::path::Path,
+    files: &[(&str, &str)],
+) -> (tempfile::TempDir, String) {
     let mut with_check = files.to_vec();
     if !files.iter().any(|(p, _)| *p == NOOP_CHECK.0) {
         with_check.push(NOOP_CHECK);
     }
-    let repo = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir_in(parent).unwrap();
     for (p, c) in &with_check {
         let path = repo.path().join(p);
         if let Some(dir) = path.parent() {
@@ -372,6 +387,9 @@ mod program_wait;
 pub use program_wait::{program_wait_reply, script_steps_done};
 
 pub type Seen = std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>;
+
+/// The same bodies as the bytes that arrived, in the same order.
+pub type SeenRaw = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
 static SCRIPTED_REQUESTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -446,17 +464,26 @@ pub type Meter = std::sync::Arc<dyn Fn(&serde_json::Value) -> u64 + Send + Sync>
 /// reported `usage.prompt_tokens` is `meter` of the body it received; without
 /// a meter it reports the bytes of the messages over four.
 pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (String, Seen) {
+    let (base, seen, _) = scripted_model_raw(reply_fn, meter).await;
+    (base, seen)
+}
+
+/// [`scripted_model_metered`], with each body also kept as it was sent.
+pub async fn scripted_model_raw(reply_fn: Reply, meter: Option<Meter>) -> (String, Seen, SeenRaw) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let seen: Seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen2 = std::sync::Arc::clone(&seen);
+    let raw: SeenRaw = std::sync::Arc::default();
+    let raw2 = std::sync::Arc::clone(&raw);
     tokio::spawn(async move {
         loop {
             let Ok((mut sock, _)) = listener.accept().await else {
                 return;
             };
             let seen = std::sync::Arc::clone(&seen2);
+            let raw = std::sync::Arc::clone(&raw2);
             let reply_fn = std::sync::Arc::clone(&reply_fn);
             let meter = meter.clone();
             tokio::spawn(async move {
@@ -489,8 +516,9 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
                     }
                     buf.extend_from_slice(&tmp[..n]);
                 }
-                let body: serde_json::Value =
-                    serde_json::from_slice(&buf[head_end..head_end + len]).unwrap_or_default();
+                let sent = &buf[head_end..head_end + len];
+                let text = String::from_utf8_lossy(sent).into_owned();
+                let body: serde_json::Value = serde_json::from_slice(sent).unwrap_or_default();
                 let results = body["messages"]
                     .as_array()
                     .map(|m| m.iter().filter(|x| x["role"] == "tool").count())
@@ -502,7 +530,11 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
                         .unwrap_or(0),
                 };
                 let reply = reply_fn(&body, results);
-                seen.lock().unwrap().push(body);
+                {
+                    let mut seen = seen.lock().unwrap();
+                    raw.lock().unwrap().push(text);
+                    seen.push(body);
+                }
                 // A reply may wait on the test: `{"wait_file": path, ...}` is held until
                 // that file exists (at most 180 s, or `wait_file_secs`; a ceiling for a loaded Windows runner), so ordering is by
                 // event, not by sleep. The wait is asynchronous: a reply function that
@@ -581,7 +613,13 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
                     "req_px_{results}_{}",
                     SCRIPTED_REQUESTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
                 );
-                frames.push(serde_json::json!({"id":"c","model":"scripted-1","choices":[{"index":0,"delta":{},"finish_reason":finish}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":completion_tokens,"prompt_tokens_details":{"cached_tokens":0}}}).to_string());
+                let mut last = serde_json::json!({"id":"c","model":"scripted-1","choices":[{"index":0,"delta":{},"finish_reason":finish}],"usage":{"prompt_tokens":prompt_tokens,"completion_tokens":completion_tokens,"prompt_tokens_details":{"cached_tokens":0}}});
+                // A provider may end its answer without saying what it used:
+                // `{"no_usage": true, ...}`.
+                if reply["no_usage"] == true {
+                    last.as_object_mut().unwrap().remove("usage");
+                }
+                frames.push(last.to_string());
                 frames.push("[DONE]".into());
                 let _ = sock
                     .write_all(RESPONSE_HEAD.replace("{id}", &request_id).as_bytes())
@@ -602,7 +640,7 @@ pub async fn scripted_model_metered(reply_fn: Reply, meter: Option<Meter>) -> (S
             });
         }
     });
-    (format!("http://127.0.0.1:{port}"), seen)
+    (format!("http://127.0.0.1:{port}"), seen, raw)
 }
 
 /// The bytes the `tools` of one recorded request body cost, by the same

@@ -96,12 +96,15 @@ struct SearchEvidence {
 /// A snapshot this Core materialized on `session`'s log, by reference.
 fn materialized(
     store: &modbit_event_store::EventStore,
+    tenant: modbit_domain::TenantId,
     session: &SessionId,
     reference: &str,
 ) -> Option<Snapshot> {
     let events = store.read_session(session, 0, usize::MAX).ok()?;
     events.iter().find_map(|e| {
-        if e.envelope.event_type != "OutcomeStatisticsMaterialized" {
+        if e.envelope.event_type != "OutcomeStatisticsMaterialized"
+            || e.envelope.tenant_id != tenant
+        {
             return None;
         }
         let p = store.payload(&e.envelope).ok()?;
@@ -273,7 +276,8 @@ pub(crate) async fn search(core: &Core, p: &wire::SearchPolicy) -> wire::PolicyS
     let tenant = core.tenant_id.to_string();
     let (train, train_ref, holdout, holdout_ref) = {
         let store = core.store.lock().await;
-        let Some((train, train_ref)) = crate::statistics::latest_snapshot(&store, train_session)
+        let Some((train, train_ref)) =
+            crate::statistics::latest_snapshot(&store, core.tenant_id, train_session)
         else {
             return refuse(
                 "STATS_NOT_FOUND",
@@ -281,7 +285,7 @@ pub(crate) async fn search(core: &Core, p: &wire::SearchPolicy) -> wire::PolicyS
             );
         };
         let Some((holdout, holdout_ref)) =
-            crate::statistics::latest_snapshot(&store, holdout_session)
+            crate::statistics::latest_snapshot(&store, core.tenant_id, holdout_session)
         else {
             return refuse(
                 "STATS_NOT_FOUND",
@@ -379,7 +383,7 @@ async fn search_holds(
         let at = |sid: &str, r: &str| {
             SessionId::parse(sid)
                 .ok()
-                .and_then(|s| materialized(&store, &s, r))
+                .and_then(|s| materialized(&store, core.tenant_id, &s, r))
         };
         (
             at(&evidence.train_session, &evidence.train_snapshot_ref),

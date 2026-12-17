@@ -700,55 +700,90 @@ impl Runtime {
 }
 
 /// Cancel, durably, a task that has no live loop: its non-terminal runs end
-/// `RunCancelled`, then the task `TaskCancelled`. The same record a loop
-/// writes when it ends cancelled, for a task nothing is running (a parked or
-/// suspended one). The caller has already decided the task is not running.
+/// `RunCancelled` with the request's accounting record, then the task
+/// `TaskCancelled`, in one transaction. The same record a loop writes when it
+/// ends cancelled, for a task nothing is running (a parked or suspended one).
+/// The caller has already decided the task is not running.
 pub(crate) fn cancel_without_loop(
     store: &mut EventStore,
     core: &Core,
     task: &Task,
     actor: &Actor,
 ) -> std::result::Result<(), modbit_event_store::Error> {
-    if let Ok(runs) = store.runs_for_task(&task.task_id) {
-        for r in runs.into_iter().filter(|r| !r.state.is_terminal()) {
-            let _ = store.append(AppendRequest {
-                tenant_id: core.tenant_id,
-                session_id: task.session_id,
-                task_id: Some(task.task_id),
-                run_id: Some(r.run_id),
-                turn_id: None,
-                step_id: None,
-                aggregate_type: AggregateType::Run,
-                aggregate_id: *r.run_id.as_bytes(),
-                expected_sequence: None,
-                events: vec![typed(
-                    "RunCancelled",
-                    &modbit_domain::run::RunEvent::RunCancelled,
-                    actor.clone(),
-                )],
-            });
-        }
-    }
-    let ev = store.append(AppendRequest {
-        tenant_id: core.tenant_id,
-        session_id: task.session_id,
-        task_id: Some(task.task_id),
-        run_id: None,
-        turn_id: None,
-        step_id: None,
-        aggregate_type: AggregateType::Task,
-        aggregate_id: *task.task_id.as_bytes(),
-        expected_sequence: None,
-        events: vec![typed(
-            "TaskCancelled",
-            &TaskEvent::TaskCancelled,
-            actor.clone(),
-        )],
-    })?;
+    let parts = cancel_parts(store, core.tenant_id, task, actor);
+    let ev = store.append_all(parts, None)?;
     if let Some(last) = ev.last() {
         core.last_offset.send_replace(last.offset);
     }
     Ok(())
+}
+
+/// What [`cancel_without_loop`] appends, in order.
+pub(crate) fn cancel_parts(
+    store: &EventStore,
+    tenant_id: TenantId,
+    task: &Task,
+    actor: &Actor,
+) -> Vec<AppendRequest> {
+    // Newest first.
+    let open: Vec<RunId> = store
+        .runs_for_task(&task.task_id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| !r.state.is_terminal())
+        .map(|r| r.run_id)
+        .collect();
+    let part = |run_id, aggregate_type, aggregate_id, event| AppendRequest {
+        tenant_id,
+        session_id: task.session_id,
+        task_id: Some(task.task_id),
+        run_id,
+        turn_id: None,
+        step_id: None,
+        aggregate_type,
+        aggregate_id,
+        expected_sequence: None,
+        events: vec![event],
+    };
+    // REQ-EPR-010: this is the run's end, so the request's record rides in
+    // the same append, as it does when a loop ends.
+    // The record and the terminal events carry one time, so the recorded
+    // duration is the one read from the log later (REQ-PX-220).
+    let ended_at = Timestamp::now();
+    let record = open.first().and_then(|run| {
+        let pending = crate::accounting::Pending {
+            task_state: "Cancelled",
+            stop: String::new(),
+            review_pending: false,
+            at: Some(ended_at),
+        };
+        let id = task.task_id;
+        crate::accounting::record_event(store, tenant_id, id, "RUN_END", Some(&pending), actor)
+            .map(|e| part(Some(*run), AggregateType::Task, *id.as_bytes(), e))
+    });
+    let mut parts: Vec<AppendRequest> = open
+        .iter()
+        .map(|run| {
+            let e = typed(
+                "RunCancelled",
+                &modbit_domain::run::RunEvent::RunCancelled,
+                actor.clone(),
+            );
+            part(Some(*run), AggregateType::Run, *run.as_bytes(), e)
+        })
+        .collect();
+    parts.extend(record);
+    let cancelled = typed("TaskCancelled", &TaskEvent::TaskCancelled, actor.clone());
+    parts.push(part(
+        None,
+        AggregateType::Task,
+        *task.task_id.as_bytes(),
+        cancelled,
+    ));
+    for e in parts.iter_mut().flat_map(|p| &mut p.events) {
+        e.occurred_at = Some(ended_at);
+    }
+    parts
 }
 
 /// Append events on several aggregates in one transaction under one lineage
@@ -760,9 +795,22 @@ pub(crate) fn append_batch(
     l: Lineage,
     parts: Vec<(AggregateType, [u8; 16], Vec<NewEvent>)>,
 ) -> std::result::Result<u64, String> {
+    let parts = parts.into_iter().map(|(t, id, e)| (l, t, id, e)).collect();
+    append_parts(store, core, l.lease, parts)
+}
+
+/// Events of several lineages of one session — a child's end and what its
+/// parent's log says of it (REQ-PX-220) — in one transaction, under the
+/// session lease `lease` when there is one.
+fn append_parts(
+    store: &mut EventStore,
+    core: &Core,
+    lease: Option<u64>,
+    parts: Vec<(Lineage, AggregateType, [u8; 16], Vec<NewEvent>)>,
+) -> std::result::Result<u64, String> {
     let reqs: Vec<AppendRequest> = parts
         .into_iter()
-        .map(|(aggregate_type, aggregate_id, events)| AppendRequest {
+        .map(|(l, aggregate_type, aggregate_id, events)| AppendRequest {
             tenant_id: l.tenant,
             session_id: l.session,
             task_id: l.task,
@@ -775,7 +823,7 @@ pub(crate) fn append_batch(
             events,
         })
         .collect();
-    let stored = store.append_all(reqs, l.lease).map_err(|e| match e {
+    let stored = store.append_all(reqs, lease).map_err(|e| match e {
         modbit_event_store::Error::StaleLease { .. } => format!("STALE_LEASE: {e}"),
         other => other.to_string(),
     })?;
@@ -911,30 +959,14 @@ fn agent_nodes_suspended(store: &mut EventStore, core_tenant: TenantId, t: &Task
             moves.push((t.task_id, n.agent_id, n.status));
         }
     }
-    // A subagent's task names its parent and its node on the child's log.
-    if let Ok(events) = store.read_session(&t.session_id, 0, usize::MAX) {
-        for e in events.iter().rev() {
-            if e.envelope.task_id == Some(t.task_id)
-                && e.envelope.event_type == "SubagentCapsuleBound"
-                && let Ok(p) = store.payload(&e.envelope)
-                && let (Some(parent), Some(agent)) = (
-                    p["parent_task_id"]
-                        .as_str()
-                        .and_then(|s| TaskId::parse(s).ok()),
-                    p["agent_id"].as_str().and_then(|s| AgentId::parse(s).ok()),
-                )
-            {
-                if let Some(n) = store
-                    .agent_nodes(&parent)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|n| n.agent_id == agent)
-                {
-                    moves.push((parent, agent, n.status));
-                }
-                break;
-            }
-        }
+    if let Some((parent, agent)) = crate::spawn::bound_parent(store, t)
+        && let Some(n) = store
+            .agent_nodes(&parent)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|n| n.agent_id == agent)
+    {
+        moves.push((parent, agent, n.status));
     }
     for (task_id, agent_id, status) in moves {
         let from: modbit_domain::agent::AgentStatus =
@@ -1276,6 +1308,7 @@ fn route_new_run(
         // question of what was observed.
         let feasibility = crate::routing::feasibility_of(
             store,
+            core.tenant_id,
             crate::model_registry::for_task(core, task).as_ref(),
             task.session_id,
             &plan,
@@ -1981,6 +2014,15 @@ pub(crate) async fn rebuild(
                         "narrowed_tools": c.narrowed_tools,
                         "note": "you are a subagent inside this capsule: write only inside write_scope, finish with task.complete; your result goes to your parent as a typed envelope; an effect above the capsule's ceiling is refused and reported to your parent, who decides",
                     }));
+                    // REQ-PX-230: beside the context, which the state's
+                    // string cap cuts well before its end.
+                    if !c.profile_guidance.is_empty()
+                        && let Some(capsule) = state.capsule.as_mut()
+                    {
+                        capsule["profile_guidance"] = serde_json::json!(
+                            crate::agent_profiles::guidance_pieces(&c.profile_guidance)
+                        );
+                    }
                 }
             }
             "TaskSteered" => {
@@ -7096,35 +7138,74 @@ async fn run_loop(
     // same append as the run's end (docs/38 "CompleteAccountingAndAttribution"
     // step 4). A fence or a park is not an outcome, and a review task's cost
     // is accounted on the request it reviews.
-    let outcome_event: Option<NewEvent> = {
-        let pending = match &end {
-            LoopEnd::Fenced { .. } | LoopEnd::Parked => None,
-            LoopEnd::ReadyForReview => Some(("ReadyForReview", String::new())),
-            LoopEnd::Cancelled => Some(("Cancelled", String::new())),
-            LoopEnd::NeedsInput(_) => Some(("Waiting", "NEEDS_INPUT".to_owned())),
-            // The vocabulary of `accounting::derive`'s own stop reading.
-            LoopEnd::NeedsAttention { .. } => Some(("Waiting", "NEEDS_ATTENTION".to_owned())),
-            LoopEnd::BudgetExhausted(_) => Some(("Waiting", "BUDGET_EXHAUSTED".to_owned())),
-            LoopEnd::NoProgress(_) => Some(("Waiting", "NO_PROGRESS".to_owned())),
-            LoopEnd::ProviderFailed(..) => Some(("Waiting", "PROVIDER_FAILED".to_owned())),
-            LoopEnd::CapacityLost(_) => Some(("Waiting", "CAPACITY".to_owned())),
+    // The run ends now: its terminal events, the record and a child's
+    // envelope all carry this time, so the three state one duration.
+    let ended_at = Timestamp::now();
+    let pending = {
+        // The vocabulary of `accounting::derive`'s own stop reading.
+        let (task_state, stop) = match &end {
+            LoopEnd::ReadyForReview => ("ReadyForReview", ""),
+            LoopEnd::Cancelled => ("Cancelled", ""),
+            LoopEnd::NeedsInput(_) => ("Waiting", "NEEDS_INPUT"),
+            LoopEnd::NeedsAttention { .. } | LoopEnd::Fenced { .. } => {
+                ("Waiting", "NEEDS_ATTENTION")
+            }
+            LoopEnd::Parked if pause_request.is_some() => ("Waiting", "PAUSED"),
+            LoopEnd::Parked => ("Waiting", "NEEDS_ATTENTION"),
+            LoopEnd::BudgetExhausted(_) => ("Waiting", "BUDGET_EXHAUSTED"),
+            LoopEnd::NoProgress(_) => ("Waiting", "NO_PROGRESS"),
+            LoopEnd::ProviderFailed(..) => ("Waiting", "PROVIDER_FAILED"),
+            LoopEnd::CapacityLost(_) => ("Waiting", "CAPACITY"),
         };
-        pending.and_then(|(task_state, stop)| {
-            crate::accounting::record_event(
-                &store,
-                core.tenant_id,
-                task.task_id,
-                "RUN_END",
-                Some(&crate::accounting::Pending {
-                    task_state,
-                    stop,
-                    review_pending: !review_leg.is_empty(),
-                }),
-                &actor,
-            )
-        })
+        crate::accounting::Pending {
+            task_state,
+            stop: stop.to_owned(),
+            // A STAY is an event too, and no reviewer behind it.
+            review_pending: review_leg
+                .iter()
+                .any(|e| e.event_type == "ReviewLegActivated"),
+            at: Some(ended_at),
+        }
     };
-    // Every end below appends through this, so the record is in its batch.
+    let outcome_event: Option<NewEvent> = if matches!(end, LoopEnd::Fenced { .. } | LoopEnd::Parked)
+    {
+        None
+    } else {
+        crate::accounting::record_event(
+            &store,
+            core.tenant_id,
+            task.task_id,
+            "RUN_END",
+            Some(&pending),
+            &actor,
+        )
+    };
+    // A stale owner writes audit only; the primary's status is advanced by
+    // the lease holder when it resumes.
+    let primary_event: Option<NewEvent> = if fenced_end {
+        None
+    } else {
+        crate::agents::primary_moves(&store, &task, &actor, agent_end.0, &agent_end.1)
+    };
+    // M6.5: a subagent's result envelope goes to its parent with the run.
+    // REQ-PX-220: the envelope, the work node it settles and the child's node
+    // on its parent's graph are in the append that ends the child, so no Core
+    // ever finds a child that is over and a parent still waiting for it.
+    let envelope = state.capsule.as_ref().and_then(|c| {
+        crate::spawn::result_events(
+            &store,
+            &core,
+            &task,
+            c,
+            &state,
+            agent_end.0,
+            &agent_end.1,
+            Some(&pending),
+            &actor,
+        )
+    });
+    // Every end below appends through this, so all of it is in its batch.
+    let landed = std::sync::atomic::AtomicBool::new(false);
     let append_batch =
         |store: &mut EventStore,
          core: &Core,
@@ -7137,7 +7218,39 @@ async fn run_loop(
                     vec![e.clone()],
                 ));
             }
-            append_batch(store, core, l, parts)
+            // First: a task that is over moves no agent.
+            if let Some(e) = &primary_event {
+                parts.insert(
+                    0,
+                    (
+                        AggregateType::Task,
+                        *task.task_id.as_bytes(),
+                        vec![e.clone()],
+                    ),
+                );
+            }
+            let mut parts: Vec<_> = parts.into_iter().map(|(t, id, e)| (l, t, id, e)).collect();
+            if let Some((parent_lt, parent, events)) = &envelope {
+                parts.push((
+                    *parent_lt,
+                    AggregateType::Task,
+                    *parent.as_bytes(),
+                    events.clone(),
+                ));
+            }
+            for e in parts.iter_mut().flat_map(|(.., events)| events) {
+                e.occurred_at = e.occurred_at.map(|at| at.min(ended_at));
+            }
+            let own = envelope
+                .is_some()
+                .then(|| parts[..parts.len() - 1].to_vec());
+            let r = append_parts(store, core, l.lease, parts);
+            landed.store(r.is_ok(), std::sync::atomic::Ordering::Relaxed);
+            let Err(e) = r else { return r };
+            eprintln!("modbit-core: the end of run {run_id} was refused: {e}");
+            // A parent's log that will not take the envelope does not keep
+            // its child from ending.
+            own.map_or(Err(e), |own| append_parts(store, core, l.lease, own))
         };
     match end {
         LoopEnd::Fenced {
@@ -7630,31 +7743,33 @@ async fn run_loop(
             crate::critique::on_review_end(core2, t, a).await;
         });
     }
-    // A stale owner writes audit only; the primary's status is advanced by
-    // the lease holder when it resumes.
-    if !fenced_end {
-        crate::agents::primary_transition(
-            &mut store,
-            &core,
-            &task,
-            lt,
-            &actor,
-            agent_end.0,
-            &agent_end.1,
-        );
-    }
-    // M6.5: a subagent's result envelope goes to its parent with the run.
-    if let Some(c) = state.capsule.clone() {
-        crate::spawn::record_result(
-            &mut store,
-            &core,
-            &task,
-            &c,
-            &state,
-            agent_end.0,
-            &agent_end.1,
-            &actor,
-        );
+    // The log refused the run's end: its task was ended under it, or its
+    // lease was taken as it ended. The child is over for its parent all the
+    // same: what stands on the log is recorded, apart.
+    if !landed.load(std::sync::atomic::Ordering::Relaxed) {
+        if !fenced_end {
+            crate::agents::primary_transition(
+                &mut store,
+                &core,
+                &task,
+                lt,
+                &actor,
+                agent_end.0,
+                &agent_end.1,
+            );
+        }
+        if let Some(c) = state.capsule.clone() {
+            crate::spawn::record_result(
+                &mut store,
+                &core,
+                &task,
+                &c,
+                &state,
+                agent_end.0,
+                &agent_end.1,
+                &actor,
+            );
+        }
     }
     // M6.2: the run's capacity returns to the pool with the run — except a
     // run a person paused (REQ-PX-101): the task keeps its ticket, renewed,

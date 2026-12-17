@@ -175,14 +175,10 @@ pub fn load(
     }
     // A built-in profile is reserved: no file shadows it.
     if let Some(mut p) = builtin(name) {
-        // REQ-PX-230: a harness configuration may add guidance after the
-        // profile's own instructions and lower its budget; the tools, the
-        // ceiling and the instructions themselves stay.
+        // REQ-PX-230: a harness configuration may add guidance beside the
+        // profile's own instructions ([`guidance`]) and lower its budget; the
+        // tools, the ceiling and the instructions themselves stay.
         let t = &tuned.computer_use;
-        if !t.guidance.is_empty() {
-            p.context.push_str("\n\n");
-            p.context.push_str(&t.guidance);
-        }
         p.max_turns = p.max_turns.min(t.max_turns);
         p.max_tool_calls = p.max_tool_calls.min(t.max_tool_calls);
         return Ok(Some(p));
@@ -194,6 +190,39 @@ pub fn load(
         }
     }
     Ok(None)
+}
+
+/// What the harness configuration adds to the instructions of the profile
+/// `name`; empty for a profile it says nothing of.
+#[must_use]
+pub fn guidance<'a>(name: &str, tuned: &'a Specialists) -> &'a str {
+    if name == COMPUTER_USE {
+        &tuned.computer_use.guidance
+    } else {
+        ""
+    }
+}
+
+/// Guidance as the child's state shows it: pieces no longer than the longest
+/// string a state may hold, cut between words where there is a space to cut
+/// at, so that none of it is clipped.
+#[must_use]
+pub fn guidance_pieces(guidance: &str) -> Vec<String> {
+    let cap = modbit_prompt_compiler::STATE_STRING_CAP;
+    let mut out = Vec::new();
+    let mut rest = guidance.trim();
+    while let Some((end, _)) = rest.char_indices().nth(cap) {
+        let cut = rest[..end]
+            .rfind(char::is_whitespace)
+            .filter(|at| *at >= end / 2)
+            .unwrap_or(end);
+        out.push(rest[..cut].trim_end().to_owned());
+        rest = rest[cut..].trim_start();
+    }
+    if !rest.is_empty() {
+        out.push(rest.to_owned());
+    }
+    out
 }
 
 /// What a profile compiles to for one child: the tools it may see (never
