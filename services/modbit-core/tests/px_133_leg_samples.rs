@@ -18,9 +18,10 @@ use modbit_domain::routing::{
 };
 use modbit_protocol::client::Client;
 use modbit_protocol::v1::{
-    ActivateModelRegistry, AdmitRoutingPlan, CancelTask, GetOutcomeStatistics, GetRequestOutcome,
-    Id, MaterializeOutcomeStatistics, ModelRegistryView, OutcomeStatisticsView, RequestOutcomeView,
-    RoutingAdmissionView, StatAggregateView, TaskCancelRequested, TaskStatus,
+    ActivateModelRegistry, AdmitRoutingPlan, CancelTask, DecideReview, GetOutcomeStatistics,
+    GetRequestOutcome, Id, MaterializeOutcomeStatistics, ModelRegistryView, OutcomeStatisticsView,
+    RequestOutcomeView, ReviewDecided, RoutingAdmissionView, StatAggregateView,
+    TaskCancelRequested, TaskStatus,
 };
 use modbit_providers::registry::{
     Economics, Governance, Latency, QualityFloor, REGISTRY_SCHEMA_VERSION, RegistryDocument,
@@ -348,15 +349,19 @@ const QTY: [(&str, &str); 2] = [
 
 /// The economical model proposes a candidate the check rejects and gives up.
 fn economical(results: usize) -> Value {
+    economical_at("qty.txt", results)
+}
+
+fn economical_at(path: &str, results: usize) -> Value {
     match results {
         0 => calls(
             "plan.update",
-            json!({"outcome": "the quantity is 7", "expected_files": ["qty.txt"]}),
+            json!({"outcome": "the quantity is 7", "expected_files": [path]}),
         ),
-        1 => calls("fs.read", json!({"path": "qty.txt"})),
+        1 => calls("fs.read", json!({"path": path})),
         2 => calls(
             "change.apply",
-            json!({"path": "qty.txt", "op": "replace", "content": "quantity = -7\n"}),
+            json!({"path": path, "op": "replace", "content": "quantity = -7\n"}),
         ),
         3 => complete("set to 7"),
         _ => json!({"text": "I cannot see why the check fails."}),
@@ -364,9 +369,13 @@ fn economical(results: usize) -> Value {
 }
 
 fn correction() -> Value {
+    correction_at("qty.txt")
+}
+
+fn correction_at(path: &str) -> Value {
     calls(
         "change.apply",
-        json!({"path": "qty.txt", "op": "replace", "content": "quantity = 7\nvalidated = yes\n"}),
+        json!({"path": path, "op": "replace", "content": "quantity = 7\nvalidated = yes\n"}),
     )
 }
 
@@ -551,31 +560,227 @@ async fn qual_px_133_a_fallback_leg_keeps_its_cost() {
     assert!(a.mean_wall_ms > 0, "{a:?}");
 }
 
+/// The stronger solver gives up as well, and the person then cancels the
+/// request that is stuck. Before the cancel its failure is an observation; a
+/// cancelled request decides none of its legs, so after it the leg is a cost
+/// and the failure is no longer one. This pins what is, for the owner to
+/// decide on (evidence/m10/PX-133).
+#[tokio::test]
+async fn qual_px_133_cancelling_a_stuck_request_takes_its_failed_escalation_back() {
+    let reply: Reply = std::sync::Arc::new(|body, results| {
+        if body["model"] != STRONG {
+            return economical(results);
+        }
+        json!({"text": "I cannot see why the check fails either."})
+    });
+    let mut s = Seat::open(&QTY, reply, false).await;
+    s.rejected_then_continued().await;
+    s.until("Waiting").await;
+    let record = s.record().await;
+    assert_eq!(record["request"]["final_outcome"], "fail", "{record:#}");
+    assert_eq!(record["legs"]["escalations"][0]["success"], false);
+    let cost = leg(&record, "solver", "QUALITY_REJECTED")["cost_minor"]
+        .as_u64()
+        .unwrap();
+    assert!(cost > 0, "{record:#}");
+    let v = s.statistics("stats-stuck").await;
+    let a = only(&v, ESCALATION);
+    assert_eq!((a.samples, a.successes), (1, 0), "{a:?}");
+    assert_eq!((a.mean_cost_minor, &a.undecided), (cost, &None), "{a:?}");
+
+    let msg = CancelTask {
+        task_id: Some(s.task.clone()),
+    };
+    let _: TaskCancelRequested = s.call("CancelTask", msg).await;
+    s.until("Cancelled").await;
+    let v = s.statistics("stats-stuck-cancelled").await;
+    let a = only(&v, ESCALATION);
+    assert_eq!((a.samples, a.successes), (0, 0), "{a:?}");
+    let u = a.undecided.as_ref().expect("the failed leg");
+    assert_eq!((u.samples, u.cost_minor), (1, cost), "{u:?}");
+    s.replays_equal(&v).await;
+}
+
+/// A continuation that passed its checks and owes a review nobody ran (the
+/// plan has no reviewer) has an open request. It is no sample, its cost
+/// included, until a person decides; then it is one, with that cost.
+#[tokio::test]
+async fn qual_px_133_a_continuation_that_owes_a_review_is_a_sample_once_decided() {
+    const PATH: &str = "src/auth/qty.txt";
+    let check = QTY[1].1.replace("qty.txt", PATH);
+    let files = [(PATH, GOOD), (QTY[1].0, check.as_str())];
+    let reply: Reply = std::sync::Arc::new(|body, results| {
+        if body["model"] != STRONG {
+            return economical_at(PATH, results);
+        }
+        if results < 5 {
+            return correction_at(PATH);
+        }
+        complete("quantity is 7, validated")
+    });
+    let mut s = Seat::open(&files, reply, false).await;
+    s.rejected_then_continued().await;
+    s.until("ReadyForReview").await;
+    let record = s.record().await;
+    assert_eq!(record["request"]["verification"], "PASSED", "{record:#}");
+    assert_eq!(record["request"]["review_unmet"], true, "{record:#}");
+    assert_eq!(record["request"]["final_outcome"], "open", "{record:#}");
+    let cost = leg(&record, "solver", "QUALITY_REJECTED")["cost_minor"]
+        .as_u64()
+        .unwrap();
+    assert!(cost > 0, "{record:#}");
+    let v = s.statistics("stats-owed").await;
+    assert_eq!(v.refusal_code, "STATS_NO_SOURCE", "{v:?}");
+
+    let msg = DecideReview {
+        task_id: Some(s.task.clone()),
+        decision: "ACCEPT".into(),
+        rejected: vec![],
+        note: "read by a person".into(),
+        expected_workspace_revision: 0,
+    };
+    let _: ReviewDecided = s.call("DecideReview", msg).await;
+    let v = s.statistics("stats-accepted").await;
+    let a = only(&v, ESCALATION);
+    assert_eq!((a.samples, a.successes), (1, 1), "{a:?}");
+    assert_eq!((a.mean_cost_minor, &a.undecided), (cost, &None), "{a:?}");
+    s.replays_equal(&v).await;
+}
+
+/// The solver of a candidate that needs an independent review.
+fn auth_solver(results: usize) -> Value {
+    match results {
+        0 => calls(
+            "plan.update",
+            json!({"outcome": "the password counts", "expected_files": ["src/auth/login.py"]}),
+        ),
+        1 => calls("fs.read", json!({"path": "src/auth/login.py"})),
+        2 => calls(
+            "change.apply",
+            json!({"path": "src/auth/login.py", "op": "replace", "content": "def login(u, p):\n    return u == 'a' and p\n"}),
+        ),
+        _ => complete("the password counts"),
+    }
+}
+
+const AUTH: [(&str, &str); 1] = [(
+    "src/auth/login.py",
+    "def login(u, p):\n    return u == 'a'\n",
+)];
+
+/// A person cancels the request while its reviewer works. The reviewer's leg
+/// is over when its run is: it answers and stops, or the Core dies under it
+/// and nothing resumes it. Either way it is one undecided sample with what it
+/// spent. When the Core lives, the review environment is given back too. (A
+/// host with no review sandbox, Windows, starts no reviewer to cancel under.)
+#[cfg(not(windows))]
+#[tokio::test]
+async fn qual_px_133_a_reviewer_whose_request_is_cancelled_keeps_its_cost() {
+    for cut_off in [false, true] {
+        let gate = tempfile::tempdir().unwrap();
+        let release = gate.path().join("release");
+        let asked = std::sync::Arc::new(AtomicU32::new(0));
+        let (path, count) = (release.to_string_lossy().into_owned(), asked.clone());
+        let reply: Reply = std::sync::Arc::new(move |body, results| {
+            if body["model"] != STRONG {
+                return auth_solver(results);
+            }
+            if results == 0 {
+                return calls("fs.read", json!({"path": "src/auth/login.py"}));
+            }
+            count.fetch_add(1, Ordering::SeqCst);
+            json!({"wait_file": path, "text": "I have nothing to report."})
+        });
+        let mut s = Seat::open(&AUTH, reply, false).await;
+        let (task, g) = (s.task.clone(), s.g);
+        start_task(&mut s.c, &task, g, 0x33, "").await;
+        s.until("ReadyForReview").await;
+        let deadline = Instant::now() + Duration::from_secs(120);
+        while asked.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < deadline, "the reviewer never asked");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let msg = CancelTask {
+            task_id: Some(s.task.clone()),
+        };
+        let _: TaskCancelRequested = s.call("CancelTask", msg).await;
+        s.until("Cancelled").await;
+        // Still at work, it is not over: what it spends is not known yet.
+        let record = s.record().await;
+        assert_eq!(record["request"]["final_outcome"], "cancelled");
+        let reviewer = leg(&record, "reviewer", "REVIEW_REQUIRED");
+        assert_eq!(reviewer["outcome"], "OPEN", "{reviewer:#}");
+        let v = s.statistics("stats-reviewing").await;
+        assert_eq!(v.refusal_code, "STATS_NO_SOURCE", "{v:?}");
+
+        if cut_off {
+            s.restart().await;
+            s.g = lease(&mut s.c, &s.session).await;
+        }
+        std::fs::write(&release, "").unwrap();
+        let record = loop {
+            let record = s.record().await;
+            let reviewer = leg(&record, "reviewer", "REVIEW_REQUIRED");
+            if reviewer["outcome"] != "OPEN" {
+                break record;
+            }
+            assert!(Instant::now() < deadline, "{reviewer:#}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(record["request"]["final_outcome"], "cancelled");
+        let reviewer = leg(&record, "reviewer", "REVIEW_REQUIRED");
+        assert_eq!(reviewer["outcome"], "NO_REPORT", "{reviewer:#}");
+        let priced = reviewer["cost_minor"].as_u64().unwrap();
+        let held = reviewer["held_minor"].as_u64().unwrap();
+        assert!(priced > 0, "the premise: {reviewer:#}");
+        assert_eq!(held > 0, cut_off, "{reviewer:#}");
+
+        if !cut_off {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let gone = loop {
+                let events = replay(&s.core, &s.session).await;
+                let of = |t: &str| events.iter().find(|e| e["event_type"] == t).cloned();
+                if let Some(e) = of("ReviewEnvironmentDisposed") {
+                    assert!(of("CapabilityLeaseRevoked").is_some());
+                    break e["payload"]["payload"].clone();
+                }
+                assert!(Instant::now() < deadline, "the environment stays");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            };
+            assert_eq!(gone["worktree_removed"], true, "{gone:#}");
+            let left = std::fs::read_dir(s.data.path().join("review")).unwrap();
+            assert_eq!(left.count(), 0, "a scratch tree is left");
+        }
+        let v = s.statistics("stats-cancelled-review").await;
+        let a = only(&v, "reviewer|gpt-5");
+        assert_eq!((v.samples, a.samples, a.successes), (0, 0, 0), "{a:?}");
+        let u = a.undecided.as_ref().expect("the reviewer's leg");
+        assert_eq!(
+            (
+                u.samples,
+                u.cost_minor,
+                u.held_minor,
+                u.unknown_cost_samples
+            ),
+            (1, priced, held, u32::from(cut_off)),
+            "{u:?}"
+        );
+        s.replays_equal(&v).await;
+    }
+}
+
 /// A reviewer that reads, says something and ends without reporting has a
 /// cost and no verdict. On a host with no review sandbox (Windows) no reviewer
 /// starts, and there is no leg to count.
 #[tokio::test]
 async fn qual_px_133_a_reviewer_without_a_report_leaves_its_cost_and_no_outcome() {
-    let login = "def login(u, p):\n    return u == 'a'\n";
-    let files = [("src/auth/login.py", login)];
     let reply: Reply = std::sync::Arc::new(|body, results| {
         if body["model"] == STRONG {
             return json!({"text": "I have nothing to report."});
         }
-        match results {
-            0 => calls(
-                "plan.update",
-                json!({"outcome": "the password counts", "expected_files": ["src/auth/login.py"]}),
-            ),
-            1 => calls("fs.read", json!({"path": "src/auth/login.py"})),
-            2 => calls(
-                "change.apply",
-                json!({"path": "src/auth/login.py", "op": "replace", "content": "def login(u, p):\n    return u == 'a' and p\n"}),
-            ),
-            _ => complete("the password counts"),
-        }
+        auth_solver(results)
     });
-    let mut s = Seat::open(&files, reply, false).await;
+    let mut s = Seat::open(&AUTH, reply, false).await;
     let (task, g) = (s.task.clone(), s.g);
     start_task(&mut s.c, &task, g, 0x33, "").await;
     s.until("ReadyForReview").await;

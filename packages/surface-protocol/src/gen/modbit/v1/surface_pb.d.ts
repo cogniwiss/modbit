@@ -6586,9 +6586,10 @@ export declare type StatAggregateView = Message<"modbit.v1.StatAggregateView"> &
 export declare const StatAggregateViewSchema: GenMessage<StatAggregateView>;
 
 /**
- * REQ-PX-133: legs that ended without an outcome (an escalation cancelled
- * with its request, a reviewer that ended without a report). They are in none
- * of the counts and means of their key; what they spent is here.
+ * REQ-PX-133: legs that are over and counted as no outcome (the escalation in
+ * force when its request was cancelled, also one that had failed by then, and
+ * a reviewer that ended without a report). They are in none of the counts and
+ * means of their key; what they spent is here.
  *
  * @generated from message modbit.v1.UndecidedLegsView
  */

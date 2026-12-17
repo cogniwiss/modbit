@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::routing::{ConditionalExecutionPlan, RoutingCandidate};
+use modbit_domain::run::RunState;
 use modbit_domain::task::{TaskEvent, TaskState, WaitReason};
 use modbit_domain::{RunId, TaskId, TenantId};
 use modbit_event_store::{EventStore, NewEvent, StoredEvent};
@@ -1739,6 +1740,15 @@ pub(crate) fn derive_until(
                             rt.state,
                             TaskState::Completed | TaskState::Cancelled | TaskState::Failed
                         )
+                        // REQ-PX-133: once the request is over, a reviewer
+                        // that is not running is over too. A Core that died
+                        // under it leaves it suspended, with nothing to end it.
+                        || (rec.request.terminal
+                            && !store
+                                .runs_for_task(&rt.task_id)
+                                .unwrap_or_default()
+                                .iter()
+                                .any(|r| matches!(r.state, RunState::Pending | RunState::Running)))
                     });
                 if ended { "NO_REPORT" } else { "OPEN" }.to_owned()
             });
@@ -2869,6 +2879,85 @@ mod tests {
                 ),
                 "{samples:?}"
             );
+        }
+    }
+
+    /// REQ-PX-133: a reviewer is over when its request is and it runs no more.
+    /// One that still runs is not, and one suspended under a request that is
+    /// under way is not either: that review is still owed.
+    #[test]
+    fn a_reviewer_is_over_when_its_request_is_and_it_runs_no_more() {
+        let mut f = fixture();
+        let (tenant, request) = (f.tenant, f.task);
+        let core = Actor::Core("test".into());
+        let review = TaskId::new();
+        let leg = RunEvent::ReviewLegActivated {
+            plan_id: "plan-acct".into(),
+            slot_id: "reviewer".into(),
+            activation: 1,
+            endpoint: "openai".into(),
+            model: "gpt-5".into(),
+            candidate_revision: 1,
+            gate_ref: String::new(),
+            env_id: "env-1".into(),
+            review_task_id: review,
+            brief_ref: String::new(),
+            reserved_minor: 10,
+        };
+        let leg = ev("ReviewLegActivated", &leg, core.clone());
+        f.append(tenant, AggregateType::Run, true, vec![leg])
+            .unwrap();
+        let created = [
+            TaskEvent::TaskCreated {
+                session_id: f.session,
+                goal_text: "review it".into(),
+                workspace_id: modbit_domain::WorkspaceId::new(),
+                workspace_root: None,
+                base_revision: None,
+                execution_profile: "review_isolated".into(),
+                policy_profile_id: None,
+                origin: modbit_domain::task::TaskOrigin::Review,
+            },
+            TaskEvent::TaskQueued,
+            TaskEvent::TaskStarted,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        (f.task, f.run) = (review, RunId::new());
+        f.append(tenant, AggregateType::Task, false, created.into())
+            .unwrap();
+        let started = [
+            RunEvent::RunCreated {
+                task_id: review,
+                attempt: 1,
+                owner_location: OwnerLocation::Local,
+                kernel_lease_generation: 1,
+                harness_digest: String::new(),
+            },
+            RunEvent::RunStarted,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        f.append(tenant, AggregateType::Run, true, started.into())
+            .unwrap();
+        let outcome = |f: &Fixture, task_state: &'static str| {
+            let p = Pending {
+                task_state,
+                stop: String::new(),
+                review_pending: false,
+                at: None,
+            };
+            let rec = derive(&f.store, f.tenant, request, Some(&p)).unwrap();
+            let leg = rec.executed_path.iter().find(|l| l.role == "reviewer");
+            leg.unwrap().outcome.clone()
+        };
+        for over in ["ReadyForReview", "Cancelled", "Completed", "Failed"] {
+            assert_eq!(outcome(&f, over), "OPEN", "it runs: {over}");
+        }
+        let suspended = ev("RunSuspended", &RunEvent::RunSuspended, core);
+        f.append(tenant, AggregateType::Run, true, vec![suspended])
+            .unwrap();
+        assert_eq!(outcome(&f, "ReadyForReview"), "OPEN", "still owed");
+        for over in ["Cancelled", "Completed", "Failed"] {
+            assert_eq!(outcome(&f, over), "NO_REPORT", "{over}");
         }
     }
 

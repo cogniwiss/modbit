@@ -1553,7 +1553,7 @@ pub struct Comparison {
 pub struct SampleFamily {
     /// The key prefix (`solver`, `escalation`, `reviewer`).
     pub kind: String,
-    /// Runs that emitted at least one.
+    /// Runs that emitted at least one observation.
     pub runs: usize,
     /// Observations.
     pub samples: u32,
@@ -1811,7 +1811,7 @@ pub fn report(
                 .iter()
                 .filter(|s| s.key.starts_with(&format!("{kind}|")))
             {
-                any = true;
+                any |= s.samples > 0;
                 fam.samples += s.samples;
                 fam.successes += s.successes;
                 fam.unknown_cost_samples += s.unknown_cost_samples;

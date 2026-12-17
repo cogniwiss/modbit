@@ -19,3 +19,15 @@ a_cancelled_escalation_is_a_cost_and_no_outcome ... FAILED
   assertion `left == right` failed: []   left: 0   right: 1   (no sample at all)
 an_escalation_of_a_returned_request_keeps_its_cost ... FAILED
   left: [(false, Some(30), None), (false, None, None)]   right: [(false, Some(30), None), (false, Some(40), None)]
+
+After the review: the new tests on 81c1ee74's product code, macOS arm64, 2026-12-17.
+
+cargo test --locked -p modbit-core --test px_133_leg_samples
+test qual_px_133_a_reviewer_whose_request_is_cancelled_keeps_its_cost ... FAILED
+  120 s after the reviewer stopped its leg still read: "outcome": "OPEN", "cost_minor": 10, "held_minor": 0, "role": "reviewer"
+test result: FAILED. 6 passed; 1 failed
+The 6 include the two that pin existing behaviour (a stuck request cancelled; a continuation that owes a review), which passed before any change.
+
+cargo test --locked -p modbit-bench-context-economics --test paired required_leg
+required_leg_samples_must_exist_and_be_priced ... FAILED
+  assertion `left == right` failed: no run emitted an observation   left: 30   right: 0

@@ -169,7 +169,7 @@ pub struct Sample {
     pub wall_ms: u64,
     /// The digest of the baseline bundle this outcome was attributed from.
     pub attributed_to: String,
-    /// REQ-PX-133: the leg is over and nothing decided it, so it is neither a
+    /// REQ-PX-133: the leg is over and counted as no outcome: neither a
     /// success nor a failure, and `success` is not read. What it spent is
     /// counted. `None` for an outcome, which is what every older sample is.
     #[serde(default, skip_serializing_if = "Option::is_none")]

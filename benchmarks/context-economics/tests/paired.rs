@@ -278,6 +278,7 @@ fn required_leg_samples_must_exist_and_be_priced() {
     let reviewers = runs.iter().filter(|r| r.reviewed).count() as u64;
     let fam = rep.samples.iter().find(|f| f.kind == "reviewer").unwrap();
     assert_eq!((fam.samples, fam.total_cost_minor), (0, 0));
+    assert_eq!(fam.runs, 0, "no run emitted an observation");
     assert_eq!(
         (fam.undecided_samples, fam.undecided_cost_minor),
         (reviewers, reviewers * 40)

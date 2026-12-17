@@ -61,12 +61,15 @@ fn spent(leg: Option<&crate::accounting::Leg>) -> stats::Spent {
 ///   stronger binding, gate, repository, verification). It succeeds when the
 ///   continuation did, and its cost is the continuation leg's priced spend,
 ///   so the failed first leg is never credited and never charged to the
-///   stronger one. One cancelled with its request is over and undecided: a
-///   cost, and no outcome. One whose request is open is not a sample yet.
+///   stronger one. The one in force when its request was cancelled is over
+///   and undecided: a cost, and no outcome, also when it had failed before
+///   the cancel. One whose request is open is not a sample yet, a request
+///   that owes a review nobody ran included.
 /// * A review is one observation of the reviewer's family. It succeeds when
 ///   the reviewer reported and every finding it raised was supported by
 ///   evidence at the revision (no false positive). One that ended without a
-///   report is a cost, and no outcome; one under way is not a sample yet.
+///   report is a cost, and no outcome, whether its request is open or over;
+///   one under way is not a sample yet.
 ///
 /// The failed first leg of a cascade has no sample here: Solver samples come
 /// from published baselines, one per request.
