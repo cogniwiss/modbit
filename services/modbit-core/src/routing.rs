@@ -687,8 +687,7 @@ pub(crate) fn evidence_of(
         Some(s) => Evidence {
             stats_version: s.stats_version.clone(),
             legs: s
-                .aggregates
-                .iter()
+                .observed()
                 .map(|a| LegEvidence {
                     key_id: a.key_id.clone(),
                     lcb: a.interval.0,
@@ -1404,4 +1403,290 @@ pub(crate) fn session_state(
         branch_generation: session.branch_generation,
         decisions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use modbit_bench_outcome_statistics as stats;
+    use modbit_domain::event::{Actor, AggregateType};
+    use modbit_domain::session::SessionEvent;
+    use modbit_domain::{RunId, SessionId, TaskId, TenantId};
+    use modbit_providers::compiler::{CompileInput, compile};
+    use modbit_providers::registry::{
+        Economics, Governance, Latency, ModelRegistry, QualityFloor, REGISTRY_SCHEMA_VERSION,
+        RegistryDocument, RegistryEntry,
+    };
+
+    const TENANT: TenantId = TenantId::from_bytes([1; 16]);
+
+    fn registry() -> ModelRegistry {
+        let entry = |model: &str, input: u64, output: u64| RegistryEntry {
+            endpoint: "openai".into(),
+            provider: "openai".into(),
+            family: "gpt-5".into(),
+            model: model.into(),
+            roles: vec!["solver".into(), "reviewer".into()],
+            input_modalities: vec!["text".into()],
+            context_tokens: 400_000,
+            max_output_tokens: 64_000,
+            tools: true,
+            vision: false,
+            reasoning: true,
+            structured_output: true,
+            economics: Economics {
+                input_per_mtok_minor: input,
+                output_per_mtok_minor: output,
+                currency: "USD".into(),
+                scale: 2,
+                cached_input_per_mtok_minor: None,
+                cache_write_per_mtok_minor: None,
+                cache_ttl_ms: None,
+            },
+            latency: Latency {
+                p50_ms: 900,
+                p95_ms: 4_200,
+            },
+            governance: Governance {
+                data_residency: "us".into(),
+                retains_prompts: false,
+                allowed_profiles: vec![],
+            },
+            revoked: false,
+            fallbacks: vec![],
+        };
+        ModelRegistry {
+            document: RegistryDocument {
+                promotion: None,
+                schema_version: REGISTRY_SCHEMA_VERSION,
+                registry_generation: "registry-1".into(),
+                stats_version: "stats-1".into(),
+                issued_at_ms: 0,
+                expires_at_ms: i64::MAX,
+                quality_floors: vec![QualityFloor {
+                    mode: "auto".into(),
+                    min_quality: 0.72,
+                    max_cost_minor: 5_000,
+                    currency: "USD".into(),
+                    scale: 2,
+                }],
+                entries: vec![entry("gpt-5-mini", 25, 200), entry("gpt-5", 125, 1_000)],
+            },
+            key_id: "ops".into(),
+            document_digest: String::new(),
+        }
+    }
+
+    /// 36 of 40 direct requests of the economical model verified, and
+    /// `escalated` of its escalations recovered, out of as many.
+    fn observed(escalated: usize) -> Vec<stats::Sample> {
+        let of = |id: String, key, success| stats::Sample {
+            outcome_id: id,
+            key,
+            success,
+            cost_minor: Some(10),
+            wall_ms: 1_000,
+            attributed_to: "source".into(),
+            undecided: None,
+        };
+        let solver = stats::StatKey::Solver {
+            model: "gpt-5-mini".into(),
+            skill: "none".into(),
+            harness: "build-1".into(),
+        };
+        let escalation = crate::statistics::escalation_key("gpt-5-mini", "gpt-5");
+        (0..40)
+            .map(|i| of(format!("s{i}"), solver.clone(), i >= 4))
+            .chain((0..escalated).map(|i| of(format!("e{i}"), escalation.clone(), true)))
+            .collect()
+    }
+
+    fn snapshot(samples: &[stats::Sample]) -> stats::Snapshot {
+        stats::materialize(
+            &stats::Materialization {
+                stats_version: "stats-1",
+                tenant_id: &TENANT.to_string(),
+                source_versions: vec![],
+                created_at_ms: 0,
+                declared_samples: None,
+            },
+            samples,
+        )
+        .unwrap()
+    }
+
+    /// The decision the compiler reaches on a snapshot, and how admission
+    /// measures the plan chosen against the same snapshot in a real store:
+    /// the bytes of both.
+    fn decisions(snapshot: &stats::Snapshot) -> (Vec<u8>, Vec<u8>) {
+        let registry = registry();
+        let floor = &registry.document.quality_floors[0];
+        let usd = |minor_units| modbit_domain::routing::Money {
+            minor_units,
+            currency: "USD".into(),
+            scale: 2,
+        };
+        let session = SessionId::from_bytes([2; 16]);
+        let compiled = compile(&CompileInput {
+            registry: &registry,
+            evidence: &evidence_of(Some(snapshot)),
+            thresholds: &thresholds_for(floor, "registry-1", 0),
+            scope: modbit_domain::routing::PlanScope {
+                tenant_id: TENANT,
+                session_id: session,
+                task_id: TaskId::from_bytes([3; 16]),
+                run_id: RunId::from_bytes([4; 16]),
+                created_at_ms: 0,
+            },
+            lease_generation: 1,
+            routing_epoch: 0,
+            needs: needs(),
+            execution_profile: "local_trusted".into(),
+            allowed_residencies: vec![],
+            request_cap: usd(5_000),
+            verification_reserve: usd(100),
+            assurance_available: true,
+            manual_pin: None,
+            include_reviewer: true,
+            harness: "build-1".into(),
+            policy_version: "policy-1".into(),
+            profiler_version: "none".into(),
+            gate_version: "gate-1".into(),
+            risk_version: "risk-1".into(),
+            expected_input_tokens: EXPECTED_INPUT_TOKENS,
+            current_binding: None,
+            allowed_models: None,
+            skill_set: String::new(),
+        })
+        .unwrap();
+        // The plan that continues the economical solver on the stronger one.
+        let cascade = compiled
+            .candidates
+            .iter()
+            .find(|c| c.bindings == ["openai/gpt-5-mini", "openai/gpt-5"])
+            .expect("a cascade is a candidate");
+        assert!(cascade.hard_eligible, "{cascade:?}");
+        let mut plan = compiled.plan.clone();
+        if !plan
+            .slots
+            .iter()
+            .any(|s| s.trigger == modbit_domain::routing::Trigger::QualityRejected)
+        {
+            plan.slots.push(modbit_domain::routing::Slot {
+                slot_id: "stronger".into(),
+                predecessor: Some("initial".into()),
+                trigger: modbit_domain::routing::Trigger::QualityRejected,
+                model: "gpt-5".into(),
+                ..plan.slots[0].clone()
+            });
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = modbit_event_store::EventStore::open(dir.path()).unwrap();
+        let snapshot_ref = store
+            .objects()
+            .put(&serde_json::to_vec(snapshot).unwrap())
+            .unwrap();
+        let events = [
+            SessionEvent::SessionCreated {
+                tenant_id: TENANT,
+                user_id: modbit_domain::UserId::new(),
+                space_id: modbit_domain::SpaceId::new(),
+            },
+            SessionEvent::OutcomeStatisticsMaterialized {
+                stats_version: snapshot.stats_version.clone(),
+                snapshot_digest: snapshot.digest.clone(),
+                snapshot_ref,
+                source_digests: vec![],
+                samples: snapshot.samples,
+                keys: 0,
+                low_confidence_keys: 0,
+            },
+        ]
+        .map(|e| crate::runtime::typed(e.event_type(), &e, Actor::Core("test".into())));
+        store
+            .append(modbit_event_store::AppendRequest {
+                tenant_id: TENANT,
+                session_id: session,
+                task_id: None,
+                run_id: None,
+                turn_id: None,
+                step_id: None,
+                aggregate_type: AggregateType::Session,
+                aggregate_id: *session.as_bytes(),
+                expected_sequence: None,
+                events: events.into(),
+            })
+            .unwrap();
+        let measured = feasibility_of(
+            &store,
+            TENANT,
+            Some(&registry),
+            session,
+            &plan,
+            "build-1".into(),
+        );
+        assert_eq!(measured.stats_version, "stats-1", "the snapshot was read");
+        let compiled = serde_json::json!({
+            "plan": compiled.plan,
+            "selection": compiled.selection,
+            "candidates": compiled.candidates,
+            "input_digest": compiled.input_digest,
+        });
+        (
+            serde_json::to_vec(&compiled).unwrap(),
+            format!("{measured:?}").into_bytes(),
+        )
+    }
+
+    /// REQ-PX-133 changes no routing decision: with the cost of undecided
+    /// legs in a snapshot and without it, on an escalation key nothing was
+    /// observed under, a thin one and a confident one, the compiler's
+    /// decision and admission's measure are the same bytes.
+    #[test]
+    fn px_133_the_cost_of_undecided_legs_changes_no_decision() {
+        for escalated in [0, 3, 40] {
+            let without = observed(escalated);
+            let mut with = without.clone();
+            for i in 0..35 {
+                with.push(stats::Sample {
+                    outcome_id: format!("u{i}"),
+                    key: crate::statistics::escalation_key("gpt-5-mini", "gpt-5"),
+                    success: false,
+                    cost_minor: Some(900),
+                    wall_ms: 60_000,
+                    attributed_to: "source".into(),
+                    undecided: Some(stats::Spent {
+                        priced_minor: 900,
+                        held_minor: 0,
+                    }),
+                });
+            }
+            let (without, with) = (snapshot(&without), snapshot(&with));
+            assert_ne!(without.digest, with.digest, "the premise");
+            let cost: u64 = with
+                .aggregates
+                .iter()
+                .filter_map(|a| a.undecided)
+                .map(|u| u.cost_minor)
+                .sum();
+            assert_eq!(cost, 35 * 900, "the premise");
+            let (a, b) = (decisions(&without), decisions(&with));
+            assert_eq!(
+                String::from_utf8_lossy(&a.0),
+                String::from_utf8_lossy(&b.0),
+                "{escalated} escalations"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&a.1),
+                String::from_utf8_lossy(&b.1),
+                "{escalated} escalations"
+            );
+        }
+        // And an outcome does change it, so the comparison can fail.
+        assert_ne!(
+            decisions(&snapshot(&observed(0))),
+            decisions(&snapshot(&observed(40)))
+        );
+    }
 }

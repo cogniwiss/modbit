@@ -2731,6 +2731,204 @@ mod tests {
         assert_eq!(recorded.cost.wall_clock_ms, derived.cost.wall_clock_ms);
     }
 
+    /// Put `plan_id` in force on the current run and continue its first leg on
+    /// its stronger slot, which made `attempts`: an outcome, and its price
+    /// when the provider said what it used.
+    fn escalate(f: &mut Fixture, plan_id: &str, attempts: &[(&str, Option<u64>)]) {
+        let core = Actor::Core("test".into());
+        let mut plan: ConditionalExecutionPlan = f
+            .store
+            .read_session(&f.session, 0, usize::MAX)
+            .unwrap()
+            .iter()
+            .find(|e| e.envelope.event_type == "RoutingPlanCompiled")
+            .map(|e| f.store.payload(&e.envelope).unwrap()["plan"].clone())
+            .map(|p| serde_json::from_value(p).unwrap())
+            .unwrap();
+        plan.plan_id = plan_id.into();
+        plan.run_id = f.run;
+        plan.routing_epoch += 1;
+        plan.slots.push(Slot {
+            slot_id: "stronger".into(),
+            predecessor: Some("initial".into()),
+            trigger: Trigger::QualityRejected,
+            model: "gpt-5".into(),
+            ..plan.slots[0].clone()
+        });
+        let plan = plan.sealed();
+        let active = |slot: &str| RunEvent::SlotActivated {
+            plan_id: plan_id.into(),
+            slot_id: slot.into(),
+            activation: 1,
+            reserved_minor: 200,
+        };
+        let mut events = vec![
+            ev(
+                "RoutingPlanCompiled",
+                &RunEvent::RoutingPlanCompiled {
+                    plan_ref: modbit_domain::routing::plan_digest(&plan),
+                    plan: Box::new(plan),
+                },
+                core.clone(),
+            ),
+            ev("SlotActivated", &active("initial"), core.clone()),
+            ev("SlotActivated", &active("stronger"), core.clone()),
+            ev(
+                "ContinuationActivated",
+                &RunEvent::ContinuationActivated {
+                    plan_id: plan_id.into(),
+                    from_plan_id: plan_id.into(),
+                    from_slot_id: "initial".into(),
+                    slot_id: "stronger".into(),
+                    activation: 1,
+                    trigger: "QUALITY_REJECTED".into(),
+                    cause: "NO_PROGRESS".into(),
+                    endpoint: "openai".into(),
+                    model: "gpt-5".into(),
+                    gate_ref: String::new(),
+                    candidate_revision: 1,
+                    reject_reasons: vec![],
+                    failed_leg_attempts: 1,
+                    failed_leg_repair_attempts: 0,
+                    spent_minor: 0,
+                    reserved_minor: 200,
+                    remaining_minor: 0,
+                    currency: "USD".into(),
+                    scale: 2,
+                    note: String::new(),
+                },
+                core.clone(),
+            ),
+        ];
+        for (n, (outcome, cost)) in (1..).zip(attempts) {
+            let used = cost.map(|_| 1_000);
+            let attempt = RunEvent::RoutingAttemptRecorded {
+                plan_id: plan_id.into(),
+                slot_id: "stronger".into(),
+                attempt: n,
+                outcome: (*outcome).into(),
+                usage_known: cost.is_some(),
+                input_tokens: used,
+                output_tokens: used,
+                provider_request_id: None,
+                cached_input_tokens: None,
+                cache_write_tokens: None,
+                latency_ms: Some(10),
+                cost_minor: *cost,
+                priced_under: "registry-1".into(),
+            };
+            events.push(ev("RoutingAttemptRecorded", &attempt, core.clone()));
+        }
+        f.append(f.tenant, AggregateType::Run, true, events)
+            .unwrap();
+    }
+
+    /// REQ-PX-133: a continuation cancelled with its request is over and
+    /// nothing decided it. It is one sample with what it spent and no
+    /// outcome; while the request is open it is none.
+    #[test]
+    fn a_cancelled_escalation_is_a_cost_and_no_outcome() {
+        use modbit_bench_outcome_statistics::Spent;
+        for (attempts, cost, spent) in [
+            (
+                &[("SUCCEEDED", Some(30)), ("SUCCEEDED", Some(40))][..],
+                Some(70),
+                (70, 0),
+            ),
+            // The call it was waiting for may have been billed.
+            (
+                &[("SUCCEEDED", Some(30)), ("CANCELLED", None)][..],
+                None,
+                (30, 200),
+            ),
+            // Cancelled before it asked anything: it cost nothing.
+            (&[][..], Some(0), (0, 0)),
+        ] {
+            let mut f = fixture();
+            escalate(&mut f, "cascade", attempts);
+            let open = f.derive();
+            assert_eq!(open.request.final_outcome, "open", "the premise");
+            assert_eq!(crate::statistics::samples_from_record(&open, &|_| None), []);
+            let task = f.store.task(&f.task).unwrap().unwrap();
+            let core = Actor::Core("test".into());
+            let parts = crate::runtime::cancel_parts(&f.store, f.tenant, &task, &core);
+            f.store.append_all(parts, None).unwrap();
+            let rec = f.derive();
+            assert_eq!(rec.legs.escalations[0].success, None, "undecided, as ever");
+            let samples = crate::statistics::samples_from_record(&rec, &|_| None);
+            assert_eq!(samples.len(), 1, "{samples:?}");
+            let (priced_minor, held_minor) = spent;
+            assert_eq!(
+                (samples[0].cost_minor, samples[0].undecided),
+                (
+                    cost,
+                    Some(Spent {
+                        priced_minor,
+                        held_minor
+                    })
+                ),
+                "{samples:?}"
+            );
+        }
+    }
+
+    /// REQ-PX-133: a request a person returned to work escalates again in its
+    /// next run. That continuation is a sample of its own with its own cost.
+    #[test]
+    fn an_escalation_of_a_returned_request_keeps_its_cost() {
+        let mut f = fixture();
+        let core = Actor::Core("test".into());
+        escalate(&mut f, "cascade-1", &[("SUCCEEDED", Some(30))]);
+        let events = [
+            TaskEvent::TaskQueued,
+            TaskEvent::TaskStarted,
+            TaskEvent::TaskReadyForReview,
+            TaskEvent::TaskReturnedToWork,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        f.append(f.tenant, AggregateType::Task, false, events.into())
+            .unwrap();
+        f.run = RunId::new();
+        let created = RunEvent::RunCreated {
+            task_id: f.task,
+            attempt: 2,
+            owner_location: OwnerLocation::Local,
+            kernel_lease_generation: 1,
+            harness_digest: String::new(),
+        };
+        f.append(
+            f.tenant,
+            AggregateType::Run,
+            true,
+            vec![ev("RunCreated", &created, core)],
+        )
+        .unwrap();
+        escalate(&mut f, "cascade-2", &[("SUCCEEDED", Some(40))]);
+        let failed = Pending {
+            task_state: "Waiting",
+            stop: "NO_PROGRESS".into(),
+            review_pending: false,
+            at: None,
+        };
+        let rec = derive(&f.store, f.tenant, f.task, Some(&failed)).unwrap();
+        let last = rec.executed_path.last().unwrap();
+        assert_eq!(
+            (last.trigger.as_str(), last.cost_minor),
+            ("RETURNED", 40),
+            "the premise: {last:?}"
+        );
+        let samples = crate::statistics::samples_from_record(&rec, &|_| None);
+        let seen: Vec<_> = samples
+            .iter()
+            .map(|s| (s.success, s.cost_minor, s.undecided))
+            .collect();
+        assert_eq!(
+            seen,
+            [(false, Some(30), None), (false, Some(40), None)],
+            "{samples:?}"
+        );
+    }
+
     #[test]
     fn each_subset_of_the_input_is_charged_at_its_own_price() {
         let e = modbit_providers::registry::Economics {

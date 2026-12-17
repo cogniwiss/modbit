@@ -6570,6 +6570,13 @@ export declare type StatAggregateView = Message<"modbit.v1.StatAggregateView"> &
    * @generated from field: bool low_confidence = 11;
    */
   lowConfidence: boolean;
+
+  /**
+   * REQ-PX-133: absent when there is none
+   *
+   * @generated from field: modbit.v1.UndecidedLegsView undecided = 12;
+   */
+  undecided?: UndecidedLegsView | undefined;
 };
 
 /**
@@ -6577,6 +6584,47 @@ export declare type StatAggregateView = Message<"modbit.v1.StatAggregateView"> &
  * Use `create(StatAggregateViewSchema)` to create a new message.
  */
 export declare const StatAggregateViewSchema: GenMessage<StatAggregateView>;
+
+/**
+ * REQ-PX-133: legs that ended without an outcome (an escalation cancelled
+ * with its request, a reviewer that ended without a report). They are in none
+ * of the counts and means of their key; what they spent is here.
+ *
+ * @generated from message modbit.v1.UndecidedLegsView
+ */
+export declare type UndecidedLegsView = Message<"modbit.v1.UndecidedLegsView"> & {
+  /**
+   * @generated from field: uint32 samples = 1;
+   */
+  samples: number;
+
+  /**
+   * what is priced of them, summed
+   *
+   * @generated from field: uint64 cost_minor = 2;
+   */
+  costMinor: bigint;
+
+  /**
+   * held for attempts whose usage is unknown
+   *
+   * @generated from field: uint64 held_minor = 3;
+   */
+  heldMinor: bigint;
+
+  /**
+   * legs whose whole cost is not known
+   *
+   * @generated from field: uint32 unknown_cost_samples = 4;
+   */
+  unknownCostSamples: number;
+};
+
+/**
+ * Describes the message modbit.v1.UndecidedLegsView.
+ * Use `create(UndecidedLegsViewSchema)` to create a new message.
+ */
+export declare const UndecidedLegsViewSchema: GenMessage<UndecidedLegsView>;
 
 /**
  * @generated from message modbit.v1.CompileRoutingPlan

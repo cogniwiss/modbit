@@ -240,6 +240,8 @@ fn required_leg_samples_must_exist_and_be_priced() {
             cost_known: false,
             unknown_cost_samples: 1,
             mean_cost_minor: 0,
+            undecided_samples: 0,
+            undecided_cost_minor: 0,
         }];
     }
     for r in runs.iter_mut().filter(|r| r.reviewed) {
@@ -250,6 +252,8 @@ fn required_leg_samples_must_exist_and_be_priced() {
             cost_known: true,
             unknown_cost_samples: 0,
             mean_cost_minor: 40,
+            undecided_samples: 0,
+            undecided_cost_minor: 0,
         }];
     }
     let rep = report(&runs, &builtin_taskset(), &cfg(), &registry());
@@ -260,6 +264,26 @@ fn required_leg_samples_must_exist_and_be_priced() {
         "{m:?}"
     );
     assert!(!m.iter().any(|x| x.contains("reviewer")), "{m:?}");
+    // A reviewer that ended without a report is a cost the report states, and
+    // not the sample the run requires.
+    for r in runs.iter_mut().filter(|r| r.reviewed) {
+        (r.stats[0].samples, r.stats[0].successes) = (0, 0);
+        (r.stats[0].cost_known, r.stats[0].mean_cost_minor) = (false, 0);
+        (
+            r.stats[0].undecided_samples,
+            r.stats[0].undecided_cost_minor,
+        ) = (1, 40);
+    }
+    let rep = report(&runs, &builtin_taskset(), &cfg(), &registry());
+    let reviewers = runs.iter().filter(|r| r.reviewed).count() as u64;
+    let fam = rep.samples.iter().find(|f| f.kind == "reviewer").unwrap();
+    assert_eq!((fam.samples, fam.total_cost_minor), (0, 0));
+    assert_eq!(
+        (fam.undecided_samples, fam.undecided_cost_minor),
+        (reviewers, reviewers * 40)
+    );
+    let m = missing(&rep, &runs, &Arm::ALL, &req(30, 1, 1));
+    assert!(m.iter().any(|x| x.contains("0 reviewer samples")), "{m:?}");
 }
 
 #[test]

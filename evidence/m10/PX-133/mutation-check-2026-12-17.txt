@@ -1,0 +1,24 @@
+KILLED   a cancelled escalation is skipped again
+    accounting::tests::a_cancelled_escalation_is_a_cost_and_no_outcome, qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome
+KILLED   an open escalation is a sample
+    accounting::tests::a_cancelled_escalation_is_a_cost_and_no_outcome, qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome
+KILLED   a reviewer without a report is skipped again
+    qual_px_133_a_reviewer_without_a_report_leaves_its_cost_and_no_outcome, statistics::tests::a_reviewer_is_counted_when_it_is_over
+KILLED   a reviewer at work is a sample
+    statistics::tests::a_reviewer_is_counted_when_it_is_over
+KILLED   the leg is found by its trigger again
+    accounting::tests::an_escalation_of_a_returned_request_keeps_its_cost, qual_px_133_a_fallback_leg_keeps_its_cost
+KILLED   an undecided leg is stated as decided
+    accounting::tests::a_cancelled_escalation_is_a_cost_and_no_outcome, qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome
+KILLED   the final leg is credited with the whole request
+    accounting::tests::a_cancelled_escalation_is_a_cost_and_no_outcome, accounting::tests::an_escalation_of_a_returned_request_keeps_its_cost, qual_epr_010_the_request_record_reconciles_to_provider_usage_and_keeps_legs_and_gates_apart, qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome, qual_px_133_a_fallback_leg_keeps_its_cost, qual_px_133_a_retried_leg_is_one_sample_with_every_attempt
+KILLED   the compiler reads keys nothing was observed under
+    routing::tests::px_133_the_cost_of_undecided_legs_changes_no_decision
+KILLED   admission reads keys nothing was observed under
+    px_133_an_undecided_leg_is_a_cost_and_not_an_observation, routing::tests::px_133_the_cost_of_undecided_legs_changes_no_decision
+KILLED   an undecided leg is an observation
+    px_133_an_undecided_leg_is_a_cost_and_not_an_observation, routing::tests::px_133_the_cost_of_undecided_legs_changes_no_decision
+KILLED   an undecided leg is in the snapshot count
+    px_133_an_undecided_leg_is_a_cost_and_not_an_observation
+KILLED   a key without undecided legs states none
+    px_133_an_older_snapshot_keeps_its_bytes_and_its_digest, px_236_a_snapshot_carries_its_scope_and_an_older_one_still_verifies
