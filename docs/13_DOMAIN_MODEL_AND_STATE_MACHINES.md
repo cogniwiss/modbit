@@ -10,7 +10,7 @@
 
 All IDs are opaque 128-bit UUID/ULID-style values encoded canonically. Never overload user-visible names as identifiers.
 
-`TenantId, UserId, SpaceId, WorkspaceId, RepositoryId, SessionId, TaskId, RunId, TurnId, RunStepId, AgentId, SubagentId, ToolCallId, ApprovalId, CapabilityLeaseId, EffectId, CheckpointId, CompactionEpochId, OutputRefId, BrowserSessionId, TerminalSessionId, SandboxLeaseId`.
+`TenantId, UserId, SpaceId, WorkspaceId, RepositoryId, SessionId, TaskId, RunId, TurnId, RunStepId, AgentId, SubagentId, ToolCallId, ApprovalId, CapabilityLeaseId, EffectId, CheckpointId, CompactionEpochId, OutputRefId, BrowserSessionId, TerminalSessionId, SandboxLeaseId, ProjectId`.
 
 ## Core aggregates
 
@@ -31,6 +31,17 @@ Typed atomic runtime step: `ContextCompile`, `ModelInvoke`, `ToolCall`, `Procedu
 
 ### Agent node
 Logical reasoning actor bound to task/subtask, model policy, capabilities and workspace scope. It is not a process identity.
+
+### Project
+
+As built (PX-063, `crates/domain/src/project.rs`). A named, archivable record bound for good to one workspace root, with a colour and an icon from fixed sets and a membership map from task to project. It is a grouping over the existing WorkGraph: it coordinates nothing, schedules nothing and owns no task, so archiving a project stops, archives and removes no task, and a member that is executing runs to its ordinary end.
+
+- **Record.** Each change is one event on the project's own aggregate: `ProjectCreated`, `ProjectRenamed`, `ProjectArchived`, `ProjectUnarchived`, `ProjectMemberAdded`, `ProjectMemberRemoved`. The tables `projects` and `project_members` are projections of these events. The task id is the key of the map, so a task is in at most one project.
+- **Who may join.** A top-level task of the project's own workspace that has been started or has ended. A subagent's, a reviewer's and a replay's task belong to another task's work and may not; the rule names every `TaskOrigin`, so a new origin does not compile until it is decided. A task that was never started is a draft, also when its conversation is archived. A task in another project leaves it first.
+- **A task's workspace** is the root it works in or, for a task in a worktree of its own, the checkout the worktree was made from. The log keeps that origin, so it holds after the worktree is cleaned up.
+- **Limits.** 200 tasks in a project, 50 live projects in a workspace, 80 characters in a name. The limit of live projects and the uniqueness of a live name (compared trimmed and in lower case) are checked when a project is made and when it comes back from the archive.
+- **Already so.** Adding a task the project already holds, removing a task that is in no project, archiving twice and a rename that changes nothing record nothing and are not refused. An archived project refuses every change but its own return.
+- **Atomicity and recovery.** A command is one transaction that carries the checked event, its projection rows and the command record. A Core killed anywhere in it leaves the old state or the new one; there is no pending state. At start the Core compares both tables with the fold of the `Project` events (identity, name, root, archived flag, offsets and the map), rebuilds them from the log when they differ and says so in its recovery notes.
 
 ## State machines
 
