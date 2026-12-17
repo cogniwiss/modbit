@@ -43,6 +43,20 @@ UpdateSettings
 
 Every command carries `command_id`, authenticated principal, expected aggregate generation when mutating state, and client timestamp. Mutating commands are idempotent by `command_id`.
 
+As built (PX-063, `proto/modbit/v1/projects.proto`): projects, a grouping of top-level tasks (`13_DOMAIN_MODEL_AND_STATE_MACHINES.md` "Project").
+
+- **Commands** (capability `session.control`), each fenced by the acting session's lease: `CreateProject { session_id, name, color, icon, workspace_root }`, `RenameProject { session_id, project_id, name, color, icon }` (an empty field keeps what the project has), `ArchiveProject { session_id, project_id, archived }` (false brings it back), `AddProjectMember { session_id, project_id, task_id }` and `RemoveProjectMember { session_id, project_id, task_id }`. Each answers `ProjectChanged { project: ProjectView, offset }`, where `offset` is where the change was recorded, or 0 when the project was already as asked and nothing was recorded.
+- **Reads** (capability `events.subscribe`), which need no lease: `ListProjects { workspace_root?, include_archived }` → `ProjectList { projects: [ProjectView], last_offset }` and `GetProject { project_id }` → `ProjectChanged`, whose `offset` is then the project's last change.
+- **Views.** `ProjectView` holds the record, its `ProjectRollup` and one `ProjectMemberView` per task. The rollup counts the members' own agent headers (status class, attention, approvals, unread) and the pull requests and CI results the log holds; it estimates nothing. `AgentHeader.project_id` names the project that holds a task and is absent when none does.
+- **Refusals** (`CommandAck.error_code`):
+  - of the record: `PROJECT_NAME_INVALID`, `PROJECT_NAME_TAKEN`, `PROJECT_COLOR_INVALID`, `PROJECT_ICON_INVALID`, `PROJECT_LIMIT`, `PROJECT_ARCHIVED`, `UNKNOWN_PROJECT`;
+  - of membership: `TASK_NOT_TOP_LEVEL`, `TASK_IS_DRAFT`, `WORKSPACE_MISMATCH`, `IN_ANOTHER_PROJECT`, `PROJECT_FULL`, `NOT_A_MEMBER`, `UNKNOWN_TASK`;
+  - of any fenced command: `LEASE_REQUIRED`, `STALE_LEASE`, `UNKNOWN_SESSION`, `BAD_PAYLOAD`, and `IDEMPOTENCY_CONFLICT` for a command id used again with another request.
+- **A worktree's path as `workspace_root`.** `CreateProject` binds to the checkout the worktree was made from, and `ListProjects` narrows to that checkout's projects, also once the worktree is removed. `AgentHeader.checkout_root` names the checkout only while the worktree is there; after that the header holds the removed path in `workspace_root` alone.
+- **A membership, member or count that cannot be read is an error.** `GetAgentHeaders`, `ListProjects` and `GetProject` are refused with the store's code (`STORE_ERROR`) when the Core cannot read the membership map, the session's tasks, their digests, the approvals, the attention items or the worktree events. The two project reads are also refused when it cannot read a member's pull-request events. `GetAttention` is refused in the same way. This covers the tables and the event log. It does not cover an event whose body is stored as a separate object that is gone, nor the last line and the auto-fix and merge-when-ready details of a header: those are left empty.
+- **Retries.** A command that recorded its event answers a retry of the same `command_id` as a replay, with the project as it is now. A command that recorded nothing (`offset` 0) keeps no command record, so a later retry of its id is judged afresh against the state then.
+- **Events** of the `Project` aggregate: see "Session/task" below.
+
 ## Cloud HTTP control API
 
 Base prefix: `/v1`.
@@ -104,6 +118,8 @@ CommandEnvelope {
 
 ### Session/task
 `SessionCreated, TaskCreated, TaskQueued, TaskStarted, TaskWaiting, TaskNeedsAttention, TaskReadyForReview, TaskCompleted, TaskFailed, TaskCancelled, TaskSteered`.
+
+As built (PX-063): `Project` aggregate events, on the acting session's log and with no task id in the envelope: `ProjectCreated { project_id, name, color, icon, workspace_root }`, `ProjectRenamed { project_id, name, color, icon }`, `ProjectArchived { project_id }`, `ProjectUnarchived { project_id }`, `ProjectMemberAdded { project_id, task_id }` and `ProjectMemberRemoved { project_id, task_id }`.
 
 ### Turn/model
 `TurnPrepared, ContextPackCompiled, ModelInvocationStarted, ModelDeltaReceived, ToolProjectionSelected, ModelUsageRecorded, ModelInvocationCompleted, TurnInterrupted, TurnCompleted, TurnFailed`.

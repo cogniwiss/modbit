@@ -18,7 +18,7 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Gate } from "./support/stream-model.ts";
-import { ECHO_LOOP, nodeTerminal, terminalBuffer } from "./support/apps-harness.ts";
+import { ECHO_LOOP, nodeTerminal, openOwnTerminal, runNodeInOwnTerminal, terminalBuffer } from "./support/apps-harness.ts";
 import { routedModel, sessionOf, type ModelPart } from "./support/conversation-harness.ts";
 import { CONVERSATION_MIN, dockDrift, panesMenuDrift, settledSize, shellState, stackDrift, TITLE_FLOOR, titleBarDrift } from "./support/dock-gate.ts";
 import { agentRow, expectTaskState, openTask, openTaskMore, pressPane, runTask, setDensity, showPane } from "./support/new-task.ts";
@@ -436,12 +436,15 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await expect(view).toHaveAttribute("data-terminal-id", ticker.terminalId);
     // What the process has printed by now: on a slow machine its ticks have scrolled READY out of the screen.
     await expect(screen).toContainText(/READY|tick \d+/, { timeout: 30_000 });
-    await screen.click();
+    // The agent's terminal is read-only to the person (PX-048), so what is typed goes into one of their own, running the same program.
+    const own = { terminalId: await openOwnTerminal(page, taskId, term) };
+    await runNodeInOwnTerminal(page, screen, TICKER);
+    await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("READY");
     await page.keyboard.type("before-minimize");
     await page.keyboard.press("Enter");
     await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:before-minimize");
     await page.keyboard.press("Shift+Escape");
-    const before = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:before-minimize" };
+    const before = { core: await coreTerminal(page, taskId, own.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:before-minimize" };
     expect(before.core.state).toBe("RUNNING");
     await page.getByTestId("pane-minimize-terminal").click();
     await expect(term).toHaveCount(0);
@@ -453,13 +456,13 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     expect(await dockDrift(page, 45), "with the terminal minimized").toEqual([]);
     await shots(page, "terminal-minimized");
     // It goes on running while it is out of the grid.
-    await expect.poll(async () => BigInt((await coreTerminal(page, taskId, ticker.terminalId)).bytesSoFar) > BigInt(before.core.bytesSoFar) + 5n, { timeout: 30_000 }).toBe(true);
+    await expect.poll(async () => BigInt((await coreTerminal(page, taskId, own.terminalId)).bytesSoFar) > BigInt(before.core.bytesSoFar) + 5n, { timeout: 30_000 }).toBe(true);
     await page.getByTestId("pane-toggle-terminal").click();
     await expect(term).toBeVisible();
-    await expect(view).toHaveAttribute("data-terminal-id", ticker.terminalId);
+    await expect(view).toHaveAttribute("data-terminal-id", own.terminalId);
     await expect(page.getByTestId("apps-panel"), "it is back in its place").toHaveAttribute("data-panes", "changes terminal evidence");
     await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:before-minimize");
-    const afterOf = async () => ({ shownId: await view.getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, ticker.terminalId), screen: await terminalBuffer(screen) });
+    const afterOf = async () => ({ shownId: await view.getAttribute("data-terminal-id"), core: await coreTerminal(page, taskId, own.terminalId), screen: await terminalBuffer(screen) });
     await expect.poll(async () => sessionLost(before, await afterOf()), { timeout: 30_000, message: "the minimized terminal is the same running session" }).toEqual([]);
     await expect.poll(() => paneBoxes(page), { message: "and has the size it had" }).toEqual(sized);
     // The same live process: typing in the restored view reaches it.
@@ -469,15 +472,17 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await expect.poll(() => terminalBuffer(screen), { timeout: 30_000 }).toContain("got:after-restore");
     await page.keyboard.press("Shift+Escape");
     // The retained mutation: a terminal that lost its session while minimized (killed, here through the bridge) fails the check.
-    const again = { core: await coreTerminal(page, taskId, ticker.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:after-restore" };
+    const again = { core: await coreTerminal(page, taskId, own.terminalId), tick: lastTick(await terminalBuffer(screen)), marker: "got:after-restore" };
     await page.getByTestId("pane-minimize-terminal").click();
     await expect(term).toHaveCount(0);
-    await page.evaluate(([s, t, id]) => window.modbit.terminalKill(s!, t!, id!), [sessionId, taskId, ticker.terminalId]);
-    await expect.poll(async () => (await coreTerminal(page, taskId, ticker.terminalId)).state).not.toBe("RUNNING");
+    for (const id of [own.terminalId, ticker.terminalId]) {
+      await page.evaluate(([s, t, x]) => window.modbit.terminalKill(s!, t!, x!), [sessionId, taskId, id]);
+      await expect.poll(async () => (await coreTerminal(page, taskId, id)).state).not.toBe("RUNNING");
+    }
     await page.getByTestId("pane-toggle-terminal").click();
     await expect(term).toBeVisible();
-    await term.locator(`[data-testid="terminal-row"][data-terminal-id="${ticker.terminalId}"] [data-testid="terminal-pick"]`).click();
-    await expect(view).toHaveAttribute("data-terminal-id", ticker.terminalId);
+    await term.locator(`[data-testid="terminal-row"][data-terminal-id="${own.terminalId}"] [data-testid="terminal-pick"]`).click();
+    await expect(view).toHaveAttribute("data-terminal-id", own.terminalId);
     const lost = sessionLost(again, await afterOf());
     expect(lost.some((l) => l.startsWith("the Core lists the terminal as")), `a killed terminal fails the check: ${lost.join("; ")}`).toBe(true);
     await page.getByTestId("pane-close-terminal").click();
@@ -570,7 +575,7 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await expect(bg.getByTestId("rail-terminal")).toHaveCount(1);
     await expect(bg.getByTestId("rail-terminal")).toHaveAttribute("data-terminal-id", echo.terminalId);
     await expect(bg.getByTestId("rail-terminal-title")).toHaveText(echo.title);
-    await expect(bg.getByTestId("rail-finished"), "the terminal killed above is counted finished").toHaveAttribute("data-count", "1");
+    await expect(bg.getByTestId("rail-finished"), "the two terminals killed above are counted finished").toHaveAttribute("data-count", "2");
     const childId = (await bg.getByTestId("child-card").getAttribute("data-task-id"))!;
     const coreChild = async () => (await page.evaluate((s) => window.modbit.agentHeaders(s, true), sessionId)).headers.find((h) => h.taskId === childId);
     expect((await coreChild())?.subagent, "the child is the Core's subagent of this session").toBe(true);
@@ -592,7 +597,7 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await bg.getByTestId("rail-terminal-stop-confirm").click();
     await expect.poll(async () => (await coreTerminal(page, taskId, echo.terminalId)).state, { timeout: 30_000 }).toBe("KILLED");
     await expect(bg.getByTestId("rail-terminal")).toHaveCount(0, { timeout: 15_000 });
-    await expect(bg.getByTestId("rail-finished")).toHaveAttribute("data-count", "2");
+    await expect(bg.getByTestId("rail-finished")).toHaveAttribute("data-count", "3");
     // Stop on the child task: the confirmation Cancel task asks; Escape steps back, Enter cancels.
     await bg.getByTestId("child-stop").click();
     await expect(page.getByTestId("confirm")).toHaveAttribute("data-confirm-kind", "cancel");
@@ -607,10 +612,10 @@ test("PX-202: panes open together and tile; the set and the sizes are the task's
     await expect(bg.getByTestId("child-stop")).toHaveCount(0, { timeout: 15_000 });
     await expect(bg.getByTestId("app-background")).toHaveAttribute("data-running", "0");
     await expect(bg.getByTestId("background-running")).toHaveText("Nothing is running");
-    await expect(bg.getByTestId("rail-finished")).toHaveAttribute("data-count", "3");
+    await expect(bg.getByTestId("rail-finished")).toHaveAttribute("data-count", "4");
     await bg.getByTestId("rail-finished").click();
     await expect(bg.getByTestId("rail-finished-list").getByTestId("child-state")).toHaveText("Cancelled");
-    await expect(bg.getByTestId("rail-terminal-ended")).toHaveCount(2);
+    await expect(bg.getByTestId("rail-terminal-ended")).toHaveCount(3);
     await expect(page.getByTestId("conversation"), "the parent's conversation is still the one open").toHaveAttribute("data-task-id", taskId);
     // What the stops did reached this window as events, and Activity lists them with no read of its own.
     await expect.poll(async () => (await entries(page)).filter((e) => e.source === "event" && !offsetsBefore.has(e.key)).length, { timeout: 30_000, message: "events pushed since are listed" }).toBeGreaterThanOrEqual(1);

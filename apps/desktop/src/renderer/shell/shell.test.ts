@@ -203,7 +203,7 @@ test("AFW-A16: every registered command runs its action, and an unavailable one 
 test("PX-200 (MWS-05): a task has a toggle for each pane it can show, in tab order; one that has not started has none", () => {
   assert.deepEqual(panesOf([]), []);
   assert.deepEqual(panesOf(artifactsOf({ taskId: "a", state: "Queued" }, { browsingTaskId: null })), []);
-  assert.deepEqual(panesOf(artifactsOf({ taskId: "a", state: "Running" }, { browsingTaskId: null })), ["changes", "browser", "files", "evidence", "activity", "background", "pull-request"], "the Browser pane is where a session is opened from; MWS-10 adds Activity, Background tasks and Pull request");
+  assert.deepEqual(panesOf(artifactsOf({ taskId: "a", state: "Running" }, { browsingTaskId: null })), ["changes", "terminal", "browser", "files", "evidence", "activity", "background", "pull-request"], "the Terminal pane is where the person opens one of their own (PX-048), the Browser pane where a session is opened from; MWS-10 adds Activity, Background tasks and Pull request");
   assert.deepEqual(panesOf(artifactsOf({ taskId: "a", state: "Running" }, { browsingTaskId: "a", terminalTaskIds: new Set(["a"]) })), ["changes", "terminal", "browser", "files", "evidence", "activity", "background", "pull-request"]);
   assert.deepEqual(panesOf(["terminal"]), ["terminal"], "a terminal alone does not make a workspace");
 });

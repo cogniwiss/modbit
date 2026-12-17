@@ -1,0 +1,33 @@
+services/modbit-core/tests/px_133_leg_samples.rs on d8fbdb4b's emission (the wire fields and structs present, never filled), macOS arm64, 2026-12-17.
+Command: cargo test --locked -p modbit-core --test px_133_leg_samples
+
+test qual_px_133_a_reviewer_without_a_report_leaves_its_cost_and_no_outcome ... FAILED
+test qual_px_133_a_fallback_leg_keeps_its_cost ... FAILED
+test qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome ... FAILED
+test qual_px_133_a_retried_leg_is_one_sample_with_every_attempt ... ok
+thread 'qual_px_133_a_reviewer_without_a_report_leaves_its_cost_and_no_outcome' (59497840) panicked at services/modbit-core/tests/px_133_leg_samples.rs:388:5:
+OutcomeStatisticsView { materialized: false, stats_version: "", snapshot_digest: "", snapshot_ref: "", source_digests: [], source_versions: [], samples: 0, aggregates: [], note: "", refusal_code: "STATS_NO_SOURCE", refusal_detail: "no outcome baseline is published for this session; statistics are derived from what was observed, never invented" }
+thread 'qual_px_133_a_fallback_leg_keeps_its_cost' (59497838) panicked at services/modbit-core/tests/px_133_leg_samples.rs:549:5:
+StatAggregateView { key_id: "escalation|gpt-5-mini|gpt-5|acceptance|workspace|configured", samples: 1, successes: 1, mean: 1.0, interval_low: 0.20654931437723742, interval_high: 1.0, mean_cost_minor: 0, cost_known: false, unknown_cost_samples: 1, mean_wall_ms: 0, low_confidence: true, undecided: None }
+thread 'qual_px_133_a_cancelled_escalation_leaves_its_cost_and_no_outcome' (59497837) panicked at services/modbit-core/tests/px_133_leg_samples.rs:388:5:
+OutcomeStatisticsView { materialized: false, stats_version: "", snapshot_digest: "", snapshot_ref: "", source_digests: [], source_versions: [], samples: 0, aggregates: [], note: "", refusal_code: "STATS_NO_SOURCE", refusal_detail: "no outcome baseline is published for this session; statistics are derived from what was observed, never invented" }
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.12s
+
+Derivation on the real store: cargo test --locked -p modbit-core --bin modbit-core accounting::
+
+a_cancelled_escalation_is_a_cost_and_no_outcome ... FAILED
+  assertion `left == right` failed: []   left: 0   right: 1   (no sample at all)
+an_escalation_of_a_returned_request_keeps_its_cost ... FAILED
+  left: [(false, Some(30), None), (false, None, None)]   right: [(false, Some(30), None), (false, Some(40), None)]
+
+After the review: the new tests on 81c1ee74's product code, macOS arm64, 2026-12-17.
+
+cargo test --locked -p modbit-core --test px_133_leg_samples
+test qual_px_133_a_reviewer_whose_request_is_cancelled_keeps_its_cost ... FAILED
+  120 s after the reviewer stopped its leg still read: "outcome": "OPEN", "cost_minor": 10, "held_minor": 0, "role": "reviewer"
+test result: FAILED. 6 passed; 1 failed
+The 6 include the two that pin existing behaviour (a stuck request cancelled; a continuation that owes a review), which passed before any change.
+
+cargo test --locked -p modbit-bench-context-economics --test paired required_leg
+required_leg_samples_must_exist_and_be_priced ... FAILED
+  assertion `left == right` failed: no run emitted an observation   left: 30   right: 0

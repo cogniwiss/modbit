@@ -55,6 +55,10 @@ Source code, Git history, provider credentials, user credentials, cloud tenant d
 **Control:** MicroVM boundary, deny internal network, gateway egress allowlist, no cloud metadata endpoint.  
 **Test:** guest attempts RFC1918/link-local/metadata/control-plane endpoints and host mounts.
 
+### Browser host abuse (a hostile page, or a raw DevTools-protocol call)
+**Control:** one protocol funnel with a deny list before attach, an origin gate on every page tool call, certificate errors held for the person and rejected after 60 seconds, every page permission denied, per-task view ownership, turn-scoped device emulation that never replaces the person's, sign-out that wipes the partition.  
+**Test (PX-073, real app, real Core, real pages; also on the packaged build):** every method denied by name and several methods of every denied domain are sent at the host's funnel, with the debugger attached and detached, and none reaches the debugger nor changes the page's cookies, history or document (that the list misses no alias is checked against the protocol's published typings in `browser-policy.test.ts`); every page tool is tried on a page that redirected itself out of the policy and on a `file:` page, and the click that would resolve there never lands; an undecided certificate runs out; a page asks for a camera that exists; after sign-out no file of the partition holds the site's marker, every one of them having been read once the app is closed. The raw entry the first case uses is installed only when `MODBIT_BROWSER_RAW_CDP_PROBE=1` is in the app's environment, is reachable from no renderer, page or model, and obeys the same deny list.
+
 ### Cross-tenant access
 **Control:** tenant-bound auth, DB object ownership checks, scoped URLs, sandbox lease binding.  
 **Test:** full IDOR matrix across sessions/events/artifacts/outputs/approvals/sandboxes.

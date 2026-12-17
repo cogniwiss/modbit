@@ -6,6 +6,7 @@
  * (docs/81), and a refusal is the Core's code and its own explanation.
  */
 import type { AgentHeaderView } from "../../shared/conversation-types.ts";
+import { repositoryOf } from "../agents/list-model.ts";
 import { PROJECT_COLORS, PROJECT_ICONS, type ProjectInfo, type ProjectRollupInfo } from "../../shared/project-types.ts";
 
 const kebab = (s: string) => s.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
@@ -109,8 +110,8 @@ export function projectMenuFor(h: AgentHeaderView, projects: readonly ProjectInf
   return out;
 }
 
-/** The workspaces a new project can be bound to: those of the tasks in the list and of the projects already made, the task's own first. */
-export function workspaceChoices(headers: readonly AgentHeaderView[], projects: readonly ProjectInfo[], preferred?: string): string[] {
+/** The workspaces a new project can be bound to: those of the tasks in the list and of the projects already made, the selected task's own first. A task in a worktree of its own belongs to the checkout the worktree was made from. */
+export function workspaceChoices(headers: readonly AgentHeaderView[], projects: readonly ProjectInfo[], selected?: AgentHeaderView): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   const add = (root: string) => {
@@ -119,8 +120,8 @@ export function workspaceChoices(headers: readonly AgentHeaderView[], projects: 
       out.push(root);
     }
   };
-  if (preferred) add(preferred);
-  for (const h of headers) if (!h.subagent) add(h.checkoutRoot || h.workspaceRoot);
+  if (selected) add(repositoryOf(selected));
+  for (const h of headers) if (!h.subagent) add(repositoryOf(h));
   for (const p of projects) add(p.workspaceRoot);
   return out;
 }

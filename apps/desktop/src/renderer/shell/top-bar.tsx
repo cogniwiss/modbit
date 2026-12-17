@@ -10,6 +10,8 @@ export interface PaneToggle {
   kind: AppKind;
   open: boolean;
   state: PaneState;
+  /** Nothing to show in it yet: closed, it is in the Panes menu and not in the bar (title-fit.ts). */
+  empty?: boolean | undefined;
 }
 
 export interface TopBarProps {

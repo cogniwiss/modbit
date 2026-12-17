@@ -51,6 +51,8 @@ pub(crate) async fn impact(
     let symbols = core.tools.symbols(&root).await.map_err(to_failure)?;
     let graph = core.tools.graph(&root).await.map_err(to_failure)?;
     let refs = core.tools.refs(&root).await.map_err(to_failure)?;
+    let state = core.tools.index_state(&root).await.map_err(to_failure)?;
+    crate::index_host::bring_history_to_head(&graph, &root, &state);
     let idx = index.try_lock().map_err(|_| busy())?;
     let sym = symbols.try_lock().map_err(|_| busy())?;
     let gr = graph.try_lock().map_err(|_| busy())?;
@@ -253,6 +255,8 @@ pub(crate) async fn advisory_impact(core: &Core, task: &Task) -> Option<String> 
     let symbols = core.tools.symbols(&root).await.ok()?;
     let graph = core.tools.graph(&root).await.ok()?;
     let refs = core.tools.refs(&root).await.ok()?;
+    let state = core.tools.index_state(&root).await.ok()?;
+    crate::index_host::bring_history_to_head(&graph, &root, &state);
     let idx = index.try_lock().ok()?;
     let sym = symbols.try_lock().ok()?;
     let gr = graph.try_lock().ok()?;

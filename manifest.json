@@ -7,8 +7,8 @@
   "scope_rule": "docs/*.md, root *.md except MANIFEST.md, docs/decisions/*.md, graph JSON/Markdown, tools/*.py, evidence payloads; manifests exclude themselves and transient caches",
   "counts": {
     "docs": 97,
-    "root_and_tooling": 2667,
-    "docs_bytes": 2516797
+    "root_and_tooling": 2696,
+    "docs_bytes": 2536761
   },
   "sections": [
     {
@@ -158,8 +158,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Canonical Domain Model and State Machines",
-      "bytes": 6829,
-      "sha256": "7c15fd3f525fe0f863ce28e00bb31d0eb8f0313babd53befd83148d18378f5c3"
+      "bytes": 9398,
+      "sha256": "3161402c00486836d7ba464caa12834cfa1e23b1cb6f6c6167e9394908bab70a"
     },
     {
       "path": "docs/14_AGENT_RUNTIME_AND_ORCHESTRATION.md",
@@ -203,8 +203,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Context, Retrieval, and Engineering Knowledge Engine",
-      "bytes": 5728,
-      "sha256": "c6a362588d301b22d0f57bd11accecd6af33a9a5f7abc391afb15d7bef6f2303"
+      "bytes": 9899,
+      "sha256": "c2f1ebd2a6911d5490ed80df2806095f9d9ddadeff592eb1e7930aaef28be92a"
     },
     {
       "path": "docs/19_DURABLE_STATE_MEMORY_COMPACTION_CHECKPOINTS.md",
@@ -230,8 +230,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Terminal, Execution Router, and Sandbox Architecture",
-      "bytes": 31201,
-      "sha256": "d293f396172ff507ed49f48f1bb963891e9f8da91b83541e192196afb1fffc47"
+      "bytes": 32872,
+      "sha256": "c42c38783adb46671bf7c0a3d3d078b39b4f58a31fe524308f72547f36e673d2"
     },
     {
       "path": "docs/22_BROWSER_AND_COMPUTER_USE.md",
@@ -239,8 +239,8 @@
       "section": "architecture",
       "section_title": "Architecture and subsystems",
       "title": "Browser and Computer-Use Architecture",
-      "bytes": 31715,
-      "sha256": "0a846ff68035d09959118091e559439cd5d0f893e9d005e4d52b2ce495baebf7"
+      "bytes": 37147,
+      "sha256": "120d7691bb20ad20d6841b41bb201611413c3733b8d07b1c2d7fc676352bfb07"
     },
     {
       "path": "docs/23_SECURITY_POLICY_EFFECT_LEDGER.md",
@@ -311,8 +311,8 @@
       "section": "implementation",
       "section_title": "Implementation specifications",
       "title": "Protocol, APIs, and Event Schemas",
-      "bytes": 61419,
-      "sha256": "d32b31e574dcdba6f1987b107e4a70d7d696b88aa9e84cf5a02c2c5393e6d866"
+      "bytes": 65149,
+      "sha256": "a1af78f97be900f425aaaa42df4e094e3877b66d3cd7806957494c0815a3771c"
     },
     {
       "path": "docs/31_DATABASE_AND_STORAGE_SCHEMA.md",
@@ -347,8 +347,8 @@
       "section": "implementation",
       "section_title": "Implementation specifications",
       "title": "Observability, Cost, and Operations Data",
-      "bytes": 23747,
-      "sha256": "cc25f499dcfd5d6791c808ff5004d2ab9c7e9211c0e29445722c942a976fe788"
+      "bytes": 24773,
+      "sha256": "2ff9705a4dec6b8a4386b0ea6234bc4d9639d3285b3500c5c9407faf2de11183"
     },
     {
       "path": "docs/35_DEPENDENCY_AND_BINDING_DECISIONS.md",
@@ -509,8 +509,8 @@
       "section": "verification",
       "section_title": "Verification and testing",
       "title": "Security Threat Model and Verification",
-      "bytes": 9609,
-      "sha256": "9b73b5e7c81d198d6f4155d36b49d428a7395c3d442a31d278921f0368521e7c"
+      "bytes": 10974,
+      "sha256": "c7af6a934f1b1eb1763dbcd38d89cdb37a353e383417d55049a9b1db54781d4a"
     },
     {
       "path": "docs/53_PERFORMANCE_AND_BENCHMARK_PLAN.md",
@@ -1149,9 +1149,14 @@
       "sha256": "7d0c37ec04fea0aabb62d441c7197f0f14c9082e12421125ed7f265da457ce61"
     },
     {
+      "path": "docs/decisions/DR-PX-2026-12-17-024-project-command-atomicity-and-imported-tasks.md",
+      "bytes": 7277,
+      "sha256": "f8e948c9585c78c64fb2785ffa542c3bad471b1b8f31dc3371df670f993e1053"
+    },
+    {
       "path": "docs/decisions/README.md",
-      "bytes": 13242,
-      "sha256": "e78b1824f7bb4c72eefd63f29a37f44892081d7c0af472a213ac0150221f6806"
+      "bytes": 13542,
+      "sha256": "058c2c6e5cb1ec88d3308aa89d1931b73fcb8860e5a439d889c43d06e032ef24"
     },
     {
       "path": "evidence/dossier-epr-v1.1/baseline.json",
@@ -2555,8 +2560,8 @@
     },
     {
       "path": "evidence/m10/PX-048/TASK_CARD.md",
-      "bytes": 8096,
-      "sha256": "b0a3d104586a65d869cb9f6261af2c39f7301f17dcf5ae6d531716087f38b9a1"
+      "bytes": 18133,
+      "sha256": "912a7e84eca5c3add8a96fe346b94c52788fd406c265ccbf7b190206951d41d9"
     },
     {
       "path": "evidence/m10/PX-048/read-leaves-index/mutations.log",
@@ -2567,6 +2572,31 @@
       "path": "evidence/m10/PX-048/read-leaves-index/tests.log",
       "bytes": 9245,
       "sha256": "7194390f084f1ceb65083e85676f7b357ac7b6ee6104417598632bc42a799b62"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/desktop-e2e.log",
+      "bytes": 12772,
+      "sha256": "d7fd8130ee4de9844f43784bb4d1af711e8a23d97d93fdc6b4c901f87a77c477"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/mutations.log",
+      "bytes": 21697,
+      "sha256": "614424b0bc15529ed6f7d66e5312de8478cb695cd630b4686a0af4db80b7e2bd"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/packaged.log",
+      "bytes": 10101,
+      "sha256": "eaaeec91cfe284e025dbae10389a34005f0a430b3168207921b458f6ea668507"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/review-fixes.log",
+      "bytes": 17082,
+      "sha256": "83b6eb0080c68811c85eb98624f38fc3fb8392ee8c5baf5adb004cf3d9ade9e6"
+    },
+    {
+      "path": "evidence/m10/PX-048/terminal-ownership/tests.log",
+      "bytes": 1068,
+      "sha256": "aed73af18ffe35870e11169491b81cc0da3e9cf9a5b3ce019ab29e18ef9b37e2"
     },
     {
       "path": "evidence/m10/PX-049/TASK_CARD.md",
@@ -2649,6 +2679,11 @@
       "sha256": "daa2f5231d5e382252fe7730b7753bfc4c53cd6fe68026f4344206a9da1c5e41"
     },
     {
+      "path": "evidence/m10/PX-057/TASK_CARD.md",
+      "bytes": 2680,
+      "sha256": "dd80e38ba69a3792146e5319942d2a53dcfeb0e9eed7a7c9a973e54bd87b74b9"
+    },
+    {
       "path": "evidence/m10/PX-057/contained-probe-2026-12-02.txt",
       "bytes": 2007,
       "sha256": "769f17e536103c864f9b77efa139e0f1aeabc83c8f2a997bd37ba599bb91f456"
@@ -2657,6 +2692,11 @@
       "path": "evidence/m10/PX-057/contained-probe-test.diff",
       "bytes": 6514,
       "sha256": "58e25039d226741379f93045a6054042cbcc0fec3d1652ea43f4b297edb09d98"
+    },
+    {
+      "path": "evidence/m10/PX-057/mutation-check-2026-12-17.txt",
+      "bytes": 2779,
+      "sha256": "94f5021ad0bd302495ad7e88f8bf377554d675d180823c038cb21782edd789ca"
     },
     {
       "path": "evidence/m10/PX-059/TASK_CARD.md",
@@ -2809,6 +2849,21 @@
       "sha256": "c0e8dd1763d2d4d90b18add55f67ff6144287a5ad90b373908ff4eb9fc1d8860"
     },
     {
+      "path": "evidence/m10/PX-063/TASK_CARD.md",
+      "bytes": 9093,
+      "sha256": "826d8e6209c8e4a209f7fa85645f755ca8ac28bd3d209963cada64d3f664bf83"
+    },
+    {
+      "path": "evidence/m10/PX-063/mutation-checks.txt",
+      "bytes": 5629,
+      "sha256": "00e541852e0ec373b1691d485a89edc683704b66924eb05c2f0d0e4a6e3e58fe"
+    },
+    {
+      "path": "evidence/m10/PX-063/reproduced-before-the-fix.txt",
+      "bytes": 2518,
+      "sha256": "82e632e8ce174949e40f1a949f150f23ef3651ab3f3cdb5c3d9bd0f7accb3f81"
+    },
+    {
       "path": "evidence/m10/PX-065/TASK_CARD.md",
       "bytes": 3117,
       "sha256": "9b552040dcb5f29fb9508f4330e8c7572517a31ccc28a0efbbfb65c9b7d9a499"
@@ -2932,6 +2987,61 @@
       "path": "evidence/m10/PX-071/tests.log",
       "bytes": 1630,
       "sha256": "1d569d7766f2993dd811ebf61c7f59271b599cfc27e69844648906cf280d404e"
+    },
+    {
+      "path": "evidence/m10/PX-073/TASK_CARD.md",
+      "bytes": 11525,
+      "sha256": "3195df46587764c5803680e52cdfb9b62fa6ca5afb589ce590f646a4879c7098"
+    },
+    {
+      "path": "evidence/m10/PX-073/browser-e2e-final-2026-12-16.txt",
+      "bytes": 4168,
+      "sha256": "fffe9906a104e8678de839b6ccc05b3ee4cd334e7356373f43015ba333d97d42"
+    },
+    {
+      "path": "evidence/m10/PX-073/hidden-input-2026-12-17.txt",
+      "bytes": 6614,
+      "sha256": "d69c74fbfa0275041bca9bd16ecd16cc19015a321c8f6dfe4256226d022e1154"
+    },
+    {
+      "path": "evidence/m10/PX-073/mutation-check-2026-12-16.txt",
+      "bytes": 5472,
+      "sha256": "ffcbc85260a78fc4c54aaedb201498af5f4855638e2b99b87cd53f2432ff3f1c"
+    },
+    {
+      "path": "evidence/m10/PX-073/neighbours-e2e-2026-12-16.txt",
+      "bytes": 5237,
+      "sha256": "4b6f18eafeb3130b8fe965c89cb0c4382995f494f7f722b75682ed5bd6a68f33"
+    },
+    {
+      "path": "evidence/m10/PX-073/packaged-e2e-2026-12-16.txt",
+      "bytes": 3266,
+      "sha256": "52d6bd7b95082a922094a548dc445c699620dfbed577608e833acd9c9dcb523b"
+    },
+    {
+      "path": "evidence/m10/PX-073/red-boundary-2026-12-16.txt",
+      "bytes": 16823,
+      "sha256": "0fca9fce1bc1877b06db6c32ae7021c24f7aa2bc6e265e475c9f16a41ab7c98e"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-e2e-2026-12-16.txt",
+      "bytes": 7551,
+      "sha256": "03c79970cecab250aaf7b6ad5e9012fe347cfc6bfe869833350c6a9d7a631a2b"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-mutation-check-2026-12-16.txt",
+      "bytes": 3889,
+      "sha256": "d5fc69eaa96428775a485c78127ae1dcfad783d5e027f4e3d9ef4f371cbaa829"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-packaged-e2e-2026-12-16.txt",
+      "bytes": 11993,
+      "sha256": "adf30e412d6849257386e58a0100f8c569f92cccbea3a27a4270b040cd980192"
+    },
+    {
+      "path": "evidence/m10/PX-073/review-fix-red-2026-12-16.txt",
+      "bytes": 12072,
+      "sha256": "b01dc3a2baf425635f8cc52d3d686a9681f3aea06720b738ff06db383aaf3360"
     },
     {
       "path": "evidence/m10/PX-074/TASK_CARD.md",
@@ -3295,8 +3405,13 @@
     },
     {
       "path": "evidence/m10/PX-109/TASK_CARD.md",
-      "bytes": 2836,
-      "sha256": "4b8dc2c7c8678ca75a9c89e1ed83c9832ef73327ac81895ecdab14149b43e5ba"
+      "bytes": 4411,
+      "sha256": "982f55d715451885ae90ee9d8b719fdba96e5055909fb9bac8607370703f5d92"
+    },
+    {
+      "path": "evidence/m10/PX-109/mutation-check-2026-12-17.txt",
+      "bytes": 1028,
+      "sha256": "14650a2f0011ed1080bfccfa6041f5a75c7d9c47c44140a34b60716084a3b9f4"
     },
     {
       "path": "evidence/m10/PX-110/TASK_CARD.md",
@@ -3577,6 +3692,21 @@
       "path": "evidence/m10/PX-132/evidence.json",
       "bytes": 1417,
       "sha256": "de7d8fd155c09ea1f5aede57e1e7b9b6121992e7d2e89872be9759f64f1edae2"
+    },
+    {
+      "path": "evidence/m10/PX-133/TASK_CARD.md",
+      "bytes": 10359,
+      "sha256": "c8e31794ae799bb79bee8e48c0a139e111d8def231eb418d46f0df03d63b937c"
+    },
+    {
+      "path": "evidence/m10/PX-133/mutation-check-2026-12-17.txt",
+      "bytes": 3284,
+      "sha256": "9035bd79da77f0e6c8d68d108f85327b2465a0bb2d128cc752212a49b0486063"
+    },
+    {
+      "path": "evidence/m10/PX-133/reproduction-2026-12-17.txt",
+      "bytes": 3246,
+      "sha256": "319edadea8fadc2ce8476391db200ea0ef786053d3da7966234154b2a4df9d2e"
     },
     {
       "path": "evidence/m10/PX-134/TASK_CARD.md",
@@ -6787,6 +6917,21 @@
       "path": "evidence/m11/PX-223/reproduction-2026-12-10.txt",
       "bytes": 2046,
       "sha256": "ab2041e9b6ae4bab1f7e05d75e7bf2496c4f5cfe1c5574d489309cceba74efc3"
+    },
+    {
+      "path": "evidence/m11/PX-224/TASK_CARD.md",
+      "bytes": 11529,
+      "sha256": "34536f8a22b7922271c9b0484027471c55dab97c5da662c57e1b31bcf6e74d26"
+    },
+    {
+      "path": "evidence/m11/PX-224/mutations-2026-12-17.txt",
+      "bytes": 8210,
+      "sha256": "6e1285d42cbd2a54f7a0b311472f2cffb8191b032a7ebe4c2296beaa14758512"
+    },
+    {
+      "path": "evidence/m11/PX-224/reproduction-2026-12-17.txt",
+      "bytes": 2505,
+      "sha256": "0538e84a681444c9e06682de991daf4999508855693e8c5e5ef258bb142cf140"
     },
     {
       "path": "evidence/m11/PX-230/TASK_CARD.md",
@@ -14196,12 +14341,12 @@
     {
       "path": "graph/PROJECT_GRAPH.md",
       "bytes": 50167,
-      "sha256": "448a18ecd60dcf7c33a649438abb299ee6a4b24da4a886393e01975314e57383"
+      "sha256": "fd5bd9d0cbdf002cac58ea3e4fa62d7ffb40fe1db56b61ad08ae523ddf3c804a"
     },
     {
       "path": "graph/project-graph.json",
-      "bytes": 2808915,
-      "sha256": "42499a6482f546d29d0c476d9d89230a73901bfedf2cb668eda77f81c92cf840"
+      "bytes": 2809050,
+      "sha256": "91a71647eed54a85e8622530caa51b795b041da0a59db41c23e5481456fb446c"
     },
     {
       "path": "tools/build_graph.py",

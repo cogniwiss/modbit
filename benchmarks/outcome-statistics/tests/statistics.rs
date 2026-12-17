@@ -2,8 +2,8 @@
 //! refuses, and what it will not let a caller conclude.
 
 use modbit_bench_outcome_statistics::{
-    LEARNING_SCOPE, MIN_CONFIDENT_SAMPLES, Materialization, Sample, Snapshot, StatKey,
-    StatsRefused, materialize, samples_from_baseline, wilson,
+    LEARNING_SCOPE, MIN_CONFIDENT_SAMPLES, Materialization, Sample, Snapshot, Spent, StatKey,
+    StatsRefused, Undecided, materialize, samples_from_baseline, wilson,
 };
 
 fn solver(model: &str) -> StatKey {
@@ -22,6 +22,7 @@ fn sample(id: &str, key: StatKey, success: bool) -> Sample {
         cost_minor: None,
         wall_ms: 1_000,
         attributed_to: "bundle-digest-1".into(),
+        undecided: None,
     }
 }
 
@@ -288,4 +289,97 @@ fn px_236_a_snapshot_carries_its_scope_and_an_older_one_still_verifies() {
             assert!(relabelled.for_tenant(reader).is_err(), "{tenant} {scope}");
         }
     }
+}
+
+fn escalation() -> StatKey {
+    StatKey::Escalation {
+        from_model: "gpt-5-mini".into(),
+        to_model: "gpt-5".into(),
+        gate: "acceptance".into(),
+        repository: "workspace".into(),
+        verification: "configured".into(),
+    }
+}
+
+/// REQ-PX-133: a leg nothing decided adds what it spent to its key, once, and
+/// moves no count, mean, interval or confidence. A key with nothing else is
+/// read as a key nothing was observed under.
+#[test]
+fn px_133_an_undecided_leg_is_a_cost_and_not_an_observation() {
+    let over = |id: &str, cost_minor, priced_minor, held_minor| Sample {
+        cost_minor,
+        wall_ms: 90_000,
+        undecided: Some(Spent {
+            priced_minor,
+            held_minor,
+        }),
+        ..sample(id, escalation(), true)
+    };
+    let decided: Vec<Sample> = (0..MIN_CONFIDENT_SAMPLES - 1)
+        .map(|i| sample(&format!("e{i}"), escalation(), i % 2 == 0))
+        .collect();
+    let without = materialize(&m(None), &decided).unwrap();
+    let mut with = decided.clone();
+    with.push(over("c1", Some(70), 70, 0));
+    with.push(over("c2", None, 30, 200));
+    with.push(over("c2", None, 30, 200));
+    // The count a caller declares is of observations.
+    let with = materialize(&m(Some(MIN_CONFIDENT_SAMPLES - 1)), &with).unwrap();
+    let mut a = with.get(&escalation()).unwrap().clone();
+    assert_eq!(
+        a.undecided.take(),
+        Some(Undecided {
+            samples: 2,
+            cost_minor: 100,
+            held_minor: 200,
+            unknown_cost_samples: 1,
+        })
+    );
+    assert!(a.low_confidence, "two cancelled legs do not make it dense");
+    assert_eq!(Some(&a), without.get(&escalation()));
+    assert_eq!(with.samples, without.samples);
+    assert_ne!(with.digest, without.digest, "the cost is part of it");
+    assert!(with.verifies());
+    let mut cheaper = with.clone();
+    cheaper.aggregates[0].undecided = None;
+    assert!(!cheaper.verifies());
+
+    let alone = materialize(&m(None), &[over("c1", Some(70), 70, 0)]).unwrap();
+    assert_eq!((alone.samples, alone.aggregates.len()), (0, 1));
+    assert_eq!(alone.aggregates[0].undecided.unwrap().cost_minor, 70);
+    assert!(alone.verifies());
+    assert_eq!(alone.get(&escalation()), None);
+    assert_eq!(alone.observed().count(), 0);
+}
+
+/// A snapshot the build before REQ-PX-133 wrote reads and verifies under the
+/// digest it had, and the same samples give the same bytes today.
+#[test]
+fn px_133_an_older_snapshot_keeps_its_bytes_and_its_digest() {
+    const DIGEST: &str = "42b143bf9c7d418e59809c3cf581c97ba491cfb2b3c95064aec3d80c89f5942a";
+    let text = include_str!("fixtures/px133_snapshot_before.json");
+    assert!(!text.contains("undecided"));
+    let before: Snapshot = serde_json::from_str(text).unwrap();
+    assert!(before.verifies());
+    assert_eq!(before.digest, DIGEST);
+    let again = serde_json::to_string(&before).unwrap();
+    assert!(!again.contains("undecided"), "read, it stays as it was");
+    assert_eq!(before.get(&escalation()).unwrap().samples, 2);
+
+    let samples = [
+        Sample {
+            cost_minor: Some(70),
+            ..sample("t1:escalation:p:stronger", escalation(), true)
+        },
+        sample("t2:escalation:p:stronger", escalation(), false),
+        sample("o1", solver("gpt-5-mini"), true),
+    ];
+    let today = materialize(&m(None), &samples).unwrap();
+    assert_eq!(today.digest, DIGEST);
+    assert_eq!(serde_json::to_string(&today).unwrap(), text);
+    // A sample stored without the field is an outcome.
+    let mut stored = serde_json::to_value(&samples[0]).unwrap();
+    assert_eq!(stored.as_object_mut().unwrap().remove("undecided"), None);
+    let read: Sample = serde_json::from_value(stored).unwrap();
+    assert_eq!(read, samples[0]);
 }

@@ -1196,11 +1196,13 @@ mod unix {
         }
     }
 
-    /// PX-099: the person's input lease. A user attach takes it; the agent's
-    /// `shell.input` is refused INPUT_LEASED and nothing is typed; the person
-    /// types and is answered; another person cannot type or take it; letting
-    /// go (detach) gives it back; the task's log records the lease, the size
-    /// and the count of keystrokes but never the keystrokes.
+    /// PX-099: the person's input lease on the agent's terminal. A user attach
+    /// takes it; the agent's `shell.input` is refused INPUT_LEASED and nothing
+    /// is typed; the holder cannot type either (DR-PX-2026-10-03-007: input is
+    /// refused for agent-owned terminals; typing into the person's own is
+    /// `px_048_terminal_ownership.rs`); another person cannot type or take the
+    /// lease; letting go (detach) gives it back; the task's log records the
+    /// lease taken and given back, and no input.
     #[tokio::test]
     async fn px_099_the_user_input_lease_blocks_agent_input_and_is_journaled_without_content() {
         let (_repo, root) = workspace();
@@ -1259,20 +1261,9 @@ mod unix {
                 .unwrap()
                 .starts_with("user:")
         );
-        // The person types; the shell answers; the bytes are the person's.
-        let w = write_terminal(&mut user, g, &a.attach_id, b"from-user\n")
-            .await
-            .unwrap();
-        assert_eq!(w.bytes, 10);
-        consume(&mut user, &a.attach_id, &mut cursor, &mut seen, true, |b| {
-            has(b, "got:from-user")
-        })
-        .await;
-        assert!(
-            !has(&seen, "agent-typed"),
-            "{:?}",
-            String::from_utf8_lossy(&seen)
-        );
+        // The holder types nothing: the terminal is the agent's.
+        let (code, _) = rejected(write_terminal(&mut user, g, &a.attach_id, b"from-user\n").await);
+        assert_eq!(code, "AGENT_TERMINAL_READ_ONLY");
         // Another person watches but cannot type, and cannot take the lease.
         let mut other = core.client().await;
         let b = attach(&mut other, g, &task, &sid, 0, 0, false, false)
@@ -1280,7 +1271,7 @@ mod unix {
             .unwrap();
         assert!(!b.input_lease_held);
         let (code, _) = rejected(write_terminal(&mut other, g, &b.attach_id, b"intruder\n").await);
-        assert_eq!(code, "LEASE_REQUIRED");
+        assert_eq!(code, "AGENT_TERMINAL_READ_ONLY");
         let (code, message) = rejected(attach(&mut other, g, &task, &sid, 0, 0, true, false).await);
         assert_eq!(code, "LEASE_HELD", "{message}");
         // The person lets go by detaching; the agent types again.
@@ -1297,6 +1288,24 @@ mod unix {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(typed, "the lease outlived the person's attachment");
+        // Nothing but the agent's two lines ever reached the shell.
+        let (mut cursor, mut whole) = (0u64, Vec::new());
+        consume(
+            &mut other,
+            &b.attach_id,
+            &mut cursor,
+            &mut whole,
+            true,
+            |b| has(b, "got:after"),
+        )
+        .await;
+        for refused in ["agent-typed", "from-user", "intruder"] {
+            assert!(
+                !has(&whole, refused),
+                "{:?}",
+                String::from_utf8_lossy(&whole)
+            );
+        }
         // The journal: lease taken, bytes counted, lease released — no content.
         let events = task_events(&core, &session, &task).await;
         let control: Vec<&Value> = events
@@ -1310,10 +1319,9 @@ mod unix {
             .collect();
         assert_eq!(
             kinds,
-            ["INPUT_LEASE_TAKEN", "INPUT_WRITTEN", "INPUT_LEASE_RELEASED"],
+            ["INPUT_LEASE_TAKEN", "INPUT_LEASE_RELEASED"],
             "{control:?}"
         );
-        assert_eq!(control[1]["bytes"], 10);
         assert!(
             events
                 .iter()

@@ -13,8 +13,8 @@ use modbit_browser::compiler::{reference_of, reference_of_ident};
 use modbit_protocol::client::Client;
 use modbit_protocol::v1::{
     AttachBrowserHost, BrowserHostAttached, BrowserHostNotice, BrowserHostNoticed,
-    BrowserHostResponse, BrowserRuntimeView, BrowserSessionOpened, ClientKind, GetBrowserRuntime,
-    Id, OpenBrowserSession,
+    BrowserHostResponse, BrowserRuntimeView, BrowserSessionOpened, CancelTask, ClientKind,
+    CommandStatus, GetBrowserRuntime, Id, OpenBrowserSession, SetBrowserControl,
 };
 use prost::Message;
 use px_common::*;
@@ -878,6 +878,217 @@ async fn qual_px_122_a_delta_after_a_compaction_epoch_uses_the_held_fingerprint_
         full.contains("\"mode\":\"full\"") && full.contains(&"0".repeat(64)),
         "{full}"
     );
+}
+
+/// QUAL-PX-073: an emulation is an agent input (refused by the host over the person's viewport, with the escalation to ask them), and the Core tells the host to end it when the turn ends, however it ends: the run finished while the person holds control, the task was cancelled; a turn that emulated nothing sends nothing, and the model has no way to say it itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn qual_px_073_an_emulation_is_an_agent_input_the_host_is_told_to_revert_when_the_turn_ends_however_it_ends()
+ {
+    let (_repo, root) = plain_repo(&[("README.md", "# browse\n")]);
+    let phone = json!({"width": 390, "height": 844, "device_scale_factor": 3, "mobile": true});
+    let device = phone.clone();
+    let reply: Reply = Arc::new(move |body, results| {
+        let text = body.to_string();
+        let plan = call(
+            "plan.update",
+            json!({"outcome": "the viewport is looked at", "expected_files": []}),
+        );
+        let done = call(
+            "task.complete",
+            json!({"summary": "looked", "self_review": {"findings": []}}),
+        );
+        match results {
+            0 => plan,
+            1 if text.contains("goal-plain") => {
+                call("browser.navigate", json!({"url": "https://app.test/"}))
+            }
+            2 if text.contains("goal-plain") => done,
+            1 => call("browser.emulate", device.clone()),
+            // The task the test cancels stays in its turn.
+            _ if text.contains("goal-cancelled") => json!({"text": "thinking", "delay_ms": 60_000}),
+            // Neither a half-given device nor one beside a reset reaches the host.
+            2 => call("browser.emulate", json!({"width": 500})),
+            3 => call(
+                "browser.emulate",
+                json!({"reset": true, "width": 500, "height": 500}),
+            ),
+            // The host refuses this one: the person has set a viewport since.
+            4 => call("browser.emulate", json!({"width": 500, "height": 500})),
+            // The person takes control while the model thinks.
+            5 => {
+                json!({"calls": [{"name": "browser.emulate", "args": {"width": 501, "height": 501}}], "delay_ms": 3_000})
+            }
+            _ => done,
+        }
+    });
+    let (base, seen) = scripted_model_fn(reply).await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = model_env(&base);
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x60).await;
+    let host_answers = |r: &Value| {
+        let state = json!({"url": "https://app.test/", "title": "Fixture", "ready": true, "state_version": 1});
+        Some(match r["kind"].as_str().unwrap() {
+            "navigate" => json!({"kind": "state", "state": state}),
+            "emulate" if r["device"]["width"] == 390 => {
+                json!({"kind": "emulated", "state": state, "device": r["device"], "reverted": false})
+            }
+            "emulate" => {
+                json!({"kind": "error", "code": "EMULATION_HELD_BY_USER", "message": "the person set the viewport"})
+            }
+            "end_emulation" => {
+                json!({"kind": "emulated", "state": state, "device": null, "reverted": true})
+            }
+            _ => page(1, false),
+        })
+    };
+    let inputs = |served: &Arc<Mutex<Vec<Value>>>| -> Vec<Value> {
+        served
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| r["kind"] != "snapshot")
+            .cloned()
+            .collect()
+    };
+    let told = |served: &Arc<Mutex<Vec<Value>>>| {
+        inputs(served)
+            .iter()
+            .filter(|r| r["kind"] == "end_emulation")
+            .count()
+    };
+    let wait_for = async |what: &str, ok: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while !ok() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    };
+
+    // The run finishes, and the person holds control by then.
+    let task = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x61,
+        "local_trusted",
+        "goal-finishes",
+    )
+    .await;
+    let opened = open_session(&mut c, &task, g, 0x62).await;
+    let bsid = opened.browser_session_id.clone().unwrap();
+    let served = serve(
+        attach(&core, &bsid, &task, &opened.partition, 0x63).await,
+        host_answers,
+    );
+    start_task(&mut c, &task, g, 0x64, "gpt-5").await;
+    wait_for("the host refuses over the person's viewport", &|| {
+        inputs(&served).iter().any(|r| r["device"]["width"] == 500)
+    })
+    .await;
+    assert_eq!(told(&served), 0, "the turn is not over");
+    let ack = c
+        .command(envelope_fenced(
+            rand_id(),
+            "SetBrowserControl",
+            SetBrowserControl {
+                browser_session_id: Some(bsid.clone()),
+                controller: "USER".into(),
+                task_id: Some(task.clone()),
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ack.status, CommandStatus::Accepted as i32, "{ack:?}");
+    let st = wait_task(&mut c, &task, 120).await;
+    assert!(!st.loop_alive, "{st:?}");
+    wait_for("the host is told the turn ended", &|| told(&served) == 1).await;
+    let got = inputs(&served);
+    assert_eq!(got[0], json!({"kind": "emulate", "device": phone}));
+    assert_eq!(
+        got.iter()
+            .map(|r| r["kind"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["emulate", "emulate", "end_emulation"],
+        "half-given devices and an emulation under the person's control are not sent"
+    );
+    let t = all_tool_texts(&seen);
+    let has = |a: &str, b: &str| t.iter().any(|x| x.contains(a) && x.contains(b));
+    assert!(has("\"emulation\":{", "until the turn ends"), "{t:#?}");
+    assert!(has("INVALID_ACTION", "both width and height"), "{t:#?}");
+    assert!(
+        has("EMULATION_HELD_BY_USER", "\"escalation\":\"ask_user\""),
+        "{t:#?}"
+    );
+    assert!(has("HUMAN_ACTIVE", "the person holds control"), "{t:#?}");
+
+    // The task is cancelled inside the turn.
+    let task = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x71,
+        "local_trusted",
+        "goal-cancelled",
+    )
+    .await;
+    let opened = open_session(&mut c, &task, g, 0x72).await;
+    let bsid = opened.browser_session_id.clone().unwrap();
+    let served = serve(
+        attach(&core, &bsid, &task, &opened.partition, 0x73).await,
+        host_answers,
+    );
+    start_task(&mut c, &task, g, 0x74, "gpt-5").await;
+    wait_for("the page is emulated", &|| inputs(&served).len() == 1).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(told(&served), 0, "the turn is not over");
+    let ack = c
+        .command(envelope_fenced(
+            rand_id(),
+            "CancelTask",
+            CancelTask {
+                task_id: Some(task.clone()),
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(ack.status, CommandStatus::Accepted as i32, "{ack:?}");
+    wait_for("the host is told the cancelled turn ended", &|| {
+        told(&served) == 1
+    })
+    .await;
+
+    // A turn that emulated nothing has nothing to end.
+    let task = create_task(
+        &mut c,
+        &session,
+        g,
+        &root,
+        0x81,
+        "local_trusted",
+        "goal-plain",
+    )
+    .await;
+    let opened = open_session(&mut c, &task, g, 0x82).await;
+    let bsid = opened.browser_session_id.clone().unwrap();
+    let served = serve(
+        attach(&core, &bsid, &task, &opened.partition, 0x83).await,
+        host_answers,
+    );
+    start_task(&mut c, &task, g, 0x84, "gpt-5").await;
+    let st = wait_task(&mut c, &task, 120).await;
+    assert!(!st.loop_alive, "{st:?}");
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(inputs(&served).iter().any(|r| r["kind"] == "navigate"));
+    assert_eq!(told(&served), 0, "{:?}", inputs(&served));
 }
 
 async fn wait_runtime(

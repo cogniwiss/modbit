@@ -277,6 +277,20 @@ export interface AttentionItem {
   sinceOffset: string;
 }
 
+/** A device viewport (PX-073): size in CSS pixels, pixel ratio, touch. */
+export interface BrowserDevice {
+  width: number;
+  height: number;
+  device_scale_factor: number;
+  mobile: boolean;
+}
+/** The emulation a view is under and who set it. */
+export interface BrowserEmulation extends BrowserDevice {
+  by: "AGENT" | "USER";
+  /** The page has not taken it yet (it is busy, or a dialog holds it). */
+  pending?: boolean;
+}
+
 /** What the host says of one browser view (PX-073 adds the reclaim, the certificate wait and the observer's counter). */
 export interface BrowserViewDescription {
   browserSessionId: string;
@@ -297,6 +311,8 @@ export interface BrowserViewDescription {
   certPending: { id: string; hostPort: string; url: string; error: string; issuer: string; subject: string; validStart: number; validExpiry: number; fingerprint: string } | null;
   /** PX-216: the agent asked to open an origin nobody has decided; the pane shows the question. */
   siteAsk: { id: string; origin: string; url: string; atMs: number } | null;
+  /** PX-073: the device viewport in force, and whose it is. */
+  emulation: BrowserEmulation | null;
   changeSeq: number;
   refusals: number;
   useSeq: number;
@@ -400,6 +416,8 @@ export interface ModbitBridge {
   taskEconomics(taskId: string): Promise<TaskEconomicsSummary>;
   // REQ-PX-048: the apps panel's Terminal, Files and Evidence apps. Cursors are decimal strings (64-bit on the wire).
   terminalList(taskId?: string): Promise<{ terminals: TerminalViewJson[]; nowMs: number; defaultWindowBytes: string; stallMs: string }>;
+  /** Open a terminal of the person's own in the task's workspace. The Core picks the program; policy decides. */
+  terminalOpen(sessionId: string, taskId: string, rows: number, cols: number): Promise<TerminalViewJson>;
   terminalAttach(sessionId: string, taskId: string, terminalId: string, afterCursor: string, opts?: { windowBytes?: number; takeInputLease?: boolean; stealInputLease?: boolean }): Promise<{ attachId: string; terminal: TerminalViewJson; afterCursor: string; windowBytes: string; inputLeaseHeld: boolean }>;
   /** The renderer has consumed the output up to `cursor`; the Core may send that much more. */
   terminalAck(attachId: string, cursor: string): Promise<string>;
@@ -571,6 +589,8 @@ export interface ModbitBridge {
   decideBrowserCertificate(browserSessionId: string, id: string, decision: "trust" | "reject"): Promise<boolean>;
   browserCertificateTrusts(): Promise<{ workspace: string; hostPort: string; fingerprint: string; issuer: string; subject: string; validExpiry: number; trustedAtMs: number }[]>;
   clearBrowserCertificateTrusts(): Promise<number>;
+  /** PX-073: the person's emulated viewport for a view; null resets whichever stands (the agent's is also reverted at the end of its turn). */
+  setBrowserEmulation(browserSessionId: string, device: BrowserDevice | null): Promise<BrowserEmulation | null>;
   /** PX-216: answer the pane's question about a site: Allow once (one navigation), Always allow or Deny (remembered). Refused unless it is for the origin the question showed. */
   decideBrowserSite(browserSessionId: string, id: string, origin: string, decision: "allow_once" | "allow_always" | "deny"): Promise<boolean>;
   /** PX-216: the sites the person decided for (and the startup allows), and forgetting one so it asks again. */
@@ -688,6 +708,7 @@ const bridge: ModbitBridge = {
   contextInspector: (taskId: string) => ipcRenderer.invoke("context:inspector", taskId),
   taskEconomics: (taskId: string) => ipcRenderer.invoke("task:economics", taskId),
   terminalList: (taskId) => ipcRenderer.invoke("terminal:list", taskId ?? ""),
+  terminalOpen: (sessionId, taskId, rows, cols) => ipcRenderer.invoke("terminal:open", sessionId, taskId, rows, cols),
   terminalAttach: (sessionId, taskId, terminalId, afterCursor, opts) => ipcRenderer.invoke("terminal:attach", sessionId, taskId, terminalId, afterCursor, opts ?? {}),
   terminalAck: (attachId, cursor) => ipcRenderer.invoke("terminal:ack", attachId, cursor),
   terminalDetach: (attachId) => ipcRenderer.invoke("terminal:detach", attachId),
@@ -810,6 +831,7 @@ const bridge: ModbitBridge = {
   decideBrowserCertificate: (browserSessionId, id, decision) => ipcRenderer.invoke("browser:certDecide", browserSessionId, id, decision),
   browserCertificateTrusts: () => ipcRenderer.invoke("browser:certTrusts"),
   clearBrowserCertificateTrusts: () => ipcRenderer.invoke("browser:certClear"),
+  setBrowserEmulation: (browserSessionId, device) => ipcRenderer.invoke("browser:setEmulation", browserSessionId, device),
   decideBrowserSite: (browserSessionId, id, origin, decision) => ipcRenderer.invoke("browser:siteDecide", browserSessionId, id, origin, decision),
   browserSites: () => ipcRenderer.invoke("browser:sites"),
   removeBrowserSite: (origin) => ipcRenderer.invoke("browser:siteRemove", origin),

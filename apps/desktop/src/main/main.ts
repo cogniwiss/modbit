@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { CoreSupervisor, freshId, type CoreClient, type CoreStatus } from "@modbit/ide-adapter-core";
 import { serializeEvent, type WireEvent } from "./events.js";
 import { BrowserHost } from "./browser.js";
-import { CredentialStore, type Decrypted } from "./credentials.js";
+import { answerWithin, CredentialStore, type Decrypted } from "./credentials.js";
 import { platformState } from "./platform.js";
 import { headersView, observeStreamEvent, pullRequestView, registerConversationHandlers } from "./conversation-ipc.js";
 import { notificationTarget, UpdatesRecord, withReadState, type HeaderFacts } from "./inbox-record.js";
@@ -906,6 +906,12 @@ handle("browser:siteRemove", (_e: IpcMainInvokeEvent, origin: unknown) => {
   return browserHost.siteRemove(origin);
 });
 handle("browser:certClear", () => browserHost.certClear());
+// PX-073: the person sets the viewport a view emulates (null resets whichever stands, the agent's included); the host checks the bounds.
+handle("browser:setEmulation", (_e: IpcMainInvokeEvent, browserSessionId: unknown, device: unknown) => {
+  if (typeof browserSessionId !== "string" || !HEX32.test(browserSessionId)) throw new Error("BAD_ARGUMENT: browserSessionId");
+  if (device !== null && typeof device !== "object") throw new Error("BAD_ARGUMENT: device");
+  return browserHost.setEmulation(browserSessionId, device);
+});
 // PX-073: sign out of the sites a session visited (or every session): cookies, storage, service workers and caches.
 handle("browser:clearData", async (_e: IpcMainInvokeEvent, browserSessionId: unknown) => {
   if (browserSessionId !== undefined && browserSessionId !== null && (typeof browserSessionId !== "string" || !HEX32.test(browserSessionId))) throw new Error("BAD_ARGUMENT: browserSessionId");
@@ -1055,7 +1061,8 @@ handle("onboarding:providerStatus", async () => {
   // what this profile will hand it on the next start.
   const endpoints = await requireClient().listProviders().catch(() => []);
   const ready = endpoints.filter((e) => e.credentialAvailable).map((e) => e.endpoint);
-  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: await keychainUsable(), keychainBackend: keychainBackend() };
+  // Run waits for this answer, and a provider the Core already has does not need the keychain.
+  return { configured: ready.length > 0, endpoints: [...new Set(ready)], stored: rec !== null, provider: rec?.provider ?? "", keychainAvailable: await answerWithin(keychainUsable(), 2000, false), keychainBackend: keychainBackend() };
 });
 handle("onboarding:trust", async (_e: IpcMainInvokeEvent, sessionId: unknown, workspaceRoot: unknown) => {
   const sid = requireSessionId(sessionId);
@@ -1171,6 +1178,7 @@ registerAutomationHandlers(conversationRegistrar);
 // client; the renderer gets views, never a socket, a path outside the
 // workspace or a buffer it owns.
 handle("terminal:list", (_e: IpcMainInvokeEvent, taskId: unknown) => terminalHost.list(taskId === undefined || taskId === null || taskId === "" ? undefined : requireTaskId(taskId)));
+handle("terminal:open", (_e: IpcMainInvokeEvent, sessionId: unknown, taskId: unknown, rows: unknown, cols: unknown) => terminalHost.openOwn(requireSessionId(sessionId), requireTaskId(taskId), requireDimension(rows, "rows"), requireDimension(cols, "cols")));
 handle("terminal:attach", (_e: IpcMainInvokeEvent, sessionId: unknown, taskId: unknown, terminalId: unknown, afterCursor: unknown, opts: unknown) => {
   const o = (opts ?? {}) as { windowBytes?: unknown; takeInputLease?: unknown; stealInputLease?: unknown };
   return terminalHost.attach(requireSessionId(sessionId), requireTaskId(taskId), requireHandle(terminalId, "terminal id"), requireCursor(afterCursor), {

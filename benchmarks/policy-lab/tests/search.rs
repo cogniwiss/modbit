@@ -25,6 +25,7 @@ fn snapshot(version: &str, source: &str, cheap: (u32, u32), dear: (u32, u32)) ->
                 cost_minor: None,
                 wall_ms: 10,
                 attributed_to: source.into(),
+                undecided: None,
             });
         }
     }

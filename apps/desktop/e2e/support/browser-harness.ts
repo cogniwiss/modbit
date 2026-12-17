@@ -25,18 +25,23 @@ export type Calls = { name: string; args: unknown }[];
 /** A step is fixed, or computed from the tool texts so far (a ref read from a snapshot). */
 export type Script = ({ calls?: Calls } | ((toolTexts: string[]) => { calls?: Calls } | Promise<{ calls?: Calls }>))[];
 
-export function scriptedModel(script: Script): Promise<{ server: Server; url: string; toolTexts: string[] }> {
+/** `everyResult`: record each result of a turn that made several calls, in order (by default the last one stands for the turn). */
+export function scriptedModel(script: Script, opts: { everyResult?: boolean } = {}): Promise<{ server: Server; url: string; toolTexts: string[]; images: string[] }> {
   const toolTexts: string[] = [];
+  // Every picture the model was sent, as the data URL it came in, in the order first sent.
+  const images: string[] = [];
   return new Promise((resolveServer) => {
     const server = createServer((req, res) => {
       let body = "";
       req.on("data", (c) => (body += c));
       req.on("end", async () => {
         const parsed = JSON.parse(body || "{}") as { messages?: { role: string; content?: string }[] };
+        for (const m of body.matchAll(/data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+/g)) if (!images.includes(m[0])) images.push(m[0]);
         const tools = (parsed.messages ?? []).filter((m) => m.role === "tool");
         const results = tools.length;
         const last = tools.at(-1)?.content;
-        if (typeof last === "string" && toolTexts.length < results) toolTexts.push(last);
+        if (opts.everyResult) for (const t of tools.slice(toolTexts.length)) toolTexts.push(t.content ?? "");
+        else if (typeof last === "string" && toolTexts.length < results) toolTexts.push(last);
         const step = script[results] ?? {};
         const reply = typeof step === "function" ? await step(toolTexts) : step;
         res.writeHead(200, { "content-type": "text/event-stream" });
@@ -48,7 +53,7 @@ export function scriptedModel(script: Script): Promise<{ server: Server; url: st
         res.end();
       });
     });
-    server.listen(0, "127.0.0.1", () => resolveServer({ server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, toolTexts }));
+    server.listen(0, "127.0.0.1", () => resolveServer({ server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, toolTexts, images }));
   });
 }
 
@@ -71,15 +76,15 @@ export function fixtureRepo(): string {
 // One close path for every spec (close-app.ts): a plain kill leaves Windows helpers holding the worker's pipes.
 export { closeApp } from "./close-app.ts";
 
-/** The real app against a real Core. By default the policy names nothing local: a spec that serves its fixtures on loopback names them. */
-export async function launch(dataDir: string, extraEnv: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+/** The real app against a real Core (`switches`: Chromium command-line switches, such as a fake camera). By default the policy names nothing local: a spec that serves its fixtures on loopback names them. */
+export async function launch(dataDir: string, extraEnv: Record<string, string>, switches: string[] = []): Promise<{ app: ElectronApplication; page: Page }> {
   const env: Record<string, string> = { ...(process.env as Record<string, string>), MODBIT_DATA_DIR: dataDir, MODBIT_CORE_BIN: coreBin, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", MODBIT_SUPPRESS_OS_NOTIFICATIONS: "1", MODBIT_BROWSER_ALLOW_TARGETS: "", MODBIT_BROWSER_ALLOW_SITES: "http://127.0.0.1:*,http://localhost:*,https://127.0.0.1:*,https://localhost:*", MODBIT_BROWSER_ALLOW_ORIGINS: "", MODBIT_BROWSER_HOSTS: "", ...extraEnv };
   // M10.2 / PX-048: on the packaged leg the package's own executable runs with the Core and execd it carries, as ui-harness does.
   if (PACKAGED) {
     delete env.MODBIT_CORE_BIN;
     delete env.MODBIT_EXECD_BIN;
   }
-  const app = await electron.launch(PACKAGED ? { executablePath: packagedExecutable().exe, env } : { args: [join(appDir, "dist", "main", "main.cjs")], env });
+  const app = await electron.launch(PACKAGED ? { executablePath: packagedExecutable().exe, args: switches, env } : { args: [...switches, join(appDir, "dist", "main", "main.cjs")], env });
   const page = await app.firstWindow();
   app.process().stderr?.on("data", (d: Buffer) => process.stderr.write(`[electron] ${d}`));
   await expect(page.getByTestId("core-status")).toContainText("Core connected", { timeout: 60_000 });

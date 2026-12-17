@@ -1,0 +1,88 @@
+PX-063 mutation checks, 2026-12-17, macOS arm64, debug build. Each guard is undone alone, the named test is run, the file is restored and touched.
+
+CAUGHT: an archived draft counted as no draft (the old rule)
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_an_archived_draft_is_still_a_draft_and_is_refused FAILED
+CAUGHT: no limit on a return from the archive
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_the_live_project_limit_holds_for_a_create_and_for_a_return_from_the_archive FAILED
+CAUGHT: no limit on a create
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_the_live_project_limit_holds_for_a_create_and_for_a_return_from_the_archive FAILED
+CAUGHT: a member of the project is judged as if it were joining
+  file: crates/domain/src/project.rs
+  test: qual_px_063_a_full_project_refuses_one_more_and_re_adding_a_member_is_still_a_no_op FAILED
+CAUGHT: no limit of members
+  file: crates/domain/src/project.rs
+  test: qual_px_063_a_full_project_refuses_one_more_and_re_adding_a_member_is_still_a_no_op FAILED
+CAUGHT: a removed worktree forgets its checkout
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own_repositorys_project FAILED
+CAUGHT: an unreadable membership map is empty
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_project FAILED
+CAUGHT: an unreadable member task is dropped
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_project FAILED
+CAUGHT: unreadable headers are empty
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_project FAILED
+CAUGHT: an unreadable pull request log is empty
+  file: services/modbit-core/src/projects.rs
+  test: projects::tests::a_pull_request_and_its_ci_come_from_the_events_the_log_holds FAILED
+CAUGHT: a review task is top-level
+  file: crates/domain/src/project.rs
+  test: project::tests::every_origin_is_top_level_or_part_of_another_tasks_work FAILED
+CAUGHT: lease fence of CreateProject removed
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+CAUGHT: lease fence of RenameProject removed
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+CAUGHT: lease fence of ArchiveProject removed
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+CAUGHT: lease fence of AddProjectMember removed
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+CAUGHT: lease fence of RemoveProjectMember removed
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+
+After the review fixes, 2026-12-17, the same way. The check "a removed worktree forgets its checkout" was made again, since its code moved.
+
+CAUGHT: CreateProject binds to the path it is given
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+CAUGHT: ListProjects narrows by the path it is given
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+CAUGHT: a task is judged by its checkout only
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED
+CAUGHT: a worktree made from a worktree is followed one step
+  file: services/modbit-core/src/worktrees.rs
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED
+CAUGHT: unreadable approvals are none
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: unreadable open tasks are none
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: an unreadable task log is empty
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: unreadable worktrees are none
+  file: services/modbit-core/src/transcript.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: attention that cannot be read is none in the headers
+  file: services/modbit-core/src/transcript.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: the dialog offers the selected task's own root
+  file: apps/desktop/src/renderer/projects/project-model.ts
+  test: workspace choices: the selected task's worktree is not a workspace; the checkout it was made from is, and is first FAILED
+CAUGHT: a removed worktree forgets its checkout
+  file: services/modbit-core/src/worktrees.rs
+  test: qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own_repositorys_project FAILED
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED

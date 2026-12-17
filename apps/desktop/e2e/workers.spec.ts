@@ -112,7 +112,7 @@ async function launch(dataDir: string, extraEnv: Record<string, string>): Promis
 /** The bridge as the renderer sees it: typed requests by name, nothing generic. */
 const BRIDGE_ALLOW_LIST = [
   // PX-073 / PX-120 (browser hardening): policy, view ownership, certificate trust, sign-out.
-  "browserPolicy", "setBrowserPolicy", "listBrowserViews", "selectBrowserView", "browserRefusals", "decideBrowserCertificate", "browserCertificateTrusts", "clearBrowserCertificateTrusts", "clearBrowserData",
+  "browserPolicy", "setBrowserPolicy", "listBrowserViews", "selectBrowserView", "browserRefusals", "decideBrowserCertificate", "browserCertificateTrusts", "clearBrowserCertificateTrusts", "clearBrowserData", "setBrowserEmulation",
   // PX-127 (forge evidence): CI results and pull-request comments ingested by the Core, on the person's command.
   "ingestCiResults", "ingestReviewComments",
   // PX-046 / PX-047 (agent list and conversation): the Core's header, transcript and search projections, and its read and archive commands.
@@ -124,7 +124,7 @@ const BRIDGE_ALLOW_LIST = [
   // REQ-PX-103 / 104 / 106 (live hunk review, Customize). Added on purpose; each is one typed Core command or read main validates.
   "decideHunk", "customizeSkills", "customizeSkillTrust", "customizeSkillRevoke", "customizeHooks", "customizeHookEnabled", "customizeExtensionTrust", "customizeExtensionUnload", "customizeImport", "customizeOpenSource", "customizeMemory", "customizeMemoryRemember", "customizeMemoryPromote", "customizeMemoryForget", "customizeMemoryShare",
   // REQ-PX-048 (the apps panel): the terminal stream, the read-only Files app and the effect receipts. Added on purpose; each is a typed request main validates.
-  "terminalList", "terminalAttach", "terminalAck", "terminalDetach", "terminalInput", "terminalResize", "terminalWrite", "terminalKill", "terminalHistory", "onTerminalFrame", "listWorkspaceDir", "readWorkspaceFile", "effectReceipts",
+  "terminalList", "terminalOpen", "terminalAttach", "terminalAck", "terminalDetach", "terminalInput", "terminalResize", "terminalWrite", "terminalKill", "terminalHistory", "onTerminalFrame", "listWorkspaceDir", "readWorkspaceFile", "effectReceipts",
   // REQ-PX-054..056 (the composer): mode, preference, queue, interrupt, send behaviour, slash inventory, model variants and the side question. Added on purpose; each is one typed Core command or read that main validates (composer-ipc.ts).
   "composerPosture", "composerSetMode", "composerSetPreference", "composerVariants", "composerSlash", "composerQueue", "composerQueueInput", "composerEditQueued", "composerRemoveQueued", "composerReorderQueued", "composerSendNow", "composerInterrupt", "composerSendBehavior", "composerSetSendBehavior", "composerSideQuestion",
   // REQ-PX-210 (next-prompt suggestion). Added on purpose: one typed Core command main validates (composer-ipc.ts); the Core decides whether the call is made and charges the task.

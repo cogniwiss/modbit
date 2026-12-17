@@ -34,12 +34,12 @@ export function artifactsOf(task: TaskLike | undefined, ctx: ArtifactContext): A
   return out;
 }
 
-/** The panes every task has once it has a workspace, whatever it has made so far: the Browser (where a session is opened from), and the three panes of MWS-10, each of which says so when it has nothing to list. */
-const ONCE_STARTED: ReadonlySet<AppKind> = new Set(["browser", "activity", "background", "pull-request"]);
+/** The panes every task has once it has a workspace, whatever it has made so far: the Browser (where a session is opened from), the Terminal (where the person opens one of their own, REQ-PX-048), and the three panes of MWS-10, each of which says so when it has nothing to list. */
+const ONCE_STARTED: ReadonlySet<AppKind> = new Set(["terminal", "browser", "activity", "background", "pull-request"]);
 
 /**
  * The panes a task has a toggle for in the title bar (MWS-05, MWS-10), in order: what it has something to show in, and, once it
- * has a workspace, the Browser, Activity, Background tasks and Pull request.
+ * has a workspace, the Terminal, Browser, Activity, Background tasks and Pull request.
  */
 export function panesOf(artifacts: readonly AppKind[]): AppKind[] {
   const started = artifacts.includes("files");

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use modbit_browser::compiler::{ActionRisk, EntityKind};
 use modbit_browser::feedback::{ConsoleEntry, MAX_ENTRIES, NetworkEntry};
-use modbit_browser::{BrowserPort, HostRequest, HostResponse};
+use modbit_browser::{BrowserPort, Device, HostRequest, HostResponse};
 use serde_json::{Value, json};
 
 use crate::EffectClass;
@@ -395,6 +395,98 @@ async fn scroll_body(ctx: &InvokeContext, args: Value) -> ToolOutcome {
     });
     v["entity_count"] = json!(after.entities.len());
     ToolOutcome::ok(v)
+}
+
+/// `browser.emulate` (PX-073).
+struct BrowserEmulate(ToolSpec);
+
+impl Tool for BrowserEmulate {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+    fn effect_of(&self, _args: &Value) -> EffectClass {
+        EffectClass::ReversibleWrite
+    }
+    fn invoke<'a>(&'a self, ctx: &'a InvokeContext, args: Value) -> BoxFuture<'a, ToolOutcome> {
+        Box::pin(async move { finish(emulate_body(ctx, args).await) })
+    }
+}
+
+/// `browser.emulate`: a device viewport, for this turn.
+pub(crate) fn emulate() -> Arc<dyn Tool> {
+    let mut s = spec(
+        "browser.emulate",
+        "Emulate a device viewport in the task's live page to check a layout: `width` and `height` in CSS pixels, `device_scale_factor` (1 to 3, default 1) and `mobile` (touch, the viewport meta tag honoured). `reset: true` goes back to the view's own size. It lasts for this turn only: it is reverted when the turn ends, and the person sees it and can reset it at any time. The user agent does not change. Refused while the person holds control, and over a viewport the person set (EMULATION_HELD_BY_USER). The page may lay out differently: read it again before acting.",
+        json!({"type":"object","properties":{
+            "width":{"type":"integer","minimum":240,"maximum":2560},
+            "height":{"type":"integer","minimum":240,"maximum":2560},
+            "device_scale_factor":{"type":"integer","minimum":1,"maximum":3},
+            "mobile":{"type":"boolean"},
+            "reset":{"type":"boolean"}
+        },"additionalProperties":false}),
+        20_000,
+    );
+    s.effect_class = EffectClass::ReversibleWrite;
+    s.idempotency = Idempotency::NonIdempotent;
+    Arc::new(BrowserEmulate(s))
+}
+
+async fn emulate_body(ctx: &InvokeContext, args: Value) -> ToolOutcome {
+    let reset = args["reset"].as_bool() == Some(true);
+    let size = |k: &str| args[k].as_u64().and_then(|n| u32::try_from(n).ok());
+    let device = match (reset, size("width"), size("height")) {
+        (true, None, None) => None,
+        (false, Some(width), Some(height)) => Some(Device {
+            width,
+            height,
+            device_scale_factor: size("device_scale_factor").unwrap_or(1),
+            mobile: args["mobile"].as_bool() == Some(true),
+        }),
+        _ => {
+            return ToolOutcome::fail(
+                "INVALID_ACTION",
+                "give both width and height to emulate a viewport, or reset: true alone to go back to the view's own",
+            );
+        }
+    };
+    let (port, session) = match session_of(ctx).await {
+        Ok(x) => x,
+        Err(o) => return o,
+    };
+    if let Some(refusal) = check_latch(&port, session).await {
+        return refusal;
+    }
+    let observed = port.lease(session).await.map(|l| l.generation);
+    match send_input(
+        ctx,
+        &port,
+        session,
+        observed,
+        HostRequest::Emulate { device },
+        (
+            "browser.emulate",
+            if reset { "reset" } else { "emulate" },
+            "",
+        ),
+    )
+    .await
+    {
+        Ok(HostResponse::Emulated { state, device, .. }) => {
+            let mut v = state_json(&state);
+            v["emulation"] = json!(device);
+            v["note"] = json!(if device.is_some() {
+                "the page is laid out for this viewport until the turn ends or the person resets it; read it again before acting"
+            } else {
+                "the page is back at the view's own size; read it again before acting"
+            });
+            ToolOutcome::ok(v)
+        }
+        Ok(other) => ToolOutcome::infra(
+            "BROWSER_PROTOCOL",
+            format!("unexpected host answer {other:?}"),
+        ),
+        Err(o) => o,
+    }
 }
 
 /// `browser.wait`.

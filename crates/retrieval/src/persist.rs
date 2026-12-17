@@ -17,6 +17,7 @@
 //! manifest.json            one JSON line, then the sha256 of that line; names the blobs
 //! derived.<gen>.json       per-file records: symbols, reference facts, import specifiers
 //! trigrams.<gen>.bin       per-file trigram sets (the exact-search prefilter)
+//! history.<gen>.json       the commits read at one HEAD, keyed by that commit (PX-224)
 //! lexical/                 the Tantivy index (its own checksummed files; each file's
 //!                          record of path and content hash is in the index itself)
 //! ```
@@ -40,12 +41,14 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::history::History;
 use crate::refs::{FACTS_VERSION, FileFacts};
 use crate::symbols::Symbol;
 use crate::trigram::{Trigram, TrigramIndex};
 
 /// Version of the store's formats; a manifest of another version is discarded.
-pub const FORMAT_VERSION: u32 = 1;
+/// 2: the history blob (PX-224).
+pub const FORMAT_VERSION: u32 = 2;
 const MANIFEST: &str = "manifest.json";
 const TRIGRAM_MAGIC: &[u8; 6] = b"MBTG\x01\x00";
 /// Default size cap of the whole store (all workspaces), bytes.
@@ -70,7 +73,7 @@ pub struct FileRecord {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct BlobRef {
-    /// `derived` | `trigrams`.
+    /// `derived` | `trigrams` | `history`.
     name: String,
     file: String,
     sha256: String,
@@ -96,6 +99,8 @@ pub struct Persisted {
     pub records: Option<BTreeMap<String, FileRecord>>,
     /// Trigram sets, when that blob loaded.
     pub trigrams: Option<TrigramIndex>,
+    /// The history as it was at the HEAD it names, when that blob loaded.
+    pub history: Option<History>,
     /// Generation of the manifest that was read (0 when none was usable).
     pub generation: u64,
     /// Workspace revision the snapshot was written at.
@@ -141,6 +146,7 @@ fn sha_hex(bytes: &[u8]) -> String {
 
 /// Where in a write the process dies under fault injection
 /// (`MODBIT_FAULT_INDEX_ABORT`): `blob` (half a blob written, not renamed),
+/// `history_blob` (the same, in the history's),
 /// `before_manifest` (every blob in place, manifest not yet written),
 /// `mid_manifest` (half the manifest written, not renamed) or
 /// `after_manifest` (committed, nothing cleaned). Unset in production.
@@ -227,11 +233,16 @@ impl IndexStore {
         dir_size(&self.dir)
     }
 
-    fn write_atomic(&self, name: &str, bytes: &[u8], blob_fault: bool) -> std::io::Result<()> {
+    fn write_atomic(
+        &self,
+        name: &str,
+        bytes: &[u8],
+        fault_at: Option<&str>,
+    ) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let tmp = self.dir.join(format!("{name}.tmp-{}", std::process::id()));
         let mut f = std::fs::File::create(&tmp)?;
-        if blob_fault && fault("blob") {
+        if fault_at.is_some_and(fault) {
             f.write_all(&bytes[..bytes.len() / 2])?;
             f.sync_all()?;
             die();
@@ -257,31 +268,41 @@ impl IndexStore {
             records,
             &encode_trigrams(trigrams),
             trigrams.len(),
+            None,
         )
     }
 
     /// [`Self::checkpoint`] with the trigram sets already encoded
     /// ([`encode_trigram_snapshot`]), so a caller that must not hold the live
     /// index while it writes can encode under its lock and write after it.
+    ///
+    /// `history` is written when it is one that may be stored; otherwise the
+    /// snapshot keeps the stored one. It is keyed by its own HEAD, so keeping
+    /// it can make no reader wrong, and a Git that could not be read takes
+    /// nothing away.
     pub fn checkpoint_encoded(
         &self,
         revision: u64,
         records: &[FileRecord],
         tri: &[u8],
         trigram_files: usize,
+        history: Option<&History>,
     ) -> std::io::Result<CheckpointStats> {
-        let previous = self.read_manifest().ok().map_or(0, |m| m.generation);
-        let generation = previous + 1;
+        let previous = self.read_manifest().ok();
+        let generation = previous.as_ref().map_or(0, |m| m.generation) + 1;
         let derived = serde_json::to_vec(records)
             .map_err(|e| std::io::Error::other(format!("encoding records: {e}")))?;
         let derived_name = format!("derived.{generation}.json");
         let tri_name = format!("trigrams.{generation}.bin");
-        self.write_atomic(&derived_name, &derived, true)?;
-        self.write_atomic(&tri_name, tri, true)?;
-        if fault("before_manifest") {
-            die();
-        }
-        let manifest = Manifest {
+        self.write_atomic(&derived_name, &derived, Some("blob"))?;
+        self.write_atomic(&tri_name, tri, Some("blob"))?;
+        let history = match history.filter(|h| h.storable()) {
+            Some(h) => Some(self.write_history(generation, h)?),
+            None => previous.and_then(|m| self.kept_history(&m)),
+        };
+        let mut bytes = (derived.len() + tri.len()) as u64;
+        bytes += history.as_ref().map_or(0, |b| b.bytes);
+        let mut manifest = Manifest {
             format: FORMAT_VERSION,
             facts_version: FACTS_VERSION,
             root: self.root.clone(),
@@ -305,7 +326,65 @@ impl IndexStore {
                 },
             ],
         };
-        let body = serde_json::to_string(&manifest)
+        manifest.blobs.extend(history);
+        let removed = self.commit(&manifest)?;
+        Ok(CheckpointStats {
+            generation,
+            bytes,
+            files: records.len() as u64,
+            removed,
+        })
+    }
+
+    /// Put a history into the current snapshot and leave the rest of it as it
+    /// is: what a moved HEAD needs, without writing every index again.
+    /// `false` when there is no snapshot to put it in or it may not be stored.
+    pub fn checkpoint_history(&self, history: &History) -> std::io::Result<bool> {
+        let Some(mut manifest) = self.read_manifest().ok().filter(|m| {
+            history.storable() && m.format == FORMAT_VERSION && m.facts_version == FACTS_VERSION
+        }) else {
+            return Ok(false);
+        };
+        manifest.generation += 1;
+        manifest.written_at_ms = now_ms();
+        let blob = self.write_history(manifest.generation, history)?;
+        manifest.blobs.retain(|b| b.name != "history");
+        manifest.blobs.push(blob);
+        self.commit(&manifest)?;
+        Ok(true)
+    }
+
+    fn write_history(&self, generation: u64, history: &History) -> std::io::Result<BlobRef> {
+        let body = serde_json::to_vec(history)
+            .map_err(|e| std::io::Error::other(format!("encoding the history: {e}")))?;
+        let file = format!("history.{generation}.json");
+        self.write_atomic(&file, &body, Some("history_blob"))?;
+        Ok(BlobRef {
+            name: "history".into(),
+            file,
+            sha256: sha_hex(&body),
+            bytes: body.len() as u64,
+            files: history.files(),
+        })
+    }
+
+    /// The history blob of `manifest`, if it is still whole.
+    fn kept_history(&self, manifest: &Manifest) -> Option<BlobRef> {
+        if manifest.format != FORMAT_VERSION {
+            return None;
+        }
+        let blob = manifest.blobs.iter().find(|b| b.name == "history")?;
+        let bytes = std::fs::read(self.dir.join(&blob.file)).ok()?;
+        (sha_hex(&bytes) == blob.sha256).then(|| blob.clone())
+    }
+
+    /// Write `manifest` (its rename is the commit) and remove what it does not
+    /// name; returns how much that was.
+    fn commit(&self, manifest: &Manifest) -> std::io::Result<usize> {
+        if fault("before_manifest") {
+            die();
+        }
+        let body = serde_json::to_string(manifest)
             .map_err(|e| std::io::Error::other(format!("encoding manifest: {e}")))?;
         let text = format!("{body}\n{}\n", sha_hex(body.as_bytes()));
         if fault("mid_manifest") {
@@ -318,17 +397,12 @@ impl IndexStore {
             f.sync_all()?;
             die();
         }
-        self.write_atomic(MANIFEST, text.as_bytes(), false)?;
+        self.write_atomic(MANIFEST, text.as_bytes(), None)?;
         if fault("after_manifest") {
             die();
         }
-        let removed = self.collect_garbage(&[derived_name, tri_name]);
-        Ok(CheckpointStats {
-            generation,
-            bytes: (derived.len() + tri.len()) as u64,
-            files: records.len() as u64,
-            removed,
-        })
+        let keep: Vec<String> = manifest.blobs.iter().map(|b| b.file.clone()).collect();
+        Ok(self.collect_garbage(&keep))
     }
 
     /// Remove blobs and temporary files the current manifest does not name.
@@ -339,7 +413,9 @@ impl IndexStore {
         };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            let garbage = (name.starts_with("derived.") || name.starts_with("trigrams."))
+            let garbage = ["derived.", "trigrams.", "history."]
+                .iter()
+                .any(|p| name.starts_with(p))
                 && !keep.contains(&name)
                 || name.contains(".tmp-");
             if garbage && std::fs::remove_file(e.path()).is_ok() {
@@ -423,6 +499,11 @@ impl IndexStore {
                 "trigrams" => match decode_trigrams(&bytes) {
                     Some(t) => out.trigrams = Some(t),
                     None => out.reasons.push("trigrams: does not decode".into()),
+                },
+                "history" => match serde_json::from_slice::<History>(&bytes) {
+                    Ok(h) if h.storable() => out.history = Some(h),
+                    Ok(_) => out.reasons.push("history: is not one Git gave".into()),
+                    Err(e) => out.reasons.push(format!("history: does not parse: {e}")),
                 },
                 other => out
                     .reasons

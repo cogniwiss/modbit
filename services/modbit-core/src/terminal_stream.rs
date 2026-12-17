@@ -22,6 +22,13 @@
 //!   only from that attachment's connection. Taking and giving back the
 //!   lease, resizing and typing are journaled on the owning task; the typed
 //!   bytes themselves never are.
+//! * Ownership decides who may type (PX-048, AFW-I03; DR-PX-2026-10-03-007:
+//!   "Terminal input is refused for agent-owned terminals"). A terminal the
+//!   agent started is read-only to every client, whatever lease it holds
+//!   (AGENT_TERMINAL_READ_ONLY): holding its lease only keeps the agent's own
+//!   input out. `OpenTerminal` starts the person's own shell, owned in the
+//!   broker by the person, so no tool of the agent can list, read or type into
+//!   it; opening it and every write to it are decided by the Capability Kernel.
 //! * A client names the task it believes owns the terminal; a session of
 //!   another task is `SESSION_NOT_OWNED`, never served.
 //!
@@ -48,6 +55,7 @@ use prost::Message;
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::server::{Core, accept, error_code, id16, reject, require_lease, typed, wire_id};
+use crate::verify::{KernelGate, UserEffect};
 
 /// The acknowledgement window an attach gets when it names none.
 pub(crate) const DEFAULT_WINDOW_BYTES: u64 = 256 * 1024;
@@ -89,6 +97,9 @@ type Pending = Arc<std::sync::Mutex<VecDeque<(Kind, oneshot::Sender<Reply>)>>>;
 
 struct Attachment {
     task_id: TaskId,
+    /// Whose terminal it is, as the broker reported it at the attach (an
+    /// owner never changes).
+    owner: Owner,
     /// The Surface session the task belongs to (the session lease's scope).
     surface_session: SessionId,
     terminal: String,
@@ -157,6 +168,84 @@ pub(crate) fn owner_task(owner: &str) -> Option<TaskId> {
         .and_then(|t| TaskId::parse(t).ok())
 }
 
+/// Whose terminal a broker session is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// A task's agent started it.
+    Agent(TaskId),
+    /// The person opened it in this task's workspace.
+    User(TaskId),
+    /// The Core's own.
+    Host,
+}
+
+impl Owner {
+    /// Read from a session's owner string.
+    pub(crate) fn of(owner: &str) -> Self {
+        if let Some(t) = owner_task(owner) {
+            return Self::Agent(t);
+        }
+        owner
+            .strip_prefix("user:")
+            .and_then(|rest| rest.split_once("/task:"))
+            .and_then(|(_, t)| TaskId::parse(t).ok())
+            .map_or(Self::Host, Self::User)
+    }
+
+    /// The task whose registry lists it.
+    pub(crate) fn task(self) -> Option<TaskId> {
+        match self {
+            Self::Agent(t) | Self::User(t) => Some(t),
+            Self::Host => None,
+        }
+    }
+
+    /// As the registry and the journal name it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Agent(_) => "agent",
+            Self::User(_) => "user",
+            Self::Host => "host",
+        }
+    }
+}
+
+/// The broker principal of the person's terminals on a task. It is not the
+/// task's principal, so the broker refuses the agent's tools
+/// SESSION_NOT_OWNED on every one of them.
+fn user_principal(core: &Core, task_id: TaskId) -> String {
+    format!("user:{}/task:{task_id}", core.user_id)
+}
+
+/// The authority a person's act on a terminal is decided under: what the
+/// agent's own tool call on this task would be decided under.
+pub(crate) async fn user_gate(core: &Core, task: &modbit_domain::task::Task) -> KernelGate {
+    let store = core.store.lock().await;
+    KernelGate {
+        lease: store
+            .leases_for_task(&task.task_id)
+            .ok()
+            .and_then(|l| l.into_iter().next()),
+        execution_profile: task.execution_profile.clone(),
+        mode: core
+            .tools
+            .tasking
+            .mode_in_force(&store, task.task_id)
+            .unwrap_or(modbit_domain::mode::TaskMode::Ask),
+        emergency_stopped: store
+            .session(&task.session_id)
+            .ok()
+            .flatten()
+            .and_then(|s| s.emergency_stopped_at)
+            .is_some(),
+        config: core.tools.configurations.for_task(
+            task.task_id,
+            &core.data_dir,
+            task.workspace_root.as_deref(),
+        ),
+    }
+}
+
 /// One broker session as the registry lists it.
 fn view_of(core: &Core, info: &modbit_terminal::SessionInfo, now: i64) -> wire::TerminalView {
     let redactor = core.tools.redactor();
@@ -174,11 +263,11 @@ fn view_of(core: &Core, info: &modbit_terminal::SessionInfo, now: i64) -> wire::
         .chars()
         .take(200)
         .collect();
-    let task = owner_task(&info.owner);
+    let owner = Owner::of(&info.owner);
     wire::TerminalView {
         session_id: info.session_id.clone(),
-        task_id: task.map(|t| wire_id(t.as_bytes())),
-        owner: if task.is_some() { "agent" } else { "host" }.into(),
+        task_id: owner.task().map(|t| wire_id(t.as_bytes())),
+        owner: owner.name().into(),
         argv: info.argv.iter().map(|a| redactor.error_text(a)).collect(),
         title,
         state: state.into(),
@@ -283,7 +372,7 @@ pub(crate) async fn list_terminals(core: &Core, env: CommandEnvelope) -> Command
     let now = now_ms();
     let mut terminals: Vec<wire::TerminalView> = sessions
         .iter()
-        .filter(|s| filter.is_none_or(|t| owner_task(&s.owner) == Some(t)))
+        .filter(|s| filter.is_none_or(|t| Owner::of(&s.owner).task() == Some(t)))
         .map(|s| view_of(core, s, now))
         .collect();
     // Running first, then newest first: the order a tray shows them in.
@@ -314,6 +403,25 @@ async fn journal(
     surface_session: SessionId,
     event: TaskEvent,
 ) -> Result<(u64, bool), CommandAck> {
+    journal_as(
+        core,
+        env,
+        task_id,
+        surface_session,
+        "TerminalControlRecorded",
+        event,
+    )
+    .await
+}
+
+async fn journal_as(
+    core: &Core,
+    env: &CommandEnvelope,
+    task_id: TaskId,
+    surface_session: SessionId,
+    event_type: &str,
+    event: TaskEvent,
+) -> Result<(u64, bool), CommandAck> {
     let cid = env.command_id.clone();
     let Some(command_id) = env.command_id.as_ref().and_then(id16) else {
         return Err(reject(cid, "BAD_COMMAND_ID", "command_id must be 16 bytes"));
@@ -338,7 +446,7 @@ async fn journal(
         aggregate_id: *task_id.as_bytes(),
         expected_sequence: None,
         events: vec![typed(
-            "TerminalControlRecorded",
+            event_type,
             &event,
             modbit_domain::event::Actor::User(core.user_id),
         )],
@@ -360,8 +468,16 @@ async fn journal(
     }
 }
 
-fn control(handle: &str, kind: &str, holder: &str, rows: u32, cols: u32, bytes: u64) -> TaskEvent {
+fn control(
+    (owner, handle): (Owner, &str),
+    kind: &str,
+    holder: &str,
+    rows: u32,
+    cols: u32,
+    bytes: u64,
+) -> TaskEvent {
     TaskEvent::TerminalControlRecorded {
+        owner: owner.name().to_owned(),
         handle_id: handle.to_owned(),
         kind: kind.to_owned(),
         holder: holder.to_owned(),
@@ -421,7 +537,8 @@ pub(crate) async fn attach_terminal(
         return reject(cid, "UNKNOWN_SESSION", p.session_id);
     };
     // Ownership: the task the client names must own the terminal.
-    if owner_task(&info.owner) != Some(task_id) {
+    let owner = Owner::of(&info.owner);
+    if owner.task() != Some(task_id) {
         return reject(
             cid,
             "SESSION_NOT_OWNED",
@@ -488,7 +605,14 @@ pub(crate) async fn attach_terminal(
             &env,
             task_id,
             surface_session,
-            control(&info.session_id, "INPUT_LEASE_TAKEN", &holder, 0, 0, 0),
+            control(
+                (owner, &info.session_id),
+                "INPUT_LEASE_TAKEN",
+                &holder,
+                0,
+                0,
+                0,
+            ),
         )
         .await
         {
@@ -530,6 +654,7 @@ pub(crate) async fn attach_terminal(
         attach_id.clone(),
         Attachment {
             task_id,
+            owner,
             surface_session,
             terminal: info.session_id.clone(),
             writer: Arc::new(Mutex::new(writer)),
@@ -832,7 +957,14 @@ pub(crate) async fn detach_terminal(
             &env,
             a.task_id,
             a.surface_session,
-            control(&a.terminal, "INPUT_LEASE_RELEASED", &a.holder, 0, 0, 0),
+            control(
+                (a.owner, &a.terminal),
+                "INPUT_LEASE_RELEASED",
+                &a.holder,
+                0,
+                0,
+                0,
+            ),
         )
         .await;
     }
@@ -896,7 +1028,7 @@ pub(crate) async fn set_terminal_input(
         &env,
         a.task_id,
         a.surface_session,
-        control(&a.terminal, kind, &a.holder, 0, 0, 0),
+        control((a.owner, &a.terminal), kind, &a.holder, 0, 0, 0),
     )
     .await
     {
@@ -951,7 +1083,7 @@ pub(crate) async fn resize_terminal(
         &env,
         a.task_id,
         a.surface_session,
-        control(&a.terminal, "RESIZED", "", rows, cols, 0),
+        control((a.owner, &a.terminal), "RESIZED", "", rows, cols, 0),
     )
     .await
     {
@@ -965,8 +1097,9 @@ pub(crate) async fn resize_terminal(
     )
 }
 
-/// `WriteTerminal`: a person's keystrokes, only while the attachment holds
-/// the input lease. Journaled by length, never by content.
+/// `WriteTerminal`: a person's keystrokes into the person's own terminal,
+/// as policy allows and only while the attachment holds the input lease. An
+/// agent's terminal takes none. Journaled by length, never by content.
 pub(crate) async fn write_terminal(
     core: &Core,
     env: CommandEnvelope,
@@ -989,6 +1122,32 @@ pub(crate) async fn write_terminal(
     }
     if let Err(ack) = require_lease(core, &cid, &env, &a.surface_session).await {
         return ack;
+    }
+    if !matches!(a.owner, Owner::User(_)) {
+        return reject(
+            cid,
+            "AGENT_TERMINAL_READ_ONLY",
+            "the agent owns this terminal: a client reads it and never types into it; nothing was written",
+        );
+    }
+    // Decided at every write, not once at the open: the mode, the lease, the
+    // configuration and the emergency stop may have changed since.
+    let task = match core.store.lock().await.task(&a.task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return reject(cid, "UNKNOWN_TASK", a.task_id.to_string()),
+        Err(e) => return reject(cid, error_code(&e), e.to_string()),
+    };
+    if let UserEffect::Denied(code, reason) = user_gate(core, &task).await.decide_user_effect(
+        "terminal.input",
+        &format!("input:{}:{}", a.task_id, a.terminal),
+    ) {
+        return reject(
+            cid,
+            &code,
+            format!(
+                "policy does not allow typing into this terminal: {reason}; nothing was written"
+            ),
+        );
     }
     if !a.holds_lease.load(Ordering::SeqCst) {
         return reject(
@@ -1016,7 +1175,14 @@ pub(crate) async fn write_terminal(
         &env,
         a.task_id,
         a.surface_session,
-        control(&a.terminal, "INPUT_WRITTEN", &a.holder, 0, 0, bytes),
+        control(
+            (a.owner, &a.terminal),
+            "INPUT_WRITTEN",
+            &a.holder,
+            0,
+            0,
+            bytes,
+        ),
     )
     .await
     {
@@ -1033,4 +1199,330 @@ pub(crate) async fn write_terminal(
         }
         .encode_to_vec(),
     )
+}
+
+// ------------------------------------------------------- the person's own
+
+/// The most of the person's terminals one task may have running.
+const MAX_USER_TERMINALS: usize = 8;
+
+/// Held from the count of a task's terminals to the record of the new one:
+/// opens that come at once cannot pass the bound together, and whoever holds
+/// it sees no shell that is started and not yet on the log.
+pub(crate) fn opening() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// Failure injection for the proof of REQ-PX-048: abort the process at a
+/// named point, as a `SIGKILL` there would. `MODBIT_FAULT_TERMINAL_OPEN`
+/// names the point (`AFTER_START`: the broker runs the shell and the log does
+/// not know of it); unset in production.
+fn fault_point(point: &str) {
+    if std::env::var("MODBIT_FAULT_TERMINAL_OPEN").is_ok_and(|v| v == point) {
+        eprintln!("modbit-core: fault injection: aborting at {point}");
+        std::process::abort();
+    }
+}
+
+/// The record of a person's terminal the log does not know of: the Core that
+/// asked for it died before it wrote one, or the broker answered it too late.
+/// The kernel had allowed it: nothing is asked for before that. `None` for any
+/// other session.
+pub(crate) fn unrecorded_open(info: &modbit_terminal::SessionInfo) -> Option<TaskEvent> {
+    let (user_id, _) = info.owner.strip_prefix("user:")?.split_once("/task:")?;
+    Some(TaskEvent::UserTerminalOpened {
+        handle_id: info.session_id.clone(),
+        user_id: user_id.to_owned(),
+        argv: info.argv.clone(),
+        cwd: info.cwd.clone(),
+        decision: "recovered: the shell was found with no record of its start; which rule allowed it is not known".into(),
+    })
+}
+
+/// Whether the platform would run `p` as a program at all.
+fn is_program(p: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        p.is_absolute()
+            && p.metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        p.is_file()
+    }
+}
+
+/// The person's shell: the account's own where the environment names a real
+/// one, the platform's otherwise. The client never names a program.
+fn user_shell() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        let cmd = std::env::var("ComSpec")
+            .ok()
+            .filter(|p| is_program(std::path::Path::new(p)))
+            .unwrap_or_else(|| "cmd.exe".into());
+        vec![cmd]
+    }
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL")
+            .ok()
+            .filter(|p| is_program(std::path::Path::new(p)))
+            .unwrap_or_else(|| "/bin/sh".into());
+        // A login shell: an app started from the desktop has a bare PATH.
+        vec![shell, "-l".into()]
+    }
+}
+
+/// `OpenTerminal`: the person's own terminal in a task's workspace.
+pub(crate) async fn open_terminal(core: &Core, env: CommandEnvelope) -> CommandAck {
+    let cid = env.command_id.clone();
+    let Ok(p) = wire::OpenTerminal::decode(env.payload.as_slice()) else {
+        return reject(cid, "BAD_PAYLOAD", "OpenTerminal");
+    };
+    let Some(task_id) = p.task_id.as_ref().and_then(id16).map(TaskId::from_bytes) else {
+        return reject(cid, "BAD_PAYLOAD", "task_id required");
+    };
+    let Some(command_id) = env.command_id.as_ref().and_then(id16) else {
+        return reject(cid, "BAD_COMMAND_ID", "command_id must be 16 bytes");
+    };
+    if p.rows > 500 || p.cols > 1000 {
+        return reject(cid, "BAD_SIZE", "at most 500 rows by 1000 columns");
+    }
+    // Before the task, the lease and the policy are read: what is decided
+    // below is decided on what holds when the shell starts.
+    let _opening = opening().lock().await;
+    let task = match core.store.lock().await.task(&task_id) {
+        Ok(Some(t)) => t,
+        Ok(None) => return reject(cid, "UNKNOWN_TASK", task_id.to_string()),
+        Err(e) => return reject(cid, error_code(&e), e.to_string()),
+    };
+    if let Err(ack) = require_lease(core, &cid, &env, &task.session_id).await {
+        return ack;
+    }
+    // A shell of this machine is not the workspace of a task that runs
+    // somewhere else (a sandbox, a disposable review environment).
+    if !matches!(
+        task.execution_profile.as_str(),
+        "local_trusted" | "local_autonomous"
+    ) {
+        return reject(
+            cid,
+            "PROFILE_UNSUPPORTED",
+            format!(
+                "a task under `{}` does not run in this machine's workspace; no terminal of yours can be opened in it",
+                task.execution_profile
+            ),
+        );
+    }
+    let Some(root) = task.workspace_root.clone().filter(|r| !r.is_empty()) else {
+        return reject(cid, "NO_WORKSPACE", "the task has no workspace to open in");
+    };
+    // An answer already given stands: the same command opens no second shell.
+    let record = CommandRecord {
+        command_id: modbit_domain::EventId::from_bytes(command_id),
+        tenant_id: core.tenant_id,
+        command_type: env.command_type.clone(),
+        request_hash: modbit_event_store::objects::sha256_hex(
+            &[env.command_type.as_bytes(), b"\0", &env.payload].concat(),
+        ),
+    };
+    // The command's own id names the request: a retry that finds no record
+    // (the Core died before it was written) finds the same shell.
+    let request_id = format!(
+        "user-terminal-{}",
+        modbit_protocol::local::encode_hex(&command_id)
+    );
+    let principal = user_principal(core, task_id);
+    let prior = {
+        let store = core.store.lock().await;
+        match store.prior_command(&record) {
+            Ok(Some(
+                modbit_event_store::CommandOutcome::Replayed(e)
+                | modbit_event_store::CommandOutcome::Applied(e),
+            )) => e
+                .iter()
+                .find(|e| e.envelope.event_type == "UserTerminalOpened")
+                .map(|e| (store.payload(&e.envelope).unwrap_or_default(), e.offset)),
+            Ok(None) => None,
+            Err(e) => return reject(cid, error_code(&e), e.to_string()),
+        }
+    };
+    let (client, _) = match broker(core).await {
+        Ok(c) => c,
+        Err((code, msg)) => return reject(cid, code, msg),
+    };
+    let mut client = client;
+    let sessions = match sessions_of(&mut client).await {
+        Ok(s) => s,
+        Err((code, msg)) => return reject(cid, code, msg),
+    };
+    let opened = |info: &modbit_terminal::SessionInfo, decision: String, offset, replayed| {
+        accept(
+            cid.clone(),
+            replayed,
+            wire::TerminalOpened {
+                terminal: Some(view_of(core, info, now_ms())),
+                decision,
+                offset,
+            }
+            .encode_to_vec(),
+        )
+    };
+    if let Some((payload, offset)) = prior {
+        let handle = payload["handle_id"].as_str().unwrap_or_default();
+        return match sessions.iter().find(|s| s.session_id == handle) {
+            Some(info) => opened(
+                info,
+                payload["decision"].as_str().unwrap_or_default().into(),
+                offset,
+                true,
+            ),
+            None => reject(cid, "UNKNOWN_SESSION", handle),
+        };
+    }
+    // Started by a Core that died before its record, and recorded since by
+    // the watcher, under no command: the answer is that terminal.
+    let mine = sessions
+        .iter()
+        .find(|s| s.request_id == request_id && s.owner == principal);
+    if let Some(info) = mine {
+        let store = core.store.lock().await;
+        let recorded = store
+            .read_aggregate_of_types(task_id.as_bytes(), &["UserTerminalOpened"], 0)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| Some((store.payload(&e.envelope).ok()?, e.offset)))
+            .find(|(p, _)| p["handle_id"] == info.session_id.as_str());
+        if let Some((p, offset)) = recorded {
+            let decision = p["decision"].as_str().unwrap_or_default().into();
+            return opened(info, decision, offset, true);
+        }
+    }
+    let decision = match user_gate(core, &task)
+        .await
+        .decide_user_effect("terminal.open", &format!("open:{task_id}:{root}"))
+    {
+        UserEffect::Allowed(rule) => format!("allow: {rule}"),
+        UserEffect::ApprovedByCommand(why) => format!("user-command: {why}"),
+        UserEffect::Denied(code, reason) => {
+            return reject(
+                cid,
+                &code,
+                format!("policy does not allow a terminal here: {reason}; nothing was started"),
+            );
+        }
+    };
+    if mine.is_none()
+        && sessions
+            .iter()
+            .filter(|s| s.running && s.owner == principal)
+            .count()
+            >= MAX_USER_TERMINALS
+    {
+        return reject(
+            cid,
+            "TOO_MANY_TERMINALS",
+            format!(
+                "{MAX_USER_TERMINALS} of your terminals are running on this task; stop one first"
+            ),
+        );
+    }
+    let mut vars: HashMap<String, String> =
+        HashMap::from([("TERM".into(), "xterm-256color".into())]);
+    if let Some(e) = core.tools.environments.get(&task_id) {
+        vars = modbit_tools::pipeline::ProcessEnvironment {
+            env: e.revision.env.clone(),
+            path: e.revision.path.clone(),
+        }
+        .apply(vars);
+    }
+    let argv = user_shell();
+    let mut client = client.act_as(principal);
+    if let Err(e) = client
+        .exec(wire::ExecRequest {
+            request_id,
+            argv: argv.clone(),
+            cwd: root.clone(),
+            env: vars,
+            // The broker strips every credential-bearing variable.
+            inherit_env: true,
+            pty: true,
+            stdin_mode: "open".into(),
+            execution_profile: task.execution_profile.clone(),
+            pty_rows: p.rows,
+            pty_cols: p.cols,
+            ..Default::default()
+        })
+        .await
+    {
+        return reject(cid, "BROKER_UNAVAILABLE", e.to_string());
+    }
+    let handle = loop {
+        match tokio::time::timeout(BROKER_ANSWER, client.next()).await {
+            Ok(Ok(Some(Event::Started(s)))) => break s.session_id,
+            Ok(Ok(Some(_))) => {}
+            Ok(Ok(None)) => return reject(cid, "BROKER_UNAVAILABLE", "the broker closed"),
+            Ok(Err(ExecError::Exec { code, message })) => return reject(cid, &code, message),
+            Ok(Err(e)) => return reject(cid, "BROKER_UNAVAILABLE", e.to_string()),
+            Err(_) => {
+                return reject(
+                    cid,
+                    "BROKER_UNAVAILABLE",
+                    "the broker did not start the terminal in time",
+                );
+            }
+        }
+    };
+    fault_point("AFTER_START");
+    let (offset, replayed) = match journal_as(
+        core,
+        &env,
+        task_id,
+        task.session_id,
+        "UserTerminalOpened",
+        TaskEvent::UserTerminalOpened {
+            handle_id: handle.clone(),
+            user_id: core.user_id.to_string(),
+            argv,
+            cwd: root,
+            decision: decision.clone(),
+        },
+    )
+    .await
+    {
+        Ok(r) => r,
+        Err(ack) => {
+            // No terminal runs that the log does not know of.
+            let _ = client.cancel(&handle).await;
+            return ack;
+        }
+    };
+    match sessions_of(&mut client).await {
+        Ok(s) => match s.iter().find(|s| s.session_id == handle) {
+            Some(info) => opened(info, decision, offset, replayed),
+            None => reject(cid, "UNKNOWN_SESSION", handle),
+        },
+        Err((code, msg)) => reject(cid, code, msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_persons_terminal_is_never_the_agents_principal() {
+        let t = TaskId::from_bytes([7; 16]);
+        assert_eq!(Owner::of(&format!("task:{t}")), Owner::Agent(t));
+        let user = format!("user:u1/task:{t}");
+        assert_eq!(Owner::of(&user), Owner::User(t));
+        assert_eq!(owner_task(&user), None, "no agent-side caller claims it");
+        assert_eq!(Owner::of(""), Owner::Host);
+        assert_eq!(Owner::of("user:u1"), Owner::Host);
+        assert_eq!(Owner::of("user:u1/task:nope"), Owner::Host);
+    }
 }

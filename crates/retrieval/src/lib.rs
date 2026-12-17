@@ -14,7 +14,9 @@
 //! changed. Every hit is bound to the index revision it was found at.
 
 pub mod bench;
+pub mod codeowners;
 pub mod graph;
+pub mod history;
 pub mod impact;
 pub mod index;
 pub mod indexset;
@@ -28,6 +30,7 @@ pub mod symbols;
 pub mod trigram;
 
 pub use graph::{CommitRecord, EvidenceGraph, GraphQuery, GraphView};
+pub use history::{History, HistoryKey, HistoryNote, HistoryState};
 pub use impact::{
     ImpactSelection, ImpactStep, ImpactedFile, ImpactedTest, precision_recall, select_impacted,
     select_impacted_with_refs,

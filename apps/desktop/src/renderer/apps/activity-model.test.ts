@@ -78,7 +78,7 @@ test("REQ-PX-202: an event is worded from its own type and a few named fields, n
   const [e] = activityOf([], [event(1, "AcceptanceGateEvaluated", "run", { verdict: "ACCEPT", secret: "sk-live-1", nested: { status: "x" }, reason: "x".repeat(200) })]);
   assert.equal(e!.text, "Acceptance gate evaluated: accept");
   // The window's own housekeeping is delivered too, and is not something the task did.
-  assert.deepEqual(activityOf([], [event(1, "ConversationRead", "task"), event(2, "TerminalControlRecorded", "terminal"), event(3, "TaskStarted", "task")]).map((x) => x.text), ["Task started"]);
+  assert.deepEqual(activityOf([], [event(1, "ConversationRead", "task"), event(2, "TerminalControlRecorded", "terminal"), event(2, "UserTerminalOpened", "terminal"), event(2, "UserTerminalEnded", "terminal"), event(3, "TaskStarted", "task")]).map((x) => x.text), ["Task started"]);
   // A tool with no verb of its own is named by what it is.
   assert.deepEqual(activityOf([row("tool:plan", "TOOL_CARD", 5, { text: "plan.update the notes are tidy", facts: tool("OTHER", "plan.update") })], []).map((x) => `${x.kind} ${x.text}`), ["other Plan update: the notes are tidy"]);
   assert.equal(clock(0), "");

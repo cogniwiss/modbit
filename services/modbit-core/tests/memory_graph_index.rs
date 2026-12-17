@@ -1830,9 +1830,9 @@ async fn px_111_a_restarted_core_does_not_rebuild_and_damage_or_staleness_is_reb
     let t = s.task(&root, "index work").await;
     let want = answers_of(&mut s, &t).await;
     let cold = s.index_status(&t).await;
-    assert_eq!(cold.builds, 5, "{cold:?}");
+    assert_eq!(cold.builds, 6, "{cold:?}");
     assert_eq!(cold.loads, 0);
-    for name in ["trigram", "symbols", "refs", "graph", "lexical"] {
+    for name in ["trigram", "symbols", "refs", "graph", "history", "lexical"] {
         assert_eq!(component(&cold, name).state, "built", "{name}");
         assert!(
             !component(&cold, name).reason.is_empty(),
@@ -1859,14 +1859,14 @@ async fn px_111_a_restarted_core_does_not_rebuild_and_damage_or_staleness_is_reb
         warm.builds, 0,
         "the build counter is zero after a restart: {warm:?}"
     );
-    assert_eq!(warm.loads, 5, "{warm:?}");
+    assert_eq!(warm.loads, 6, "{warm:?}");
     assert_eq!(warm.recomputed_files, 0, "{warm:?}");
     assert!(
         warm.rebuild_reasons.is_empty(),
         "{:?}",
         warm.rebuild_reasons
     );
-    for name in ["trigram", "symbols", "refs", "graph", "lexical"] {
+    for name in ["trigram", "symbols", "refs", "graph", "history", "lexical"] {
         assert_eq!(component(&warm, name).state, "loaded", "{name}");
     }
     drop(s);
@@ -2003,7 +2003,13 @@ async fn px_111_a_restarted_core_does_not_rebuild_and_damage_or_staleness_is_reb
 /// next Core loads it, derives only what changed, and answers correctly.
 #[tokio::test]
 async fn px_111_a_core_killed_inside_an_index_write_recovers_to_a_whole_snapshot() {
-    for stage in ["blob", "before_manifest", "mid_manifest", "after_manifest"] {
+    for stage in [
+        "blob",
+        "history_blob",
+        "before_manifest",
+        "mid_manifest",
+        "after_manifest",
+    ] {
         let (repo_dir, root) = fixture_repo("rust-cli");
         let data = tempfile::tempdir().unwrap();
         let mut core = CoreProcess::spawn(data.path(), &[]);
@@ -2022,6 +2028,8 @@ async fn px_111_a_core_killed_inside_an_index_write_recovers_to_a_whole_snapshot
             "pub fn pad(s: &str, n: usize) -> String { format!(\"{s:<n$}\") }\npub fn slug(s: &str) -> String { s.to_lowercase() }\npub fn unused_helper() -> u32 { 7 }\npub fn written_before_the_kill() {}\n",
         )
         .unwrap();
+        // And HEAD moves with it, so the dying write holds a new history too.
+        let head = commit_as(repo_dir.path(), "bea", "while down", &[]);
         let mut dying = CoreProcess::spawn(data.path(), &[("MODBIT_FAULT_INDEX_ABORT", stage)]);
         // The workspace of the unfinished task is opened at start.
         let status = dying
@@ -2074,6 +2082,19 @@ async fn px_111_a_core_killed_inside_an_index_write_recovers_to_a_whole_snapshot
                 "{stage}: the previous snapshot, one file derived again: {st:?}"
             );
         }
+        // PX-224: whichever snapshot survived, the history is the one at HEAD.
+        assert_eq!(
+            component(&st, "history").state,
+            if stage == "after_manifest" {
+                "loaded"
+            } else {
+                "refreshed"
+            },
+            "{stage}: {st:?}"
+        );
+        let g = s.graph_of(&t, "src/util.rs").await;
+        assert_eq!(g["history"]["head"], json!(head), "{stage}: {g}");
+        assert_eq!(g["owners"], json!([["bea", 1], ["t", 1]]), "{stage}: {g}");
         // The load that found the previous snapshot rewrote it and cleaned up.
         // That rewrite belongs to whichever caller loaded the indexes first
         // (here the start-up warm of the unfinished task's workspace), and the
@@ -2112,7 +2133,7 @@ async fn px_111_a_core_killed_inside_an_index_write_recovers_to_a_whole_snapshot
 /// acknowledged write is searchable after it.
 #[tokio::test]
 async fn px_111_sigkill_during_repeated_refreshes_never_leaves_an_unusable_index() {
-    let (_repo, root) = repo(&[("notes.txt", "start\n"), ("src/lib.rs", "pub fn a() {}\n")]);
+    let (repo, root) = self::repo(&[("notes.txt", "start\n"), ("src/lib.rs", "pub fn a() {}\n")]);
     let data = tempfile::tempdir().unwrap();
     let env = [("MODBIT_INDEX_CHECKPOINT_EVERY_REFRESHES", "1")];
     let mut acked: Vec<String> = Vec::new();
@@ -2120,6 +2141,8 @@ async fn px_111_sigkill_during_repeated_refreshes_never_leaves_an_unusable_index
     let mut rng = 0x9e3779b97f4a7c15u64;
     for round in 0..6 {
         let mut core = CoreProcess::spawn(data.path(), &env);
+        // PX-224: HEAD moves in every round while the Core runs, so the kills
+        // also land among writes of a history into the snapshot.
         let mut s = match &session {
             None => {
                 let s = Seat::open(&core).await;
@@ -2141,6 +2164,20 @@ async fn px_111_sigkill_during_repeated_refreshes_never_leaves_an_unusable_index
         eprintln!(
             "round {round}: builds {} loads {} recomputed {} reasons {:?}",
             st.builds, st.loads, st.recomputed_files, st.rebuild_reasons
+        );
+        let head = commit_as(
+            repo.path(),
+            "bea",
+            "round",
+            &[("round.txt", &format!("{round}\n"))],
+        );
+        let g = s.graph_of(&t, "round.txt").await;
+        assert_eq!(g["history"]["head"], json!(head), "round {round}: {g}");
+        assert_eq!(g["owners"], json!([["bea", round + 1]]), "{g}");
+        assert!(
+            st.rebuild_reasons.is_empty(),
+            "round {round}: a kill left a damaged store: {:?}",
+            st.rebuild_reasons
         );
         // Writes, killed at an arbitrary moment.
         rng = rng
@@ -2549,7 +2586,7 @@ async fn wave1_a_paused_task_keeps_its_memory_and_indexes_across_a_killed_core()
     // What the pause holds: the index was used and persisted, the memory
     // reached every request so far, the log has its two memory events.
     let cold = s.index_status(&t).await;
-    assert_eq!(cold.builds, 5, "{cold:?}");
+    assert_eq!(cold.builds, 6, "{cold:?}");
     assert!(
         cold.persisted_generation >= 1 && cold.persisted_bytes > 0,
         "{cold:?}"
@@ -2597,7 +2634,7 @@ async fn wave1_a_paused_task_keeps_its_memory_and_indexes_across_a_killed_core()
     // The indexes come from the persisted store, not from a rebuild.
     let warm = s.index_status(&t).await;
     assert_eq!(warm.builds, 0, "{warm:?}");
-    assert_eq!(warm.loads, 5, "{warm:?}");
+    assert_eq!(warm.loads, 6, "{warm:?}");
     assert!(
         warm.rebuild_reasons.is_empty(),
         "{:?}",
@@ -4254,4 +4291,741 @@ async fn qual_px_223_a_store_from_before_the_migration_keeps_every_item_as_it_wa
     let mut core = CoreProcess::spawn(data.path(), &env);
     check("after a rebuild from the log");
     core.kill();
+}
+
+// ------------------------------------------------------------ PX-224 tests
+
+/// Run git in `dir` as `who`; panics when it fails.
+fn git(dir: &std::path::Path, who: &str, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", &format!("user.name={who}")])
+        .args(["-c", &format!("user.email={who}@example.test")])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// Write `files` and commit them as `who`; returns the commit.
+fn commit_as(dir: &std::path::Path, who: &str, message: &str, files: &[(&str, &str)]) -> String {
+    for (p, c) in files {
+        let path = dir.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, c).unwrap();
+    }
+    git(dir, who, &["add", "-A"]);
+    git(dir, who, &["commit", "-q", "-m", message]);
+    git(dir, who, &["rev-parse", "HEAD"])
+}
+
+/// The object database of a repository put out of reach: HEAD still resolves,
+/// and any read of a commit fails. Restored on drop, so a history that is
+/// served while it is gone was not read from Git.
+struct HiddenObjects {
+    objects: std::path::PathBuf,
+    away: std::path::PathBuf,
+}
+
+impl HiddenObjects {
+    fn hide(repo: &std::path::Path) -> Self {
+        let objects = repo.join(".git").join("objects");
+        let away = repo.join(".git").join("objects-away");
+        std::fs::rename(&objects, &away).unwrap();
+        std::fs::create_dir(&objects).unwrap();
+        let log = Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["log", "-1"])
+            .output()
+            .unwrap();
+        assert!(!log.status.success(), "git cannot read a commit now");
+        Self { objects, away }
+    }
+}
+
+impl Drop for HiddenObjects {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.objects);
+        let _ = std::fs::rename(&self.away, &self.objects);
+    }
+}
+
+impl Seat {
+    /// `search.graph` with every relation of one path.
+    async fn graph_of(&mut self, t: &Id, path: &str) -> serde_json::Value {
+        let v = self
+            .tool_json(
+                t,
+                "search.graph",
+                json!({"path": path, "relation": "all", "depth": 2}),
+            )
+            .await;
+        v["graph"].clone()
+    }
+}
+
+/// The relations that come from the history, without the revision they were
+/// asked at.
+fn history_answer(g: &serde_json::Value) -> serde_json::Value {
+    json!([g["owners"], g["cochange"], g["commits"], g["history"]])
+}
+
+/// PX-224: a commit made while the Core runs, by somebody else and with no
+/// write of the Core's own, is in the next answer: its author owns, its files
+/// change together, the lines it committed are no longer changed lines.
+#[tokio::test]
+async fn px_224_a_commit_made_while_the_core_runs_is_in_the_next_answer() {
+    let (repo, root) = repo(&[("src/a.rs", "pub fn a() {}\n"), ("src/b.rs", "\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "history").await;
+    let first = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(first["owners"], json!([["t", 1]]), "{first}");
+    let sha = commit_as(
+        repo.path(),
+        "bea",
+        "both",
+        &[
+            ("src/a.rs", "pub fn a() { }\n"),
+            ("src/b.rs", "pub fn b() {}\n"),
+        ],
+    );
+    let now = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(now["commits"][0]["sha"], json!(sha), "{now}");
+    assert_eq!(now["owners"], json!([["bea", 1], ["t", 1]]), "{now}");
+    assert_eq!(now["cochange"][0], json!(["src/b.rs", 2]), "{now}");
+    assert_eq!(now["history"]["head"], json!(sha), "{now}");
+    assert_eq!(now["history"]["state"], "read", "{now}");
+    assert_eq!(now["history"]["commits_read"], 2, "{now}");
+    assert_eq!(now["history"]["complete"], true, "{now}");
+    assert_eq!(now["changed_lines"], json!([]), "{now}");
+    // The same for a commit that takes the Core's own uncommitted edit.
+    let hash = {
+        let v = s
+            .tool_json(&t, "fs.read", json!({"path": "src/a.rs"}))
+            .await;
+        v["content_hash"].as_str().unwrap_or_default().to_owned()
+    };
+    let r = s
+        .invoke(
+            &t,
+            "change.apply",
+            json!({"path": "src/a.rs", "op": "replace", "content": "pub fn a() { b(); }\n", "expected_content_hash": hash}),
+        )
+        .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+    assert_eq!(
+        s.graph_of(&t, "src/a.rs").await["changed_lines"],
+        json!([[1, 1]])
+    );
+    assert_eq!(s.impact(&t, &[], 1).await.changed, ["src/a.rs"]);
+    let sha = commit_as(repo.path(), "cy", "the edit", &[]);
+    // The impact of "what changed" is asked over the protocol first: it sees
+    // the commit without a search before it.
+    assert_eq!(s.impact(&t, &[], 1).await.changed, Vec::<String>::new());
+    let now = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(now["commits"][0]["sha"], json!(sha), "{now}");
+    assert_eq!(now["changed_lines"], json!([]), "{now}");
+}
+
+/// PX-224: the history is in the store. A restarted Core whose HEAD did not
+/// move answers with it while Git cannot read one commit, also when the last
+/// commit was made while the first Core ran; a damaged history blob is
+/// detected, named and read again.
+#[tokio::test]
+async fn px_224_a_restart_serves_the_history_from_the_store_without_reading_git() {
+    let (repo, root) = repo(&[("src/a.rs", "pub fn a() {}\n"), ("src/b.rs", "\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let session = s.session.clone();
+    let t = s.task(&root, "history").await;
+    let _ = s.graph_of(&t, "src/a.rs").await;
+    let cold = s.index_status(&t).await;
+    assert_eq!(component(&cold, "history").state, "built", "{cold:?}");
+    commit_as(
+        repo.path(),
+        "bea",
+        "both",
+        &[("src/a.rs", "pub fn a() { }\n"), ("src/b.rs", "// b\n")],
+    );
+    let want = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(want["owners"], json!([["bea", 1], ["t", 1]]), "{want}");
+    drop(s);
+    core.kill();
+
+    let hidden = HiddenObjects::hide(repo.path());
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session.clone()).await;
+    let t = s.task(&root, "after the restart").await;
+    let got = s.graph_of(&t, "src/a.rs").await;
+    let warm = s.index_status(&t).await;
+    assert_eq!(component(&warm, "history").state, "loaded", "{warm:?}");
+    assert_eq!(warm.builds, 0, "{warm:?}");
+    assert_eq!(history_answer(&got), history_answer(&want));
+    drop(s);
+    core.kill();
+    drop(hidden);
+
+    // One byte of the author's name in the blob: it still parses.
+    let blob = std::fs::read_dir(index_store_dir(data.path()))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("history."))
+        })
+        .expect("a history blob");
+    let text = std::fs::read_to_string(&blob).unwrap();
+    assert!(text.contains("\"author\":\"bea\""), "{text}");
+    std::fs::write(
+        &blob,
+        text.replace("\"author\":\"bea\"", "\"author\":\"bob\""),
+    )
+    .unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session).await;
+    let t = s.task(&root, "after the damage").await;
+    let got = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(history_answer(&got), history_answer(&want));
+    let st = s.index_status(&t).await;
+    assert_eq!(component(&st, "history").state, "rebuilt", "{st:?}");
+    assert!(
+        st.rebuild_reasons
+            .iter()
+            .any(|r| r.starts_with("history: checksum mismatch")),
+        "{st:?}"
+    );
+}
+
+/// PX-224: a workspace that is a subdirectory of its repository gets paths
+/// from its own root, and nothing about the rest of the repository; a name
+/// Git would quote is the name the index uses.
+#[tokio::test]
+async fn px_224_a_workspace_below_the_top_of_its_repository_gets_its_own_paths() {
+    let (repo, _) = repo(&[("top.rs", "pub fn top() {}\n")]);
+    commit_as(
+        repo.path(),
+        "ann",
+        "all three",
+        &[
+            ("top.rs", "pub fn top() { }\n"),
+            ("apps/one/src/a.rs", "pub fn a() {}\n"),
+            ("apps/one/src/b é.rs", "pub fn b() {}\n"),
+        ],
+    );
+    commit_as(
+        repo.path(),
+        "zed",
+        "elsewhere",
+        &[("top.rs", "pub fn top() {  }\n")],
+    );
+    let root = repo
+        .path()
+        .join("apps")
+        .join("one")
+        .to_string_lossy()
+        .into_owned();
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "history").await;
+    std::fs::write(
+        repo.path().join("apps/one/src/a.rs"),
+        "pub fn a() { }\n// more\n",
+    )
+    .unwrap();
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["owners"], json!([["ann", 1]]), "{g}");
+    assert_eq!(g["cochange"], json!([["src/b é.rs", 1]]), "{g}");
+    assert_eq!(
+        g["commits"][0]["files"],
+        json!(["src/a.rs", "src/b é.rs"]),
+        "{g}"
+    );
+    assert_eq!(g["changed_lines"], json!([[1, 2]]), "{g}");
+    assert_eq!(g["history"]["state"], "read", "{g}");
+    assert_eq!(g["history"]["commits_read"], 1, "{g}");
+    // The file above the root is not this workspace's, under any name.
+    let top = s.graph_of(&t, "top.rs").await;
+    assert_eq!(top["owners"], json!([]), "{top}");
+}
+
+/// PX-224: a shallow repository that gets older commits has another history at
+/// the same HEAD and is still shallow. The next answer has them, and so has
+/// the first one after a restart; when nothing was fetched the stored history
+/// stands.
+#[tokio::test]
+async fn px_224_older_commits_fetched_into_a_shallow_repository_are_in_the_next_answer() {
+    let (origin, _) = repo(&[("src/a.rs", "// 0\n")]);
+    for i in 1..=5 {
+        let text = format!("// {i}\n");
+        commit_as(
+            origin.path(),
+            &format!("w{i}"),
+            "more",
+            &[("src/a.rs", &text)],
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let from = origin.path().to_string_lossy().into_owned();
+    // A path is copied whole unless it is told not to be.
+    git(
+        dir.path(),
+        "t",
+        &["clone", "-q", "--no-local", "--depth", "2", &from, "clone"],
+    );
+    let clone = dir.path().join("clone");
+    let root = clone.to_string_lossy().into_owned();
+    let head = git(&clone, "t", &["rev-parse", "HEAD"]);
+    let deepen = || {
+        git(&clone, "t", &["fetch", "-q", "--deepen=1"]);
+        assert_eq!(git(&clone, "t", &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            git(&clone, "t", &["rev-parse", "--is-shallow-repository"]),
+            "true"
+        );
+    };
+    let data = tempfile::tempdir().unwrap();
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let session = s.session.clone();
+    let t = s.task(&root, "history").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 2, "{g}");
+    assert_eq!(g["history"]["complete"], false, "{g}");
+    deepen();
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["head"], json!(head), "{g}");
+    assert_eq!(g["history"]["commits_read"], 3, "{g}");
+    assert_eq!(g["owners"].as_array().unwrap().len(), 3, "{g}");
+    assert_eq!(g["history"]["complete"], false, "{g}");
+    drop(s);
+    core.kill();
+
+    // Nothing fetched: the stored one stands.
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session.clone()).await;
+    let t = s.task(&root, "same").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 3, "{g}");
+    let st = s.index_status(&t).await;
+    assert_eq!(component(&st, "history").state, "loaded", "{st:?}");
+    drop(s);
+    core.kill();
+
+    // Fetched while no Core ran.
+    deepen();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session).await;
+    let t = s.task(&root, "deeper").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 4, "{g}");
+    let st = s.index_status(&t).await;
+    assert_eq!(component(&st, "history").state, "refreshed", "{st:?}");
+}
+
+/// PX-224: a Git read that fails says so and is never stored as a history
+/// with nothing in it; a workspace without a repository says that instead.
+#[tokio::test]
+async fn px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history() {
+    let (repo, root) = repo(&[("src/a.rs", "pub fn a() {}\n")]);
+    let data = tempfile::tempdir().unwrap();
+    // A snapshot under every write, so the write below makes one.
+    let core = CoreProcess::spawn(
+        data.path(),
+        &[("MODBIT_INDEX_CHECKPOINT_EVERY_REFRESHES", "1")],
+    );
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "history").await;
+    let before = s.graph_of(&t, "src/a.rs").await;
+    let stored = || {
+        let dir = index_store_dir(data.path());
+        let mut blobs: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("history."))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap())
+            .collect();
+        assert_eq!(blobs.len(), 1, "{blobs:?}");
+        blobs.pop().unwrap()
+    };
+    let old = before["history"]["head"].as_str().unwrap().to_owned();
+    assert!(stored().contains(&old));
+    let sha = commit_as(repo.path(), "bea", "more", &[("src/a.rs", "// new\n")]);
+    {
+        let _hidden = HiddenObjects::hide(repo.path());
+        let failed = s.graph_of(&t, "src/a.rs").await;
+        assert_eq!(failed["history"]["state"], "failed", "{failed}");
+        assert!(
+            !failed["history"]["reason"]
+                .as_str()
+                .unwrap_or_default()
+                .is_empty(),
+            "{failed}"
+        );
+        assert_eq!(failed["owners"], json!([]), "{failed}");
+        let st = s.index_status(&t).await;
+        assert_eq!(component(&st, "history").state, "unavailable", "{st:?}");
+        // A write snapshots the indexes; what it keeps is the last history
+        // that was really read.
+        let generation = st.persisted_generation;
+        s.tool_json(
+            &t,
+            "change.apply",
+            json!({"path": "n.txt", "op": "create", "content": "n\n"}),
+        )
+        .await;
+        let st = s.index_status(&t).await;
+        assert!(
+            st.persisted_generation > generation,
+            "the write made no snapshot: {st:?}"
+        );
+        assert!(stored().contains(&old), "{}", stored());
+    }
+    let after = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(after["history"]["state"], "read", "{after}");
+    assert_eq!(after["commits"][0]["sha"], json!(sha), "{after}");
+    assert!(stored().contains(&sha));
+
+    // No repository at all is another answer than a failed read.
+    let plain = tempfile::tempdir().unwrap();
+    std::fs::write(plain.path().join("a.txt"), "a\n").unwrap();
+    let t = s.task(&plain.path().to_string_lossy(), "plain").await;
+    let g = s.graph_of(&t, "a.txt").await;
+    assert_eq!(g["history"]["state"], "no_repository", "{g}");
+    // Git calls a repository without an object database "not a git
+    // repository"; that is a failed read too.
+    let broken = tempfile::tempdir().unwrap();
+    git(broken.path(), "t", &["init", "-q", "-b", "main"]);
+    commit_as(broken.path(), "t", "one", &[("a.txt", "a\n")]);
+    std::fs::rename(
+        broken.path().join(".git/objects"),
+        broken.path().join(".git/objects-away"),
+    )
+    .unwrap();
+    let t = s.task(&broken.path().to_string_lossy(), "broken").await;
+    let g = s.graph_of(&t, "a.txt").await;
+    assert_eq!(g["history"]["state"], "failed", "{g}");
+    // Nor is a repository without a commit.
+    let unborn = tempfile::tempdir().unwrap();
+    std::fs::write(unborn.path().join("a.txt"), "a\n").unwrap();
+    git(unborn.path(), "t", &["init", "-q", "-b", "main"]);
+    let t = s.task(&unborn.path().to_string_lossy(), "unborn").await;
+    let g = s.graph_of(&t, "a.txt").await;
+    assert_eq!(g["history"]["state"], "no_commits", "{g}");
+}
+
+/// sha256 of a file as it is now.
+fn digest_of(root: &std::path::Path, path: &str) -> String {
+    use sha2::Digest as _;
+    hex::encode(sha2::Sha256::digest(
+        std::fs::read(root.join(path)).unwrap(),
+    ))
+}
+
+/// PX-224: an owner and a co-changed file are each a claim that names the
+/// path, what it rests on (the files' digests as they are now and the newest
+/// commit that supports it) and the window it was counted in.
+#[tokio::test]
+async fn px_224_owners_and_cochange_name_their_digest_commit_and_window() {
+    let (repo, root) = self::repo(&[("README.md", "r\n")]);
+    let first = commit_as(
+        repo.path(),
+        "ann",
+        "one",
+        &[
+            ("src/a.rs", "// 1\n"),
+            ("src/b.rs", "// 1\n"),
+            ("src/gone.rs", "// 1\n"),
+        ],
+    );
+    let second = commit_as(
+        repo.path(),
+        "ann",
+        "two",
+        &[("src/a.rs", "// 2\n"), ("src/b.rs", "// 2\n")],
+    );
+    std::fs::remove_file(repo.path().join("src/gone.rs")).unwrap();
+    let head = commit_as(repo.path(), "bea", "three", &[("src/a.rs", "// 3\n")]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "facts").await;
+    let ask = json!({"path": "src/a.rs", "relation": "all"});
+    let v = s.tool_json(&t, "search.graph", ask.clone()).await;
+    let facts = v["facts"].as_array().expect("facts").clone();
+    let find = |kind: &str, value: &str| {
+        facts
+            .iter()
+            .find(|f| f["kind"] == kind && f["value"] == value)
+            .unwrap_or_else(|| panic!("no {kind} {value}: {v}"))
+            .clone()
+    };
+    let window = |commit: &str, commits: u32| {
+        json!({"head": head, "commit": commit, "commits": commits, "of": 3,
+               "window": 200, "commits_read": 4, "complete": true})
+    };
+    let a = json!({"path": "src/a.rs", "content_hash": digest_of(repo.path(), "src/a.rs")});
+    let b = json!({"path": "src/b.rs", "content_hash": digest_of(repo.path(), "src/b.rs")});
+    let ann = find("history_owner", "ann");
+    assert_eq!(ann["path"], "src/a.rs");
+    assert_eq!(ann["sources"], json!([a]));
+    assert_eq!(ann["basis"], window(&second, 2));
+    assert_eq!(find("history_owner", "bea")["basis"], window(&head, 1));
+    let with_b = find("cochange", "src/b.rs");
+    assert_eq!(with_b["sources"], json!([a, b]));
+    assert_eq!(with_b["basis"], window(&second, 2));
+    // A file that is gone has no digest; the commit still says where it is from.
+    let with_gone = find("cochange", "src/gone.rs");
+    assert_eq!(with_gone["sources"], json!([a]));
+    assert_eq!(with_gone["names"], json!(["src/gone.rs"]));
+    assert_eq!(with_gone["basis"]["commit"], json!(head), "deleted in it");
+    let _ = first;
+    // The old arrays say the same, and each entry has its fact.
+    assert_eq!(v["graph"]["owners"], json!([["ann", 2], ["bea", 1]]));
+    assert_eq!(
+        facts.len(),
+        v["graph"]["owners"].as_array().unwrap().len()
+            + v["graph"]["cochange"].as_array().unwrap().len()
+    );
+    // An edit the Core did not make: the fact carries the digest of now.
+    std::fs::write(repo.path().join("src/a.rs"), "// 4\n").unwrap();
+    let v = s.tool_json(&t, "search.graph", ask).await;
+    for f in v["facts"].as_array().unwrap() {
+        assert_eq!(
+            f["sources"][0]["content_hash"],
+            json!(digest_of(repo.path(), "src/a.rs")),
+            "{f}"
+        );
+    }
+    // No history, no fact, and the reason is stated.
+    let plain = tempfile::tempdir().unwrap();
+    std::fs::write(plain.path().join("a.txt"), "a\n").unwrap();
+    let t = s.task(&plain.path().to_string_lossy(), "plain").await;
+    let v = s
+        .tool_json(
+            &t,
+            "search.graph",
+            json!({"path": "a.txt", "relation": "owners"}),
+        )
+        .await;
+    assert_eq!(v["facts"], json!([]), "{v}");
+    assert_eq!(v["graph"]["history"]["state"], "no_repository");
+}
+
+/// PX-224 on REQ-EV-0060's map: the claim that a module is exercised by a test
+/// goes stale when the test changes, not only when the module does.
+#[tokio::test]
+async fn px_224_a_tests_claim_of_the_knowledge_map_is_stale_once_its_test_changed() {
+    let (_repo, root) = self::repo(&[
+        ("src/a.ts", "export function a() { return 1; }\n"),
+        ("tests/a.test.ts", "import { a } from \"../src/a\";\na();\n"),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "map").await;
+    let status = |v: &serde_json::Value, kind: &str| {
+        v["claims"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["claim"]["module"] == "src" && c["claim"]["kind"] == kind)
+            .unwrap_or_else(|| panic!("no {kind} claim: {v}"))["status"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let v = s.tool_json(&t, "knowledge.map", json!({})).await;
+    assert_eq!(status(&v, "tests"), "fresh", "{v}");
+    assert_eq!(status(&v, "dependents"), "fresh", "{v}");
+    let hash = digest_of(std::path::Path::new(&root), "tests/a.test.ts");
+    s.tool_json(&t, "fs.read", json!({"path": "tests/a.test.ts"}))
+        .await;
+    s.tool_json(
+        &t,
+        "change.apply",
+        json!({"path": "tests/a.test.ts", "op": "replace", "content": "// nothing left\n", "expected_content_hash": hash}),
+    )
+    .await;
+    let v = s.tool_json(&t, "knowledge.map", json!({})).await;
+    assert_eq!(status(&v, "tests"), "stale", "{v}");
+    assert_eq!(status(&v, "dependents"), "stale", "{v}");
+    assert_eq!(status(&v, "contents"), "fresh", "{v}");
+}
+
+/// PX-224: the searches of one turn run side by side over one set of indexes.
+/// The second waits for the first; it is not refused for coming second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn px_224_searches_side_by_side_wait_for_the_indexes_and_are_not_refused() {
+    let (_repo, root) = self::repo(&[
+        ("src/a.ts", "export function a() { return 1; }\n"),
+        ("src/b.ts", "import { a } from \"./a\";\na();\n"),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut seats = Vec::new();
+    for i in 0..6 {
+        let mut s = Seat::open(&core).await;
+        let t = s.task(&root, &format!("side {i}")).await;
+        s.graph_of(&t, "src/a.ts").await;
+        seats.push((s, t));
+    }
+    let mut running = tokio::task::JoinSet::new();
+    for (mut s, t) in seats {
+        running.spawn(async move {
+            for _ in 0..15 {
+                let g = s.graph_of(&t, "src/a.ts").await;
+                assert_eq!(g["importers"], json!([["src/b.ts", 1]]), "{g}");
+            }
+        });
+    }
+    while let Some(done) = running.join_next().await {
+        done.unwrap();
+    }
+}
+
+/// PX-224: who a CODEOWNERS file assigns a path to, as the file is now. It is
+/// bound to the file's digest and kept apart from who changed the path; an
+/// edit to it changes nothing else in the answer.
+#[tokio::test]
+async fn px_224_codeowners_answers_from_the_file_as_it_is_and_touches_no_other_fact() {
+    let (repo, root) = self::repo(&[("src/a.ts", "export const a = 1;\n")]);
+    commit_as(
+        repo.path(),
+        "ann",
+        "owners",
+        &[
+            ("src/b.ts", "import { a } from \"./a\";\n"),
+            (
+                ".github/CODEOWNERS",
+                "* @org/all\n/src/ @org/src bea@example.com\n!/src/b.ts @x\n",
+            ),
+            ("CODEOWNERS", "* @org/second-place\n"),
+        ],
+    );
+    let data = tempfile::tempdir().unwrap();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let t = s.task(&root, "owners").await;
+    let ask = json!({"path": "src/a.ts", "relation": "all"});
+    // The assigned owners, and the rest of the answer without them.
+    let split = |mut v: serde_json::Value| {
+        let note = v["code_owners"].take();
+        let mut facts = v["facts"].take().as_array().unwrap().clone();
+        let assigned: Vec<_> = facts
+            .iter()
+            .filter(|f| f["kind"] == "code_owner")
+            .cloned()
+            .collect();
+        facts.retain(|f| f["kind"] != "code_owner");
+        (note, assigned, json!([v["graph"], facts]))
+    };
+    let values = |a: &[serde_json::Value]| -> Vec<String> {
+        a.iter()
+            .map(|f| f["value"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let (note, assigned, rest) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["state"], "read", "{note}");
+    assert_eq!(note["path"], ".github/CODEOWNERS");
+    let digest = digest_of(repo.path(), ".github/CODEOWNERS");
+    assert_eq!(note["content_hash"], json!(digest));
+    assert_eq!(note["unsupported"][0]["line"], 3, "{note}");
+    assert_eq!(values(&assigned), ["@org/src", "bea@example.com"]);
+    for f in &assigned {
+        assert_eq!(
+            f["sources"],
+            json!([{"path": ".github/CODEOWNERS", "content_hash": digest}])
+        );
+        assert_eq!(f["path"], "src/a.ts");
+        // Line 3 was not understood and comes later: it might decide.
+        assert_eq!(
+            f["rule"],
+            json!({"line": 2, "pattern": "/src/", "uncertain": true})
+        );
+        assert!(f["basis"].is_null(), "no commit stands behind it: {f}");
+    }
+    assert!(
+        rest[1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["kind"] == "history_owner")
+    );
+
+    // An edit the Core did not make is in the next answer, and only there.
+    std::fs::write(
+        repo.path().join(".github/CODEOWNERS"),
+        "* @org/all\n/src/b.ts @org/src\n",
+    )
+    .unwrap();
+    let (note, assigned, after) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(values(&assigned), ["@org/all"]);
+    assert_eq!(assigned[0]["rule"]["uncertain"], false);
+    assert_eq!(
+        note["content_hash"],
+        json!(digest_of(repo.path(), ".github/CODEOWNERS"))
+    );
+    assert_eq!(after, rest, "an owners' file changes ownership alone");
+
+    // One that cannot be used is said to be so; the next place is not asked.
+    std::fs::write(
+        repo.path().join(".github/CODEOWNERS"),
+        [0xff, 0xfe, b'*', b'\n'],
+    )
+    .unwrap();
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["state"], "unreadable", "{note}");
+    assert_eq!(note["path"], ".github/CODEOWNERS");
+    assert!(assigned.is_empty());
+
+    // The first place gone, the second one speaks; a restarted Core agrees.
+    std::fs::remove_file(repo.path().join(".github/CODEOWNERS")).unwrap();
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["path"], "CODEOWNERS");
+    assert_eq!(values(&assigned), ["@org/second-place"]);
+    let session = s.session.clone();
+    drop(s);
+    drop(core);
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session).await;
+    let (note, assigned, _) = split(s.tool_json(&t, "search.graph", ask.clone()).await);
+    assert_eq!(note["path"], "CODEOWNERS");
+    assert_eq!(values(&assigned), ["@org/second-place"]);
+
+    // None left: said so, and no history owner is put in its place.
+    std::fs::remove_file(repo.path().join("CODEOWNERS")).unwrap();
+    let (note, assigned, after) = split(s.tool_json(&t, "search.graph", ask).await);
+    assert_eq!(note["state"], "absent");
+    assert!(assigned.is_empty());
+    assert!(!after[0]["owners"].as_array().unwrap().is_empty());
+
+    // Below the top of its repository a workspace does not hold the file that
+    // applies to it, and one it happens to hold is not that file.
+    commit_as(
+        repo.path(),
+        "ann",
+        "sub",
+        &[("pkg/CODEOWNERS", "* @org/nested\n"), ("pkg/x.txt", "x\n")],
+    );
+    let t = s
+        .task(&repo.path().join("pkg").to_string_lossy(), "below")
+        .await;
+    let v = s
+        .tool_json(
+            &t,
+            "search.graph",
+            json!({"path": "x.txt", "relation": "owners"}),
+        )
+        .await;
+    let (note, assigned, _) = split(v);
+    assert_eq!(note["state"], "outside_workspace", "{note}");
+    assert!(assigned.is_empty());
 }

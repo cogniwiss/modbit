@@ -12,7 +12,11 @@ test("REQ-PX-202 (owner's review): the bar shows Changes and Terminal, and the p
   assert.deepEqual(shownToggles(all(["evidence", "activity"], ["files"]), 99), ["changes", "terminal", "files", "evidence", "activity"]);
   assert.equal(wantedToggles(all()), 2);
   assert.equal(wantedToggles(all(["evidence"])), 3);
-  // A task with no terminal has no Terminal toggle at all.
+  // A task with no terminal has no Terminal toggle in the bar (the Panes menu has it, PX-048); one whose pane is open does.
+  const none = (open: AppKind[]) => all(open).map((p) => (p.kind === "terminal" ? { ...p, empty: true } : p));
+  assert.deepEqual(shownToggles(none([]), 99), ["changes"]);
+  assert.equal(wantedToggles(none([])), 1);
+  assert.deepEqual(shownToggles(none(["terminal"]), 99), ["changes", "terminal"]);
   assert.deepEqual(shownToggles(all().filter((p) => p.kind !== "terminal"), 99), ["changes"]);
   // The retained mutation's premise: every pane in the bar would be eight.
   assert.notEqual(shownToggles(all(), 99).length, 8);

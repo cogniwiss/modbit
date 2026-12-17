@@ -1,0 +1,9 @@
+KILLED   PX-109: citation validation is skipped
+    px_109_every_way_a_summarizer_can_fail_falls_back_to_the_extractive_epoch
+      panicked at services/modbit-core/tests/context_rules_pack.rs:2150:13: assertion `left == right` failed: SUMMARY_FABRICATED_CITATION: {"branch_generation":0,"compaction_id":"01a28199-459f-7bf3-887f-c360452b74f7","epoch":1,"event_type":"ContextEpochOpened","fall
+KILLED   PX-109: a worker result is not checked against the branch
+    px_109_a_fork_during_a_summary_never_gets_it_and_the_source_completes
+      panicked at services/modbit-core/tests/context_rules_pack.rs:2449:13: assertion `left == right` failed: ASYNC: a summary of the history before the fork was installed
+KILLED   PX-109: the bounded summary is not checked against the log
+    px_109_a_fork_during_a_summary_never_gets_it_and_the_source_completes
+      panicked at services/modbit-core/tests/context_rules_pack.rs:2449:13: assertion `left == right` failed: SYNC_FALLBACK: a summary of the history before the fork was installed

@@ -235,6 +235,22 @@ pub struct CommitInfo {
     pub files: Vec<String>,
 }
 
+/// Where a directory stands in its repository ([`Repo::position`]).
+#[derive(Debug, Clone)]
+pub struct Position {
+    /// The repository.
+    pub repo: Repo,
+    /// The directory below the repository's top, with a trailing `/`; empty
+    /// for the top itself.
+    pub prefix: String,
+    /// The commit HEAD names; `None` before the first commit.
+    pub head: Option<String>,
+    /// The repository holds only part of its history: the sha256 of its
+    /// `shallow` file, which lists the commits the history is cut at. Fetching
+    /// older commits changes it and leaves HEAD alone. `None` for a whole one.
+    pub shallow: Option<String>,
+}
+
 /// A typed diff.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diff {
@@ -887,42 +903,113 @@ impl Repo {
     /// Recent commits (newest first) with the paths each touched, for the
     /// evidence graph's change history and co-change edges (M3.6).
     pub fn log_recent(&self, max: usize) -> Result<Vec<CommitInfo>> {
-        let text = run(
-            &self.dir,
-            &[
-                "log",
-                "--no-ext-diff",
-                "--no-textconv",
-                &format!("--max-count={}", max.max(1)),
-                "--name-only",
-                "--format=%x1e%H%x1f%an%x1f%aI%x1f%s",
-            ],
-        )?;
+        self.log_recent_under("", max)
+    }
+
+    /// [`Repo::log_recent`] for one directory of the repository: `prefix` is
+    /// what [`Repo::position`] gives for it (`""` for the top, else with a
+    /// trailing `/`). Only commits that touched something under it count
+    /// towards `max`, and the paths are relative to it.
+    ///
+    /// Names are read as the bytes they are (`-z`): Git quotes a non-ASCII
+    /// name otherwise, and the quoted spelling is no file's name. An empty
+    /// field marks each commit's start; a message cannot hold a NUL, so no
+    /// subject can pass for a commit.
+    pub fn log_recent_under(&self, prefix: &str, max: usize) -> Result<Vec<CommitInfo>> {
+        let count = format!("--max-count={}", max.max(1));
+        let mut args = vec![
+            "log",
+            "--no-ext-diff",
+            "--no-textconv",
+            count.as_str(),
+            "--name-only",
+            "-z",
+            "--format=%x00%H%x00%an%x00%aI%x00%s",
+        ];
+        if !prefix.is_empty() {
+            // Every pathspec is literal here, whatever the directory is called.
+            args.extend(["--", prefix]);
+        }
+        let text = run(&self.dir, &args)?;
+        let mut tokens = text.split('\0').peekable();
         let mut out = Vec::new();
-        for rec in text.split('\u{1e}').filter(|r| !r.trim().is_empty()) {
-            let mut lines = rec.lines();
-            let Some(head) = lines.next() else { continue };
-            let mut f = head.split('\u{1f}');
-            let sha = f.next().unwrap_or_default().trim().to_owned();
-            let author = f.next().unwrap_or_default().to_owned();
-            let date = f.next().unwrap_or_default().to_owned();
-            let subject = f.next().unwrap_or_default().to_owned();
-            let files: Vec<String> = lines
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(|l| l.replace('\\', "/"))
-                .collect();
-            if !sha.is_empty() {
-                out.push(CommitInfo {
-                    sha,
-                    author,
-                    date,
-                    subject,
-                    files,
-                });
+        while let Some(mark) = tokens.next() {
+            if !mark.is_empty() {
+                return Err(Error::Parse(format!("log record `{mark}`")));
             }
+            let Some(sha) = tokens.next().filter(|t| !t.is_empty()) else {
+                break;
+            };
+            let mut field = || tokens.next().unwrap_or_default().to_owned();
+            let (author, date, subject) = (field(), field(), field());
+            let mut files = Vec::new();
+            while let Some(name) = tokens.next_if(|t| !t.is_empty()) {
+                // The list is set off from the message by one newline.
+                let name = if files.is_empty() {
+                    name.strip_prefix('\n').unwrap_or(name)
+                } else {
+                    name
+                };
+                let name = name.strip_prefix(prefix).unwrap_or(name);
+                files.push(name.replace('\\', "/"));
+            }
+            out.push(CommitInfo {
+                sha: sha.to_owned(),
+                author,
+                date,
+                subject,
+                files,
+            });
         }
         Ok(out)
+    }
+
+    /// Where `dir` stands: its repository, its place in it and the commit HEAD
+    /// names, from one Git process. [`Error::NotARepository`] only when Git
+    /// finds none; any other failure is itself.
+    pub fn position(dir: &Path) -> Result<Position> {
+        let out = run(
+            dir,
+            &[
+                "rev-parse",
+                "--show-toplevel",
+                "--is-shallow-repository",
+                "--git-path",
+                "shallow",
+                "--show-prefix",
+                "--revs-only",
+                "HEAD",
+            ],
+        )
+        .map_err(|e| match e {
+            Error::Git { ref stderr, .. } if stderr.contains("not a git repository") => {
+                Error::NotARepository(dir.display().to_string())
+            }
+            e => e,
+        })?;
+        let mut lines = out.lines();
+        let (Some(top), Some(shallow), Some(cut_at), Some(prefix)) =
+            (lines.next(), lines.next(), lines.next(), lines.next())
+        else {
+            return Err(Error::Parse(format!("position `{}`", out.trim())));
+        };
+        let shallow = if shallow == "true" {
+            use sha2::Digest as _;
+            // Git names the file from the directory it ran in.
+            let bytes = std::fs::read(dir.join(cut_at))
+                .map_err(|e| Error::Parse(format!("the shallow file `{cut_at}`: {e}")))?;
+            Some(hex::encode(sha2::Sha256::digest(bytes)))
+        } else {
+            None
+        };
+        Ok(Position {
+            repo: Self {
+                dir: PathBuf::from(top),
+            },
+            shallow,
+            prefix: prefix.to_owned(),
+            head: lines.next().map(str::to_owned),
+        })
     }
 
     /// Merge base.

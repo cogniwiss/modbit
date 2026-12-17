@@ -15,9 +15,11 @@ process.env.MODBIT_EXECD_ORPHAN_GRACE_SECS ??= "5";
 // every spec (the Core then refuses the request and calls no model); px-210-suggestion.spec.ts turns it back on.
 process.env.MODBIT_NEXT_PROMPT_SUGGESTIONS ??= "off";
 
-// PX-048: the typed apps panel (Changes, Terminal with its input lease and replay, per-task panel state, the Browser app) runs on
+// PX-048: the typed apps panel (Changes, Terminal with a live build, its older output, the person's own terminal and a renderer crash, per-task panel state, the Browser app) runs on
 // the packaged build too, against the execd and Core the package carries.
-export const PACKAGED_SUBSET = ["conversation", "approvals", "supervision", "perf-budgets", "apps-panel", "changes-app", "apps-panel-state", "apps-browser", "context"];
+// PX-063: projects run on the package too. Comparing the desktop with modbit-cli is projects-cli.spec.ts, outside the subset: a package carries no CLI.
+// PX-073: the browser host's boundary (hardening, the deny list and what surrounds it, device emulation) is proven on the packaged build too.
+export const PACKAGED_SUBSET = ["conversation", "approvals", "supervision", "perf-budgets", "apps-panel", "terminal-history", "terminal-renderer-restart", "changes-app", "apps-panel-state", "apps-browser", "context", "browser-hardening", "browser-boundary", "browser-emulation", "projects"];
 
 export default defineConfig({
   testDir: ".",

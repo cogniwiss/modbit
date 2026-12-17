@@ -209,7 +209,7 @@ test("PX-200: the plan card follows the Core's work graph, the composer is one l
     const more = (await bar.getByTestId("task-details-toggle").boundingBox())!;
     expect(more.x, "More comes after the toggles and the Panes menu").toBeGreaterThanOrEqual(panesMenu.x + panesMenu.width - 1);
     await bar.getByTestId("panes-menu").click();
-    expect(await page.getByRole("menu", { name: "Panes" }).getByRole("menuitemcheckbox").evaluateAll((els) => els.map((e) => `${e.textContent}:${e.getAttribute("aria-checked")}`))).toEqual(["Changes:false", "Browser:false", "Files:false", "Evidence:false", "Activity:false", "Background tasks:false", "Pull request:false"]);
+    expect(await page.getByRole("menu", { name: "Panes" }).getByRole("menuitemcheckbox").evaluateAll((els) => els.map((e) => `${e.textContent}:${e.getAttribute("aria-checked")}`))).toEqual(["Changes:false", "Terminal:false", "Browser:false", "Files:false", "Evidence:false", "Activity:false", "Background tasks:false", "Pull request:false"]);
     await page.getByTestId("panes-menu-files").click();
     await expect(page.getByTestId("pane-files")).toBeVisible();
     // An open pane stands in the bar with its toggle, pressed. Where the title needs the room (the title has priority), Changes

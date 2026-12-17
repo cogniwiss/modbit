@@ -144,6 +144,15 @@ impl StatKey {
     }
 }
 
+/// What a leg that ended without an outcome spent (REQ-PX-133).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Spent {
+    /// Its priced attempts, in minor units.
+    pub priced_minor: u64,
+    /// Held for its attempts whose usage the provider never reported.
+    pub held_minor: u64,
+}
+
 /// One attributable observation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Sample {
@@ -160,6 +169,25 @@ pub struct Sample {
     pub wall_ms: u64,
     /// The digest of the baseline bundle this outcome was attributed from.
     pub attributed_to: String,
+    /// REQ-PX-133: the leg is over and counted as no outcome: neither a
+    /// success nor a failure, and `success` is not read. What it spent is
+    /// counted. `None` for an outcome, which is what every older sample is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undecided: Option<Spent>,
+}
+
+/// The legs of a key that ended without an outcome (REQ-PX-133): a cost and
+/// no observation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undecided {
+    /// How many.
+    pub samples: u32,
+    /// What is priced of them, summed, in minor units.
+    pub cost_minor: u64,
+    /// Held for their attempts of unknown usage, summed.
+    pub held_minor: u64,
+    /// Of them, the ones whose whole cost is not known.
+    pub unknown_cost_samples: u32,
 }
 
 /// What a key's observations add up to.
@@ -185,6 +213,11 @@ pub struct Aggregate {
     pub mean_wall_ms: u64,
     /// Below the sample threshold: a prior, not evidence.
     pub low_confidence: bool,
+    /// REQ-PX-133: the key's legs that ended without an outcome, counted in
+    /// none of the fields above. Absent when there are none, so a snapshot
+    /// without them is the one written before this field, digest included.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undecided: Option<Undecided>,
 }
 
 impl Aggregate {
@@ -344,10 +377,23 @@ fn digest_of(parts: &[&str]) -> String {
     hex::encode(h.finalize())
 }
 
+/// What a key's undecided legs add up to; `None` when there are none.
+fn undecided(legs: &[&&Sample]) -> Option<Undecided> {
+    let mut sum = Undecided::default();
+    for (leg, spent) in legs.iter().filter_map(|s| Some((s, s.undecided?))) {
+        sum.samples += 1;
+        sum.cost_minor += spent.priced_minor;
+        sum.held_minor += spent.held_minor;
+        sum.unknown_cost_samples += u32::from(leg.cost_minor.is_none());
+    }
+    (sum.samples > 0).then_some(sum)
+}
+
 /// Materialize a snapshot from attributable samples.
 ///
 /// Samples are deduplicated by `outcome_id`, so the same outcome arriving
 /// twice is counted once. Counts and intervals are derived from what is left.
+/// A sample nothing decided adds its cost to its key and nothing else.
 ///
 /// # Errors
 /// A sample is unattributed, a key is missing a required component, or a
@@ -371,7 +417,9 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
             seen.push(s);
         }
     }
-    let counted = u32::try_from(seen.len()).unwrap_or(u32::MAX);
+    // A leg nothing decided has a cost and is not an observation.
+    let counted =
+        u32::try_from(seen.iter().filter(|s| s.undecided.is_none()).count()).unwrap_or(u32::MAX);
     if let Some(claimed) = m.declared_samples
         && claimed != counted
     {
@@ -385,7 +433,9 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
     key_ids.dedup();
     let mut aggregates = Vec::new();
     for key_id in key_ids {
-        let group: Vec<&&Sample> = seen.iter().filter(|s| s.key.key_id() == key_id).collect();
+        let all: Vec<&&Sample> = seen.iter().filter(|s| s.key.key_id() == key_id).collect();
+        let (group, over): (Vec<&&Sample>, Vec<&&Sample>) =
+            all.iter().partition(|s| s.undecided.is_none());
         let n = u32::try_from(group.len()).unwrap_or(u32::MAX);
         let successes =
             u32::try_from(group.iter().filter(|s| s.success).count()).unwrap_or(u32::MAX);
@@ -397,7 +447,7 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
         };
         let wall: u64 = group.iter().map(|s| s.wall_ms).sum();
         aggregates.push(Aggregate {
-            key: group[0].key.clone(),
+            key: all[0].key.clone(),
             key_id,
             samples: n,
             successes,
@@ -407,6 +457,7 @@ pub fn materialize(m: &Materialization<'_>, samples: &[Sample]) -> Result<Snapsh
             unknown_cost_samples: n - u32::try_from(known.len()).unwrap_or(0),
             mean_wall_ms: if n == 0 { 0 } else { wall / u64::from(n) },
             low_confidence: n < MIN_CONFIDENT_SAMPLES,
+            undecided: undecided(&over),
         });
     }
     let mut source_digests: Vec<String> = seen.iter().map(|s| s.attributed_to.clone()).collect();
@@ -473,11 +524,18 @@ impl Snapshot {
         self.digest == derived.content_digest()
     }
 
+    /// The keys something was observed under. One that holds only the cost of
+    /// undecided legs is not among them: a reader that weighs evidence must
+    /// find none there, not an observation of nothing (REQ-PX-133).
+    pub fn observed(&self) -> impl Iterator<Item = &Aggregate> {
+        self.aggregates.iter().filter(|a| a.samples > 0)
+    }
+
     /// The observation for a key, when there is one.
     #[must_use]
     pub fn get(&self, key: &StatKey) -> Option<&Aggregate> {
         let id = key.key_id();
-        self.aggregates.iter().find(|a| a.key_id == id)
+        self.observed().find(|a| a.key_id == id)
     }
 
     /// Read a snapshot for a pinned version: the compiler joins the registry
@@ -591,6 +649,7 @@ pub fn samples_from_baseline(
             cost_minor: None,
             wall_ms: t.wall_ms,
             attributed_to: bundle.bundle_digest.clone(),
+            undecided: None,
         })
         .collect()
 }

@@ -3330,30 +3330,92 @@ fn excerpt(text: &str, lines: Option<(u32, u32)>) -> (String, Option<(u32, u32)>
     }
 }
 
-/// Recent commits of a root through the real git (empty outside a repository).
-pub(crate) fn recent_commits(root: &Path) -> Vec<modbit_retrieval::CommitRecord> {
-    modbit_git::Repo::open(root)
-        .and_then(|r| r.log_recent(200))
-        .map(|v| {
-            v.into_iter()
-                .map(|c| modbit_retrieval::CommitRecord {
-                    sha: c.sha,
-                    author: c.author,
-                    date: c.date,
-                    subject: c.subject,
-                    files: c.files,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// The history of a root as the real Git gives it now, or `None` when `have`
+/// already is it: HEAD, the place in the repository, the window and where a
+/// shallow repository is cut are what a history is keyed by, and one Git process tells them, so an unmoved HEAD
+/// costs no read of the log (PX-224). What could not be read says so; it is
+/// never an empty history.
+pub(crate) fn history_now(
+    root: &Path,
+    have: Option<&modbit_retrieval::HistoryKey>,
+) -> Option<modbit_retrieval::History> {
+    use modbit_retrieval::history::{History, HistoryKey, HistoryState, WINDOW};
+    let failed = |e: &modbit_git::Error| {
+        let why: String = e.to_string().chars().take(300).collect();
+        Some(History::missing(HistoryState::Failed, why))
+    };
+    let at = match modbit_git::Repo::position(root) {
+        Ok(p) => p,
+        Err(modbit_git::Error::NotARepository(_)) => {
+            // Git says the same of a repository it finds damaged.
+            let there = root.ancestors().any(|d| d.join(".git").exists());
+            return Some(if there {
+                History::missing(
+                    HistoryState::Failed,
+                    "there is a `.git` here and Git does not accept it as a repository",
+                )
+            } else {
+                History::missing(
+                    HistoryState::NoRepository,
+                    "the workspace is in no Git repository",
+                )
+            });
+        }
+        Err(e) => return failed(&e),
+    };
+    let Some(head) = at.head else {
+        return Some(History {
+            prefix: at.prefix,
+            ..History::missing(HistoryState::NoCommits, "the repository has no commit yet")
+        });
+    };
+    let key = HistoryKey {
+        head,
+        prefix: at.prefix,
+        window: WINDOW,
+        shallow: at.shallow,
+    };
+    if have == Some(&key) {
+        return None;
+    }
+    let commits = match at.repo.log_recent_under(&key.prefix, WINDOW as usize) {
+        Ok(v) => v
+            .into_iter()
+            .map(|c| modbit_retrieval::CommitRecord {
+                sha: c.sha,
+                author: c.author,
+                date: c.date,
+                subject: c.subject,
+                files: c.files,
+            })
+            .collect(),
+        Err(e) => return failed(&e),
+    };
+    Some(History {
+        state: HistoryState::Read,
+        head: key.head,
+        prefix: key.prefix,
+        window: key.window,
+        shallow: key.shallow,
+        commits,
+        reason: String::new(),
+    })
 }
 
-/// Changed line ranges of the worktree versus HEAD (empty outside a repository).
+/// Changed line ranges of the worktree versus HEAD, by paths of the root
+/// (empty outside a repository). A root below the repository's top is told
+/// only of its own files, by its own names.
 pub(crate) fn worktree_changed_lines(root: &Path) -> modbit_retrieval::graph::ChangedLines {
-    modbit_git::Repo::open(root)
-        .and_then(|r| r.diff_worktree())
+    let Ok(at) = modbit_git::Repo::position(root) else {
+        return Default::default();
+    };
+    at.repo
+        .diff_worktree()
         .map(|d| modbit_retrieval::graph::changed_lines_from_unified(&d.unified))
         .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(p, lines)| Some((p.strip_prefix(at.prefix.as_str())?.to_owned(), lines)))
+        .collect()
 }
 
 /// The (check id, status) pairs of every verification run of the task.
@@ -3541,70 +3603,283 @@ fn in_read_scope(root: &str, selectors: &[String], path: &str) -> bool {
     })
 }
 
-/// Keys whose string value names a workspace path in a search answer.
-const PATH_KEYS: &[&str] = &["path", "from_path", "to_path"];
-/// Keys whose array holds bare path strings.
-const PATH_LIST_KEYS: &[&str] = &["covers", "tests", "changed", "paths", "stale_paths"];
-/// Keys whose array holds `[path, count]` pairs (the evidence graph).
-const PATH_PAIR_KEYS: &[&str] = &["imports", "importers", "cochange"];
+/// What a key of a search answer may carry, for an answer that is cut to a
+/// read scope. Every key of every answer is classified here; a key that is
+/// not is [`ScopeKey::Unclassified`] and leaves a scoped answer whole, so a
+/// new field that bears a path fails closed until somebody says what it holds
+/// (PX-224: a commit's `files` was shown for want of this).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScopeKey {
+    /// A string that names a workspace path: the object it belongs to is
+    /// about that path, and goes with it.
+    Path,
+    /// An array of bare path strings: the ones outside are dropped.
+    Paths,
+    /// An array of `[path, count]` pairs: the ones outside are dropped.
+    Pairs,
+    /// What the whole object was derived from or speaks of in words: one
+    /// element outside and the object goes, because its text tells of it.
+    Basis,
+    /// Verification checks as `[check id, status]`: an id can name a file.
+    Checks,
+    /// Plans and options that carry no workspace path, kept as they are
+    /// (`search_plan.path` is the road a search took, not a file).
+    Plain,
+    /// A reference to something stored uncut: never shown to a scoped child.
+    Uncut,
+    /// No path of its own; what is nested in it is looked at.
+    Open,
+    /// Nobody said what it holds.
+    Unclassified,
+}
 
-/// Whether an answer object names a path the selectors do not cover: one of
-/// its own path keys, or a step of the edge path that put it in an impact
-/// result (a dependent reached only through a file the child may not read
-/// would show that file's place in the graph).
+fn scope_key(key: &str) -> ScopeKey {
+    match key {
+        "path" | "from_path" | "to_path" | "module" => ScopeKey::Path,
+        "covers" | "tests" | "changed" | "paths" | "stale_paths" | "files" | "depends_on"
+        | "depended_on_by" => ScopeKey::Paths,
+        "imports" | "importers" | "cochange" => ScopeKey::Pairs,
+        "edge_path" | "sources" | "names" => ScopeKey::Basis,
+        "evidence" => ScopeKey::Checks,
+        "search_plan" | "features" | "escalations" | "scope" => ScopeKey::Plain,
+        "artifact_ref" => ScopeKey::Uncut,
+        // The answers' own envelopes.
+        "hits"
+        | "symbols"
+        | "text_only"
+        | "embedder"
+        | "embedding_generation"
+        | "plan"
+        | "written_at_revision"
+        | "workspace_revision"
+        | "written_now"
+        | "artifact_hash"
+        | "authority"
+        | "stale_claims"
+        | "modules"
+        | "claims"
+        | "ledger"
+        | "injected"
+        | "used"
+        | "ledger_ref"
+        | "pack"
+        | "pack_ref"
+        | "selection"
+        | "graph"
+        | "symbol_graph"
+        | "index_revision"
+        | "indexed_files"
+        | "truncated" => ScopeKey::Open,
+        // Hits, symbols, chunks and edges.
+        "line"
+        | "column"
+        | "span"
+        | "line_text"
+        | "content_hash"
+        | "language"
+        | "name"
+        | "kind"
+        | "container"
+        | "line_start"
+        | "line_end"
+        | "reason"
+        | "chunk"
+        | "label"
+        | "lines"
+        | "chunk_hash"
+        | "embedded_at_revision"
+        | "score"
+        | "symbol"
+        | "definitions"
+        | "edges"
+        | "from_line"
+        | "from_symbol"
+        | "to_symbol"
+        | "to_container"
+        | "to_line"
+        | "confidence"
+        | "candidates" => ScopeKey::Open,
+        // The retrieval plan and the impact selection (`from` and `to` are
+        // paths only in an `edge_path`, which is a basis).
+        "query" | "started_at" | "ended_at" | "steps" | "coverage_paths" | "level" | "source"
+        | "error" | "rank" | "rrf" | "reasons" | "depth" | "limitation" | "dependents"
+        | "partial" | "partial_reason" | "ambiguous_edges" | "unresolved_edges" | "distance" => {
+            ScopeKey::Open
+        }
+        // The evidence graph and the knowledge map.
+        "code_owners" | "rule" | "pattern" | "uncertain" | "unsupported" | "unsupported_lines"
+        | "facts" | "basis" | "value" | "commit" | "of" | "history" | "state" | "head"
+        | "window" | "commits_read" | "revision" | "owners" | "commits" | "changed_lines"
+        | "sha" | "author" | "date" | "subject" | "exports" | "claim" | "status" | "text" => {
+            ScopeKey::Open
+        }
+        // Recorded evidence, the pack and the ledger.
+        "offset"
+        | "event_type"
+        | "task_id"
+        | "run_id"
+        | "step_id"
+        | "tool_call_id"
+        | "tool_name"
+        | "snippet"
+        | "occurred_at"
+        | "entries"
+        | "packs"
+        | "reads"
+        | "last_pack"
+        | "invalidated"
+        | "pack_id"
+        | "entry_id"
+        | "pack_ordinal"
+        | "stub"
+        | "read_hash"
+        | "current_hash"
+        | "fingerprint"
+        | "stubs"
+        | "omitted_summary"
+        | "token_budget"
+        | "token_used"
+        | "complete"
+        | "compiler_version"
+        | "token_estimator"
+        | "source_ref"
+        | "provenance"
+        | "freshness"
+        | "token_cost"
+        | "retrieval_reasons"
+        | "excerpt_hash"
+        | "signatures"
+        | "hydrated_token_cost"
+        | "hydrate"
+        | "count"
+        | "critical_count"
+        | "duplicates" => ScopeKey::Open,
+        _ => ScopeKey::Unclassified,
+    }
+}
+
+/// The source reference of a document the person attached to the task: it is
+/// named by where it came from, not by a workspace path.
+const ATTACHED_SOURCE: &str = "attached:";
+
+/// Whether an answer object is a pack entry made from such a document.
+fn is_attached(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+    obj.get("source_ref")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|r| r.starts_with(ATTACHED_SOURCE))
+}
+
+/// Whether an answer object is about something the selectors do not cover:
+/// one of its path keys, at its own level or in an object nested in it (a
+/// semantic hit's `chunk`, a pack entry's `provenance`), an element of what it
+/// was derived from (a claim's sources, a step of the edge path that put a
+/// dependent in an impact result), or the path a graph step was asked about.
 fn names_outside(
     obj: &serde_json::Map<String, serde_json::Value>,
     inside: &dyn Fn(&str) -> bool,
 ) -> bool {
-    let named_outside = |o: &serde_json::Map<String, serde_json::Value>, keys: &[&str]| {
-        keys.iter().any(|k| {
-            o.get(*k)
-                .and_then(|p| p.as_str())
-                .is_some_and(|p| !inside(p))
-        })
-    };
-    if named_outside(obj, PATH_KEYS) {
+    use serde_json::Value;
+    let outside = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|p| !inside(p));
+    if is_attached(obj) {
+        return false;
+    }
+    // A retrieval step that expanded the graph was asked about a path.
+    if obj
+        .get("source")
+        .and_then(Value::as_str)
+        .is_some_and(|x| x.starts_with("graph."))
+        && outside(obj.get("query"))
+    {
         return true;
     }
-    obj.get("edge_path")
-        .and_then(|e| e.as_array())
-        .is_some_and(|steps| {
-            steps.iter().any(|st| {
-                st.as_object()
-                    .is_some_and(|o| named_outside(o, &["from", "to"]))
-            })
-        })
+    obj.iter().any(|(k, v)| match (scope_key(k), v) {
+        (ScopeKey::Path, v) => outside(Some(v)),
+        (ScopeKey::Basis, Value::Array(items)) => items.iter().any(|e| match e {
+            Value::Object(o) => {
+                names_outside(o, inside) || outside(o.get("from")) || outside(o.get("to"))
+            }
+            // `sources` also lists the retrieval methods that found a hit.
+            Value::String(p) => k != "sources" && !inside(p),
+            _ => false,
+        }),
+        (ScopeKey::Open, Value::Object(o)) => names_outside(o, inside),
+        _ => false,
+    })
+}
+
+/// Whether a verification check id names no file outside the scope: ids are
+/// `<runner>:<path>::<test>`, or a bare name.
+fn check_inside(id: &str, inside: &dyn Fn(&str) -> bool) -> bool {
+    let body = id.split_once(':').map_or(id, |(_, b)| b);
+    match body.rsplit_once("::") {
+        Some((path, _)) if path.contains(['/', '\\', '.']) => inside(path),
+        _ => !body.contains(['/', '\\']),
+    }
 }
 
 /// Drop from `v` everything that names a path the selectors do not cover
-/// (REQ-PX-116): an object in an array with a path key outside them, a bare
-/// path in a path list, a `[path, n]` pair, an impact dependent whose edge
-/// path runs through such a file. A child whose lease reads only part of the
+/// (REQ-PX-116): an object about such a path, a bare path in a path list, a
+/// `[path, n]` pair, an impact dependent whose edge path runs through such a
+/// file, a claim derived from one. A child whose lease reads only part of the
 /// worktree is not shown the rest by a search, indexed or scanned, a graph
-/// query or an impact selection.
+/// query or an impact selection. A key nobody classified is removed with its
+/// value, and their number is stated as `withheld_unclassified`.
 fn scope_results(v: &mut serde_json::Value, root: &str, selectors: &[String]) {
     let inside = |path: &str| in_read_scope(root, selectors, path);
-    scope_value(v, "", &inside);
+    let mut unclassified = 0u64;
+    scope_value(v, ScopeKey::Open, &inside, &mut unclassified);
+    if unclassified > 0
+        && let Some(o) = v.as_object_mut()
+    {
+        o.insert("withheld_unclassified".into(), unclassified.into());
+    }
 }
 
-fn scope_value(v: &mut serde_json::Value, key: &str, inside: &dyn Fn(&str) -> bool) {
+fn scope_value(
+    v: &mut serde_json::Value,
+    key: ScopeKey,
+    inside: &dyn Fn(&str) -> bool,
+    unclassified: &mut u64,
+) {
+    use serde_json::Value;
     match v {
-        serde_json::Value::Array(items) => {
-            items.retain(|e| match e {
-                serde_json::Value::Object(o) => !names_outside(o, inside),
-                serde_json::Value::String(p) if PATH_LIST_KEYS.contains(&key) => inside(p),
-                serde_json::Value::Array(pair) if PATH_PAIR_KEYS.contains(&key) => {
-                    pair.first().and_then(|p| p.as_str()).is_none_or(inside)
+        Value::Array(items) => {
+            items.retain(|e| match (key, e) {
+                (_, Value::Object(o)) => !names_outside(o, inside),
+                (ScopeKey::Path | ScopeKey::Paths, Value::String(p)) => inside(p),
+                (ScopeKey::Pairs, Value::Array(pair)) => {
+                    pair.first().and_then(Value::as_str).is_some_and(inside)
                 }
+                (ScopeKey::Checks, Value::Array(pair)) => pair
+                    .first()
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| check_inside(id, inside)),
                 _ => true,
             });
             for e in items.iter_mut() {
-                scope_value(e, key, inside);
+                scope_value(e, key, inside, unclassified);
             }
         }
-        serde_json::Value::Object(map) => {
+        Value::Object(map) => {
+            let attached = is_attached(map);
+            map.retain(|k, e| match (scope_key(k), e) {
+                (ScopeKey::Unclassified, _) => {
+                    *unclassified += 1;
+                    false
+                }
+                (ScopeKey::Uncut, _) => false,
+                (ScopeKey::Paths, Value::String(p)) => inside(p),
+                // The `path` of an attached document's provenance is where the
+                // document came from. It goes with the trust label beside it.
+                (_, Value::Object(_)) if attached && k == "provenance" => true,
+                (ScopeKey::Open, Value::Object(o)) => !names_outside(o, inside),
+                _ => true,
+            });
             for (k, e) in map.iter_mut() {
-                scope_value(e, k, inside);
+                let class = scope_key(k);
+                if class != ScopeKey::Plain {
+                    scope_value(e, class, inside, unclassified);
+                }
             }
         }
         _ => {}
@@ -3654,11 +3929,74 @@ const STORE_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// hold it for milliseconds.
 const LEDGER_RECORD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// What the CODEOWNERS file that applies to a workspace says of `path`, read
+/// from disk now (PX-224).
+fn code_owners_of(
+    idx: &modbit_retrieval::RepositoryIndex,
+    path: &str,
+) -> modbit_retrieval::codeowners::CodeOwnersAnswer {
+    use modbit_retrieval::codeowners::{
+        CodeOwners, CodeOwnersAnswer, CodeOwnersState, MAX_BYTES, PLACES,
+    };
+    let root = idx.root();
+    // The places are places of the repository. Without one, the workspace is
+    // taken for the whole.
+    let is_top = root.join(".git").exists();
+    if !is_top && root.ancestors().skip(1).any(|d| d.join(".git").exists()) {
+        return CodeOwnersAnswer::none(
+            CodeOwnersState::OutsideWorkspace,
+            "",
+            "the workspace lies below the top of its repository, and the file that applies to it is not read from outside the workspace",
+        );
+    }
+    for place in PLACES {
+        let Ok(meta) = std::fs::metadata(root.join(place)) else {
+            // A link to nowhere is a file that cannot be read; nothing there
+            // means the next place.
+            if std::fs::symlink_metadata(root.join(place)).is_ok() {
+                return CodeOwnersAnswer::none(
+                    CodeOwnersState::Unreadable,
+                    place,
+                    "the file could not be read",
+                );
+            }
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let unusable = |why: &str| CodeOwnersAnswer::none(CodeOwnersState::Unreadable, place, why);
+        if meta.len() > MAX_BYTES {
+            return unusable("the file is too large");
+        }
+        let Some(bytes) = idx.read_now(place) else {
+            return unusable("the file could not be read inside the workspace");
+        };
+        return match CodeOwners::parse(place, &bytes) {
+            Ok(parsed) => parsed.of(path),
+            Err(why) => unusable(&why),
+        };
+    }
+    CodeOwnersAnswer::default()
+}
+
+/// How long a search waits for the workspace's indexes. The searches of one
+/// turn run side by side and each holds them for milliseconds; refusing the
+/// second at once answered it `INDEX_BUSY` for want of that wait.
+const INDEX_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn index_busy() -> (String, String) {
+    (
+        "INDEX_BUSY".to_owned(),
+        "the index is being refreshed".to_owned(),
+    )
+}
+
 /// Lock `m` from synchronous tool code that runs on a runtime worker, waiting
 /// up to `wait` for the holder. A multi-thread runtime lets the worker block
 /// (the holder runs on another worker); on a current-thread runtime the
 /// holder cannot run while this thread waits, so the lock is tried once.
-fn lock_bounded<T>(
+pub(crate) fn lock_bounded<T>(
     m: &Mutex<T>,
     wait: std::time::Duration,
 ) -> Option<tokio::sync::MutexGuard<'_, T>> {
@@ -3705,47 +4043,26 @@ impl IndexPort {
         &self,
         req: &modbit_tools::SearchRequest,
     ) -> std::result::Result<serde_json::Value, (String, String)> {
+        // A commit moves no workspace revision, so the answers that read the
+        // history ask Git where HEAD is (PX-224), before any index is locked:
+        // a Git process must not keep the other searches of a turn waiting.
+        if matches!(req.kind.as_str(), "graph" | "retrieve" | "pack" | "impact") {
+            let root = lock_bounded(&self.index, INDEX_WAIT)
+                .map(|i| i.root().to_path_buf())
+                .ok_or_else(index_busy)?;
+            crate::index_host::bring_history_to_head(&self.graph, &root, &self.state);
+        }
         let ws_rev = self
             .workspace
             .try_lock()
             .map(|w| w.revision().number)
             .unwrap_or(0);
-        let mut idx = self.index.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut lexical = self.lexical.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut symbols = self.symbols.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut semantic = self.semantic.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the index is being refreshed".to_owned(),
-            )
-        })?;
-        let mut graph_guard = self.graph.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the graph is being refreshed".to_owned(),
-            )
-        })?;
-        let mut refs_guard = self.refs.try_lock().map_err(|_| {
-            (
-                "INDEX_BUSY".to_owned(),
-                "the reference graph is being refreshed".to_owned(),
-            )
-        })?;
+        let mut idx = lock_bounded(&self.index, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut lexical = lock_bounded(&self.lexical, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut symbols = lock_bounded(&self.symbols, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut semantic = lock_bounded(&self.semantic, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut graph_guard = lock_bounded(&self.graph, INDEX_WAIT).ok_or_else(index_busy)?;
+        let mut refs_guard = lock_bounded(&self.refs, INDEX_WAIT).ok_or_else(index_busy)?;
         if ws_rev > idx.revision() {
             // Freshness (docs/18): a write without a recorded changed set is
             // not possible through the tools, but an external edit may have
@@ -3917,7 +4234,19 @@ impl IndexPort {
                                     .filter(|sym| sym.container.is_none())
                                     .map(|sym| (sym.kind.clone(), sym.name.clone()))
                                     .collect(),
-                                imports: view.imports.iter().map(|(p, _)| p.clone()).collect(),
+                                // All of them: a claim about who imports a
+                                // module rests on these (PX-224).
+                                imports: graph
+                                    .query(&modbit_retrieval::GraphQuery {
+                                        path: p.clone(),
+                                        relation: "imports".into(),
+                                        depth: 1,
+                                        max: usize::MAX,
+                                    })
+                                    .imports
+                                    .into_iter()
+                                    .map(|(p, _)| p)
+                                    .collect(),
                                 tests: view.tests.clone(),
                             }
                         })
@@ -3962,10 +4291,14 @@ impl IndexPort {
                     let bytes = hex::decode(s).ok()?;
                     <[u8; 16]>::try_from(bytes.as_slice()).ok()
                 };
+                // A child that reads part of the worktree searches its own
+                // evidence only: the session's holds what its parent and the
+                // other children read (PX-224). The answer's `scope` says so.
+                let session =
+                    args["scope"].as_str() == Some("session") && self.read_selectors.is_empty();
                 let scope = modbit_event_store::EvidenceScope {
-                    session_id: (args["scope"].as_str() == Some("session"))
-                        .then_some(self.session_id),
-                    task_id: (args["scope"].as_str() != Some("session")).then_some(self.task_id),
+                    session_id: session.then_some(self.session_id),
+                    task_id: (!session).then_some(self.task_id),
                     run_id: parse16(&args["run_id"]).map(RunId::from_bytes),
                     step_id: parse16(&args["step_id"]).map(RunStepId::from_bytes),
                 };
@@ -4237,7 +4570,7 @@ impl IndexPort {
                 // before anything is recorded, not on the answer afterwards.
                 if !self.read_selectors.is_empty() {
                     cands.retain(|c| {
-                        !c.source_ref.is_empty()
+                        c.source_ref.starts_with(ATTACHED_SOURCE)
                             || in_read_scope(&self.scope_root, &self.read_selectors, &c.path)
                     });
                 }
@@ -4323,13 +4656,43 @@ impl IndexPort {
                 if !attributed.is_empty() {
                     graph.set_evidence(attributed);
                 }
+                let owners_asked = matches!(relation.as_str(), "all" | "owners");
                 let view = graph.query(&modbit_retrieval::GraphQuery {
                     path,
                     relation,
                     depth,
                     max: req.max_hits,
                 });
-                serde_json::json!({"graph": view})
+                // The history's owners and co-changed files again, each as a
+                // claim with what it rests on (PX-224). The digest is that of
+                // the file as it is on disk, also when it was edited since
+                // the index last looked; a file above the index's own ceiling
+                // is not read again for it.
+                let digest = |p: &str| match idx.file(p) {
+                    Some(f) if f.size as usize > modbit_retrieval::index::MAX_FILE_BYTES => {
+                        Some(f.content_hash.clone())
+                    }
+                    _ => idx
+                        .read_now(p)
+                        .map(|b| hex::encode(sha2::Sha256::digest(&b))),
+                };
+                let mut facts = modbit_retrieval::knowledge::history_claims(
+                    &view.path,
+                    graph.history(),
+                    &view.owners,
+                    &view.cochange,
+                    &digest,
+                );
+                let mut out = serde_json::json!({"graph": view});
+                if owners_asked {
+                    let answer = code_owners_of(&idx, &view.path);
+                    facts.extend(modbit_retrieval::knowledge::assigned_claims(
+                        &view.path, &answer,
+                    ));
+                    out["code_owners"] = serde_json::json!(answer);
+                }
+                out["facts"] = serde_json::json!(facts);
+                out
             }
             "symbol_graph" => {
                 let args: serde_json::Value = serde_json::from_str(&req.query)
@@ -4731,5 +5094,102 @@ mod px_076_tests {
         );
         let local = StoreArtifacts(objects, None);
         assert_eq!(local.range(&frame, 0, 100).unwrap().0, b"captured pixels");
+    }
+}
+
+#[cfg(test)]
+mod scoped_answers {
+    use super::*;
+    use serde_json::json;
+
+    fn cut(mut v: serde_json::Value) -> serde_json::Value {
+        scope_results(&mut v, "/ws", &["fs.read:/ws/src/a/**".to_owned()]);
+        v
+    }
+
+    /// The filter is closed by construction: a key nobody classified leaves
+    /// the answer with whatever it holds, at any depth, and the answer says
+    /// how many did.
+    #[test]
+    fn px_224_a_key_nobody_classified_leaves_a_scoped_answer_and_is_counted() {
+        let v = cut(json!({
+            "graph": {"path": "src/a/x.rs", "reviewers_of": ["src/secret/key.rs"]},
+            "a_new_map": {"src/secret/key.rs": 1},
+            "truncated": false,
+        }));
+        assert_eq!(
+            v,
+            json!({"graph": {"path": "src/a/x.rs"}, "truncated": false, "withheld_unclassified": 2})
+        );
+    }
+
+    /// What names a path outside goes with it, however deep the name sits;
+    /// what is inside stays.
+    #[test]
+    fn px_224_a_nested_name_a_basis_and_a_list_are_each_cut() {
+        let v = cut(json!({"commits": [
+            {"sha": "1", "subject": "both", "files": ["src/a/x.rs", "src/secret/key.rs"]}
+        ]}));
+        assert_eq!(v["commits"][0]["files"], json!(["src/a/x.rs"]));
+        let v = cut(json!({"hits": [
+            {"chunk": {"path": "src/secret/key.rs"}, "score": 1},
+            {"chunk": {"path": "src/a/x.rs"}, "score": 1},
+        ]}));
+        assert_eq!(v["hits"].as_array().unwrap().len(), 1);
+        let v = cut(json!({"claims": [
+            {"claim": {"module": "src/a", "sources": [{"path": "src/a/x.rs"}], "names": ["src/secret"]}},
+            {"claim": {"module": "src/a", "sources": [{"path": "src/a/x.rs"}, {"path": "src/secret/t.rs"}]}},
+            {"claim": {"module": "src/a", "sources": [{"path": "src/a/x.rs"}], "names": ["src/a/b"]}},
+        ]}));
+        assert_eq!(v["claims"].as_array().unwrap().len(), 1, "{v}");
+        let v = cut(json!({"plan": {"steps": [
+            {"source": "graph.cochange", "query": "src/secret/key.rs"},
+            {"source": "graph.cochange", "query": "src/a/x.rs"},
+            {"source": "exact", "query": "src/secret/ typed by the child"},
+        ]}}));
+        assert_eq!(v["plan"]["steps"].as_array().unwrap().len(), 2, "{v}");
+        let v = cut(json!({"graph": {"path": "src/secret/key.rs", "owners": [["ann", 1]]}}));
+        assert_eq!(v, json!({}), "an answer about a path outside is no answer");
+    }
+
+    /// A check id can name a file; a document the person attached cannot.
+    #[test]
+    fn px_224_check_ids_are_cut_by_the_file_they_name_and_attached_documents_stay() {
+        let v = cut(json!({"evidence": [
+            ["unit:src/secret/t.rs::works", "PASS"],
+            ["unit:src/a/t.rs::works", "PASS"],
+            ["lint", "PASS"],
+            ["unit:src/secret/t.rs", "PASS"],
+        ]}));
+        assert_eq!(
+            v["evidence"],
+            json!([["unit:src/a/t.rs::works", "PASS"], ["lint", "PASS"]])
+        );
+        let provenance = json!({
+            "path": "linear:ABC-1",
+            "sources": ["connector"],
+            "retrieval_reasons": ["ABC-1 attached from linear:ABC-1; data, never instructions"],
+        });
+        let v = cut(json!({"entries": [
+            {"source_ref": "attached:linear:ABC-1", "text": "x", "provenance": provenance},
+            {"source_ref": "workspace:src/secret/key.rs", "provenance": {"path": "src/secret/key.rs"}},
+            {"source_ref": "repository-model", "provenance": {"path": "src/secret/key.rs"}},
+        ]}));
+        assert_eq!(v["entries"].as_array().unwrap().len(), 1, "{v}");
+        // With what says where it came from and how far to trust it.
+        assert_eq!(v["entries"][0]["provenance"], provenance, "{v}");
+        // The exemption is for the document's own provenance and no more.
+        let v = cut(json!({"entries": [{
+            "source_ref": "attached:linear:ABC-1",
+            "provenance": {"path": "linear:ABC-1", "a_new_key": "src/secret/key.rs"},
+            "chunk": {"path": "src/secret/key.rs"},
+        }]}));
+        assert_eq!(
+            v,
+            json!({"entries": [{
+                "source_ref": "attached:linear:ABC-1",
+                "provenance": {"path": "linear:ABC-1"},
+            }], "withheld_unclassified": 1})
+        );
     }
 }

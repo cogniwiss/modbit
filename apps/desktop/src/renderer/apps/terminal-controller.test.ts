@@ -19,6 +19,8 @@ class FakeBridge implements TerminalBridge {
   attachDelay: Promise<void> | null = null;
   leaseHeld = false;
   processState = "RUNNING";
+  /** What the Core does with a write: an agent's terminal refuses it (the real Core's code). */
+  owner = "user";
   resizeFailures = 0;
   head = "0";
   onAttach: ((id: string) => void) | null = null;
@@ -32,7 +34,7 @@ class FakeBridge implements TerminalBridge {
     }
     const attachId = `att${++this.nextAttach}`;
     this.onAttach?.(attachId);
-    return { attachId, terminal: { ...VIEW, state: this.processState, bytesSoFar: this.head }, afterCursor: after, windowBytes: "262144", inputLeaseHeld: opts?.takeInputLease === true };
+    return { attachId, terminal: { ...VIEW, owner: this.owner, state: this.processState, bytesSoFar: this.head }, afterCursor: after, windowBytes: "262144", inputLeaseHeld: opts?.takeInputLease === true };
   }
   async terminalAck(attachId: string, cursor: string) {
     this.acks.push(`${attachId}:${cursor}`);
@@ -57,6 +59,10 @@ class FakeBridge implements TerminalBridge {
     return { rows, cols };
   }
   async terminalWrite(attachId: string, data: Uint8Array | string) {
+    if (this.owner !== "user") {
+      this.calls.push(`refused:${attachId}`);
+      throw new Error("AGENT_TERMINAL_READ_ONLY: the terminal is the agent's");
+    }
     this.writes.push(typeof data === "string" ? data : new TextDecoder().decode(data));
     this.calls.push(`write:${attachId}`);
     return { bytes: "1", cursor: "0" };
@@ -204,6 +210,42 @@ test("PX-048: the exit frame ends input and is shown with its code", async () =>
   assert.equal(sink.text, "bye");
 });
 
+test("PX-048: an agent's terminal refuses typing in the Core: it is asked once, without the lease, the refusal is shown and nothing more is sent", async () => {
+  const { bridge, sink, c } = make();
+  bridge.owner = "agent";
+  await c.start(0n);
+  assert.equal(c.snapshot().readOnly, false, "the Core has not refused anything yet");
+  void c.input("l");
+  void c.input("s");
+  await c.input("\r");
+  assert.deepEqual(bridge.calls, ["refused:att1"], "one write asked, no lease taken");
+  assert.deepEqual(bridge.writes, []);
+  assert.match(sink.notices.join("\n"), /^input refused: AGENT_TERMINAL_READ_ONLY/);
+  assert.equal(sink.notices.length, 1);
+  assert.equal(c.snapshot().readOnly, true);
+  assert.equal(c.snapshot().leaseHeld, false);
+  // A reattach does not ask for the lease either.
+  bridge.emit({ attachId: "att1", terminalId: "t1", kind: "ended", reason: "CORE_RESTARTED", message: "", oldestCursor: "0", resumeCursor: "0" });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(bridge.attaches[1]?.lease, false);
+});
+
+test("PX-048: what the emulator answers by itself in an agent's terminal is not typing: neither sent nor shown as refused; an arrow key is", async () => {
+  const { bridge, sink, c } = make();
+  bridge.owner = "agent";
+  await c.start(0n);
+  for (const report of ["\x1b[1;1R", "\x1b[?1;2c", "\x1b[>0;276;0c", "\x1b[0n", "\x1b[I", "\x1b[O", "\x1b]10;rgb:ff/ff/ff\x1b\\", "\x1bP1$r0m\x1b\\", "\x1b[?2026;2$y"]) await c.input(report);
+  assert.deepEqual(bridge.calls, []);
+  assert.deepEqual(sink.notices, []);
+  await c.input("\x1b[A");
+  assert.deepEqual(bridge.calls, ["refused:att1"]);
+  // In the person's own terminal the process gets its answers.
+  const own = make();
+  await own.c.start(0n);
+  await own.c.input("\x1b[1;1R");
+  assert.deepEqual(own.bridge.writes, ["\x1b[1;1R"]);
+});
+
 test("PX-048: typing takes the input lease once, writes in order, and blur gives the lease back", async () => {
   const { bridge, c } = make();
   await c.start(0n);
@@ -271,7 +313,8 @@ test("PX-048: an ended stream the view cannot resume is shown as lost; dispose d
 });
 
 test("PX-048: labels say who owns a terminal and what typing does", () => {
-  assert.match(ownerNote(VIEW), /Agent terminal\. Typing here takes the input lease/);
+  assert.match(ownerNote(VIEW), /Agent terminal, read-only/);
+  assert.match(ownerNote({ ...VIEW, owner: "user" }), /Your terminal.*The agent cannot read it or type into it/);
   assert.equal(elapsedLabel("65000"), "1:05");
 });
 

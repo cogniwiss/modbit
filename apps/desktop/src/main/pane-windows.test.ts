@@ -29,7 +29,7 @@ function allChannels(): string[] {
 test("PX-203: no channel that decides an approval, answers the agent or changes what a task may do is open to a pane window", () => {
   const channels = allChannels();
   assert.ok(channels.length > 100, `the channels were read from the source (${channels.length})`);
-  const deciding = ["approval:resolve", "approval:allowAlways", "modeproposals:decide", "question:respond", "automations:enable", "review:decide", "review:pullRequest", "runmode:set", "rules:add", "rules:revoke", "budgets:set", "task:start", "task:cancel", "task:steer", "task:create", "browser:certDecide", "browser:siteDecide", "browser:siteRemove", "browser:setPolicy", "browser:control", "browser:emergencyStop", "computer:stop", "composer:queueInput", "composer:sendNow", "composer:interrupt", "credential:add", "onboarding:provider", "onboarding:trust", "update:install", "events:subscribe", "pane:popOut", "pane:windows", "pane:focus"];
+  const deciding = ["approval:resolve", "approval:allowAlways", "modeproposals:decide", "question:respond", "automations:enable", "review:decide", "review:pullRequest", "runmode:set", "rules:add", "rules:revoke", "budgets:set", "task:start", "task:cancel", "task:steer", "task:create", "browser:certDecide", "browser:siteDecide", "browser:siteRemove", "browser:setPolicy", "browser:setEmulation", "browser:control", "browser:emergencyStop", "computer:stop", "composer:queueInput", "composer:sendNow", "composer:interrupt", "credential:add", "onboarding:provider", "onboarding:trust", "update:install", "events:subscribe", "pane:popOut", "pane:windows", "pane:focus"];
   for (const ch of deciding) {
     assert.ok(channels.includes(ch), `${ch} is a channel main answers`);
     for (const kind of POPPABLE) assert.notEqual(paneRefusal({ ...terminal, kind }, ch, [SID, TID]), null, `${ch} is refused to the ${kind} pane window`);
@@ -50,6 +50,9 @@ test("PX-203: a pane window asks only about its own task and session, and only w
   assert.match(paneRefusal(changes, "changes:commitPush", ["2".repeat(32), TID, {}]) ?? "", /its own session/);
   assert.equal(paneRefusal(terminal, "terminal:attach", [SID, TID, "t1", "0", {}]), null);
   assert.match(paneRefusal(terminal, "terminal:attach", [SID, OTHER, "t1", "0", {}]) ?? "", /its own task/);
+  assert.equal(paneRefusal(terminal, "terminal:open", [SID, TID, 24, 80]), null);
+  assert.match(paneRefusal(terminal, "terminal:open", [SID, OTHER, 24, 80]) ?? "", /its own task/);
+  assert.match(paneRefusal(changes, "terminal:open", [SID, TID, 24, 80]) ?? "", /does not ask this/);
   assert.match(paneRefusal(terminal, "terminal:list", [""]) ?? "", /its own task/, "the whole list of terminals is not a pane's");
   // A Terminal window does not ask the Changes channels, nor the other way round.
   assert.match(paneRefusal(terminal, "changes:state", [TID]) ?? "", /does not ask this/);

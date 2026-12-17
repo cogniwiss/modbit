@@ -235,7 +235,7 @@ pub const FAILURE_TAXONOMY: &[(&str, &str)] = &[
     ),
     (
         "OUTCOME_UNKNOWN",
-        "the page's process failed after the input may have been dispatched: observe the page (browser.snapshot) before anything else, and do not repeat the input blind",
+        "the input was sent and nothing says it arrived (the page's process failed, or the page never reported it): observe the page (browser.snapshot) before anything else, and do not repeat the input blind",
     ),
     (
         "WAIT_TIMEOUT",
@@ -260,6 +260,10 @@ pub const FAILURE_TAXONOMY: &[(&str, &str)] = &[
     (
         "CERTIFICATE_PENDING",
         "the page's certificate is waiting for the person's decision: ask the person to trust or reject it in the Browser panel",
+    ),
+    (
+        "EMULATION_HELD_BY_USER",
+        "the person set the emulated viewport and it is theirs: work with the page at that size, or ask them to reset it in the Browser panel",
     ),
     (
         "FORM_NOT_FOUND",
@@ -1793,6 +1797,7 @@ pub fn register_browser(registry: &mut ToolRegistry) -> Result<()> {
         crate::browser_feedback::console(),
         crate::browser_feedback::network(),
         crate::browser_feedback::scroll(),
+        crate::browser_feedback::emulate(),
         crate::browser_feedback::wait(),
         crate::browser_forms::tool(),
     ] {

@@ -734,6 +734,128 @@ async fn qual_m4_5_a_killed_broker_comes_back_with_its_durable_sessions_and_an_o
     assert!(exit.cancelled, "{exit:?}");
 }
 
+/// PX-048: the orphan grace starts when the last Core is gone, whatever the
+/// sessions it watched are doing. A terminal that prints nothing (a person's
+/// shell at its prompt) must not hold the closed connection open: the broker
+/// stops the process, records it as cancelled and exits.
+#[tokio::test]
+async fn px_048_a_silent_terminal_does_not_keep_an_orphaned_broker_alive() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut orphan = Command::new(env!("CARGO_BIN_EXE_modbit-execd"))
+        .arg("--data-dir")
+        .arg(dir.path())
+        .arg("--orphan-grace-secs")
+        .arg("1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(orphan.stdout.take().unwrap()).lines();
+    let ready = loop {
+        let l = lines.next().expect("ready line").unwrap();
+        if let Some(r) = ReadyLine::parse(&l) {
+            break r;
+        }
+    };
+    std::thread::spawn(move || for _ in lines {});
+    let mut c = ExecClient::connect(
+        &ready.endpoint,
+        &decode_hex(&ready.boot_secret_hex).unwrap(),
+    )
+    .await
+    .unwrap();
+    c.exec(req("silent", "sleep-until-killed", &[]))
+        .await
+        .unwrap();
+    let Event::Started(s) = c.next().await.unwrap().unwrap() else {
+        panic!()
+    };
+    drop(c);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        if let Some(st) = orphan.try_wait().unwrap() {
+            break st;
+        }
+        if Instant::now() >= deadline {
+            let _ = orphan.kill();
+            panic!("the orphaned broker did not exit while a silent terminal was open");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert!(status.success(), "{status:?}");
+    let next = Execd::spawn(dir.path());
+    let mut d = next.client().await;
+    d.attach(&s.session_id, 0).await.unwrap();
+    let exit = loop {
+        if let Event::Exited(e) = d.next().await.unwrap().unwrap() {
+            break e;
+        }
+    };
+    assert!(exit.cancelled, "{exit:?}");
+}
+
+/// PX-048: a command that cannot be started is no session. With a PTY and
+/// without one the request is refused, sent again it is refused again, the
+/// registry lists nothing and the data directory keeps nothing; the request
+/// id is free for a command that can start. Two requests with one id at the
+/// same time start one process.
+#[tokio::test]
+async fn px_048_a_command_that_cannot_start_leaves_no_session_behind() {
+    for pty in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let execd = Execd::spawn(dir.path());
+        let mut c = execd.client().await;
+        let id = format!("absent-{pty}");
+        let mut absent = req(&id, "", &[]);
+        absent.argv = vec![dir.path().join("absent").to_string_lossy().into_owned()];
+        absent.pty = pty;
+        for again in 0..2 {
+            c.exec(absent.clone()).await.unwrap();
+            match c.next().await {
+                Err(Error::Exec { code, .. }) => assert_eq!(code, "EXEC_FAILED"),
+                other => panic!("pty {pty}, attempt {again}: {other:?}"),
+            }
+            c.list().await.unwrap();
+            let Event::Sessions(l) = c.next().await.unwrap().unwrap() else {
+                panic!()
+            };
+            assert!(l.is_empty(), "pty {pty}, attempt {again}: {l:?}");
+        }
+        let kept: Vec<_> = std::fs::read_dir(dir.path().join("sessions"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert!(kept.is_empty(), "pty {pty}: {kept:?}");
+
+        let mut starts = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let mut d = execd.client().await;
+            let mut good = req(&id, "sleep-until-killed", &[]);
+            good.pty = pty;
+            starts.spawn(async move {
+                d.exec(good).await.unwrap();
+                match d.next().await.unwrap().unwrap() {
+                    Event::Started(s) => (s.session_id, s.replayed),
+                    other => panic!("{other:?}"),
+                }
+            });
+        }
+        let started = starts.join_all().await;
+        assert!(started.iter().all(|s| s.0 == started[0].0), "{started:?}");
+        assert_eq!(started.iter().filter(|s| !s.1).count(), 1, "{started:?}");
+        c.attach(&started[0].0, 0).await.unwrap();
+        c.cancel(&started[0].0).await.unwrap();
+        while !matches!(c.next().await.unwrap().unwrap(), Event::Exited(_)) {}
+        c.list().await.unwrap();
+        loop {
+            if let Event::Sessions(l) = c.next().await.unwrap().unwrap() {
+                assert_eq!(l.len(), 1, "{l:?}");
+                break;
+            }
+        }
+    }
+}
+
 /// M9.6 (docs/52 "Shell injection"): argv-first execution. Every hostile
 /// argument — metacharacters, command substitution, quoting, newlines, a
 /// leading dash, an environment reference, a NUL-free control character —

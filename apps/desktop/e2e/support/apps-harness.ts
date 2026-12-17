@@ -5,8 +5,11 @@
  * runner's own Node on a PTY, so no `sh` or `stty` is assumed), and the
  * renderer-side collectors the IPC-level specs use.
  */
-import type { Locator, Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export interface ModelReply {
   text?: string;
@@ -101,6 +104,31 @@ export const SIZE_REPORTER = "let last = ''; const p = () => { const w = [0, 0];
 export const BIG_OUTPUT = "const l = 'x'.repeat(1019) + '\\n'; for (let i = 0; i < 400; i++) process.stdout.write(String(i).padStart(4, '0') + l); setInterval(() => {}, 1000)";
 /** Prints a line and exits with code 3. */
 export const EXIT_THREE = "console.log('finished'); process.exit(3)";
+
+/**
+ * Opens a terminal of the person's own with the pane's New terminal button, and waits until it is the one shown and its shell has
+ * printed its prompt. Returns the Core's handle. `scope` is the page, or the pane that holds the Terminal app.
+ */
+export async function openOwnTerminal(page: Page, taskId: string, scope: Page | Locator = page): Promise<string> {
+  const ids = () => page.evaluate((t) => window.modbit.terminalList(t).then((l) => l.terminals.filter((x) => x.owner === "user").map((x) => x.terminalId)), taskId);
+  const had = new Set(await ids());
+  await scope.getByTestId("terminal-open").click();
+  let id = "";
+  await expect.poll(async () => (id = (await ids()).find((x) => !had.has(x)) ?? ""), { timeout: 30_000, message: "the Core lists a new terminal owned by the person" }).not.toBe("");
+  await expect(scope.getByTestId("terminal-view")).toHaveAttribute("data-terminal-id", id, { timeout: 30_000 });
+  await expect(scope.getByTestId("terminal-view")).toHaveAttribute("data-phase", "live", { timeout: 30_000 });
+  await expect.poll(async () => (await terminalBuffer(scope.getByTestId("terminal-screen"))).trim(), { timeout: 30_000, message: "the shell printed its prompt" }).not.toBe("");
+  return id;
+}
+
+/** Types a command into the shown terminal of the person's that runs a Node program in it (the runner's own Node; the line works in `sh` and `cmd.exe`). */
+export async function runNodeInOwnTerminal(page: Page, screen: Locator, script: string): Promise<void> {
+  const file = join(mkdtempSync(join(tmpdir(), "modbit-own-")), "p.cjs");
+  writeFileSync(file, script);
+  await screen.click();
+  await page.keyboard.type(`"${process.execPath}" "${file}"`);
+  await page.keyboard.press("Enter");
+}
 
 /**
  * In the renderer: attach to a terminal over the bridge and read its output up to the head it had when asked,

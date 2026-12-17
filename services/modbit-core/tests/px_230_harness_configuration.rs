@@ -583,16 +583,31 @@ fn interned_raw(scenarios: BTreeMap<&str, Vec<String>>) -> Value {
 
 /// Undo [`interned_raw`].
 fn baseline_raw() -> BTreeMap<String, Vec<String>> {
-    let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
-    let requests: BTreeMap<String, Vec<Vec<String>>> =
-        serde_json::from_value(v["requests"].clone()).unwrap();
-    requests
-        .into_iter()
-        .map(|(name, bodies)| {
-            let text = |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
-            (name, bodies.into_iter().map(text).collect())
-        })
-        .collect()
+    let mut all: BTreeMap<String, Vec<String>> = {
+        let v: Value = serde_json::from_str(BASELINE_RAW).unwrap();
+        let requests: BTreeMap<String, Vec<Vec<String>>> =
+            serde_json::from_value(v["requests"].clone()).unwrap();
+        requests
+            .into_iter()
+            .map(|(name, bodies)| {
+                let text =
+                    |b: Vec<String>| b.iter().map(|k| v["parts"][k].as_str().unwrap()).collect();
+                (name, bodies.into_iter().map(text).collect())
+            })
+            .collect()
+    };
+    // The same declared insertions as in `baseline`, in the bytes.
+    for (before, with) in TOOLS_ADDED {
+        let mut changed = 0;
+        for body in all.values_mut().flatten() {
+            assert!(!body.contains(with), "already recorded: {with}");
+            let new = body.replace(before, with);
+            changed += usize::from(new != *body);
+            *body = new;
+        }
+        assert!(changed > 0, "not in the recording: {before}");
+    }
+    all
 }
 
 /// The text of `got` is the text of `want`; the first difference is shown.
@@ -640,8 +655,36 @@ async fn record_the_baseline() {
 
 const CONFIG_ENV: &str = "MODBIT_HARNESS_CONFIG";
 
+/// Tools registered since the recording, by the decision that authorised
+/// each: what the index of deferred tools reads before and with it. The
+/// recording itself stays as it was made; a tool that is not named here, or
+/// one that changes anything but that index, still fails the comparison.
+const TOOLS_ADDED: &[(&str, &str)] = &[
+    // PX-073, DR-PX-2026-10-03-008 item 5 (turn-scoped emulation).
+    (
+        "browser.console, browser.fill_form",
+        "browser.console, browser.emulate, browser.fill_form",
+    ),
+];
+
 fn baseline() -> BTreeMap<String, Vec<Value>> {
-    expanded(&serde_json::from_str(BASELINE).unwrap())
+    let mut all = expanded(&serde_json::from_str(BASELINE).unwrap());
+    for (before, with) in TOOLS_ADDED {
+        let mut changed = 0;
+        for r in all.values_mut().flatten() {
+            for t in r["tools"].as_array_mut().unwrap() {
+                let Some(d) = t["function"]["description"].as_str() else {
+                    continue;
+                };
+                assert!(!d.contains(with), "already recorded: {with}");
+                let new = d.replace(before, with);
+                changed += usize::from(new != d);
+                t["function"]["description"] = json!(new);
+            }
+        }
+        assert!(changed > 0, "not in the recording: {before}");
+    }
+    all
 }
 
 /// What the built-in configuration sends for the named scenarios: the

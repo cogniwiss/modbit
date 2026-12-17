@@ -975,6 +975,19 @@ pub fn samples() -> Vec<Sample> {
             decode: reencode::<TerminalView>,
         },
         Sample {
+            // PX-048: the person opens a terminal of their own.
+            name: "open_terminal",
+            type_name: "modbit.v1.OpenTerminal",
+            bytes: OpenTerminal {
+                task_id: id(0x77),
+                rows: 40,
+                cols: 120,
+            }
+            .encode_to_vec(),
+            expected: json!({ "taskId": idhex(0x77), "rows": 40, "cols": 120 }),
+            decode: reencode::<OpenTerminal>,
+        },
+        Sample {
             // PX-043: attaching from a cursor, with an acknowledgement window.
             name: "attach_terminal",
             type_name: "modbit.v1.AttachTerminal",

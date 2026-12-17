@@ -58,6 +58,9 @@ export const OBSERVER_SOURCE = `(() => {
     document.addEventListener('focusout', () => { focus = true; arm(); }, true);
   };
   if (document) observe();
+  // A trusted press reached this document; no detail of it leaves. Told at once, so it stands when the press takes the document away. It is not
+  // told after document.open(), which takes the listeners off the window: the host then reads the document's own count of presses.
+  for (const t of ['pointerdown', 'keydown']) addEventListener(t, (e) => { if (e.isTrusted) report({ kind: 'input' }); }, true);
   addEventListener('pageshow', () => report({ kind: 'load', coalesced: 0 }));
 })();`;
 

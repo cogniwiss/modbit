@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use tree_sitter::{Node, Parser};
 
+use crate::history::{History, HistoryNote};
+
 /// A commit with the paths it touched (mirrors the git crate's record).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommitRecord {
@@ -66,6 +68,11 @@ pub struct GraphView {
     pub tests: Vec<String>,
     /// Verification checks (check id, status) attributed to this path.
     pub evidence: Vec<(String, String)>,
+    /// The history `cochange`, `owners` and `commits` were read from, when one
+    /// of them was asked for: at which commit, how far back, or why there is
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<HistoryNote>,
 }
 
 /// Changed line ranges per path.
@@ -83,8 +90,10 @@ pub struct EvidenceGraph {
     imports: BTreeMap<String, BTreeSet<String>>,
     importers: BTreeMap<String, BTreeSet<String>>,
     test_files: BTreeSet<String>,
-    commits: Vec<CommitRecord>,
+    history: History,
     changed_lines: ChangedLines,
+    /// How many times the changed lines were set.
+    lines_set: u64,
     evidence: BTreeMap<String, Vec<(String, String)>>,
     paths: BTreeSet<String>,
     /// Raw import specifiers per file with its language: what a file says,
@@ -328,7 +337,7 @@ impl EvidenceGraph {
             .collect();
         let mut g = Self {
             revision,
-            commits,
+            history: History::of_commits(commits),
             changed_lines,
             ..Self::default()
         };
@@ -345,13 +354,13 @@ impl EvidenceGraph {
     /// redone: it depends on the other files.
     pub fn build_from_specs<'a>(
         files: impl Iterator<Item = (&'a str, Option<&'a str>, Vec<String>)>,
-        commits: Vec<CommitRecord>,
+        history: History,
         changed_lines: ChangedLines,
         revision: u64,
     ) -> Self {
         let mut g = Self {
             revision,
-            commits,
+            history,
             changed_lines,
             ..Self::default()
         };
@@ -367,6 +376,32 @@ impl EvidenceGraph {
     #[must_use]
     pub fn changed_paths(&self) -> Vec<String> {
         self.changed_lines.keys().cloned().collect()
+    }
+
+    /// The history the graph's history relations are read from.
+    #[must_use]
+    pub fn history(&self) -> &History {
+        &self.history
+    }
+
+    /// HEAD moved, or a read that failed was tried again: the history as it
+    /// is now, with the worktree's changed lines against that HEAD.
+    pub fn set_history(&mut self, history: History, changed_lines: ChangedLines) {
+        self.history = history;
+        self.set_changed_lines(changed_lines);
+    }
+
+    /// How many times the changed lines were set. They are read outside the
+    /// graph; a reader that finds another number than when it began has older
+    /// lines than the graph may have.
+    #[must_use]
+    pub fn lines_set(&self) -> u64 {
+        self.lines_set
+    }
+
+    fn set_changed_lines(&mut self, lines: ChangedLines) {
+        self.changed_lines = lines;
+        self.lines_set += 1;
     }
 
     /// The raw import specifiers of a file (for persistence).
@@ -416,7 +451,6 @@ impl EvidenceGraph {
         &mut self,
         changed: Vec<SpecUpdate>,
         changed_lines: ChangedLines,
-        commits: Option<Vec<CommitRecord>>,
         revision: u64,
     ) {
         let mut set_changed = false;
@@ -463,10 +497,7 @@ impl EvidenceGraph {
         if set_changed {
             self.resolve_all();
         }
-        self.changed_lines = changed_lines;
-        if let Some(c) = commits {
-            self.commits = c;
-        }
+        self.set_changed_lines(changed_lines);
         self.revision = revision;
     }
 
@@ -546,9 +577,9 @@ impl EvidenceGraph {
                 }
             }
         }
-        self.changed_lines = changed_lines;
+        self.set_changed_lines(changed_lines);
         if let Some(c) = commits {
-            self.commits = c;
+            self.history = History::of_commits(c);
         }
         self.revision = revision;
     }
@@ -615,7 +646,8 @@ impl EvidenceGraph {
         if want("cochange") || want("owners") || want("commits") {
             let mut co: BTreeMap<String, u32> = BTreeMap::new();
             let mut owners: BTreeMap<String, u32> = BTreeMap::new();
-            for c in &self.commits {
+            v.history = Some(self.history.note());
+            for c in &self.history.commits {
                 if !c.files.iter().any(|f| f == &q.path) {
                     continue;
                 }

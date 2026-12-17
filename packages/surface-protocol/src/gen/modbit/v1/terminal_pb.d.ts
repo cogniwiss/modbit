@@ -31,14 +31,16 @@ export declare type TerminalView = Message<"modbit.v1.TerminalView"> & {
   sessionId: string;
 
   /**
-   * the owning task; absent for a host-owned terminal
+   * the task it belongs to; absent for a host-owned terminal
    *
    * @generated from field: modbit.v1.Id task_id = 2;
    */
   taskId?: Id | undefined;
 
   /**
-   * agent | host
+   * agent: the task's agent started it; a client reads it and never types.
+   * user: the person opened it (OpenTerminal); its input is the person's.
+   * host: the Core's own.
    *
    * @generated from field: string owner = 3;
    */
@@ -492,8 +494,76 @@ export declare type TerminalResizeDone = Message<"modbit.v1.TerminalResizeDone">
 export declare const TerminalResizeDoneSchema: GenMessage<TerminalResizeDone>;
 
 /**
- * A person's keystrokes, accepted only while the attachment holds the input
- * lease (LEASE_REQUIRED otherwise); at most 64 KiB. The bytes are never
+ * Open a terminal of the person's own in the task's workspace (PX-048,
+ * docs/65 AFW-I03): the person's login shell on a PTY, started by the broker
+ * and owned by the person, never by the agent (its tools cannot list, read or
+ * type into it). The Core chooses the program. The Capability Kernel decides
+ * it under the task's lease, profile, mode and configuration; a denial is the
+ * kernel's code. Needs the session lease. The same command id opens once.
+ *
+ * @generated from message modbit.v1.OpenTerminal
+ */
+export declare type OpenTerminal = Message<"modbit.v1.OpenTerminal"> & {
+  /**
+   * @generated from field: modbit.v1.Id task_id = 1;
+   */
+  taskId?: Id | undefined;
+
+  /**
+   * 0 = the broker's default
+   *
+   * @generated from field: uint32 rows = 2;
+   */
+  rows: number;
+
+  /**
+   * @generated from field: uint32 cols = 3;
+   */
+  cols: number;
+};
+
+/**
+ * Describes the message modbit.v1.OpenTerminal.
+ * Use `create(OpenTerminalSchema)` to create a new message.
+ */
+export declare const OpenTerminalSchema: GenMessage<OpenTerminal>;
+
+/**
+ * @generated from message modbit.v1.TerminalOpened
+ */
+export declare type TerminalOpened = Message<"modbit.v1.TerminalOpened"> & {
+  /**
+   * @generated from field: modbit.v1.TerminalView terminal = 1;
+   */
+  terminal?: TerminalView | undefined;
+
+  /**
+   * the kernel's decision it was opened under
+   *
+   * @generated from field: string decision = 2;
+   */
+  decision: string;
+
+  /**
+   * the journal offset of the record
+   *
+   * @generated from field: uint64 offset = 3;
+   */
+  offset: bigint;
+};
+
+/**
+ * Describes the message modbit.v1.TerminalOpened.
+ * Use `create(TerminalOpenedSchema)` to create a new message.
+ */
+export declare const TerminalOpenedSchema: GenMessage<TerminalOpened>;
+
+/**
+ * A person's keystrokes into a terminal the person owns. An agent's terminal
+ * is read-only to every client (AGENT_TERMINAL_READ_ONLY, whoever holds its
+ * lease); on the person's own terminal the Capability Kernel decides each
+ * write (its code otherwise) and the attachment must hold the input lease
+ * (LEASE_REQUIRED otherwise); at most 64 KiB. The bytes are never
  * journaled: the task's log records that input was written and how much.
  *
  * @generated from message modbit.v1.WriteTerminal

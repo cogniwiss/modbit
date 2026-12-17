@@ -297,7 +297,7 @@ export function AgentList({ onSplit, splitIds, sessionId, connected, selectedTas
     [sessionId, projects, agents, onProjectArchived],
   );
   const renamingProject = renaming ? (projects?.projects.find((x) => x.projectId === renaming) ?? null) : null;
-  const workspaces = useMemo(() => workspaceChoices(agents.headers, projects?.projects ?? [], agents.headers.find((h) => h.taskId === selectedTaskId)?.workspaceRoot), [agents.headers, projects?.projects, selectedTaskId]);
+  const workspaces = useMemo(() => workspaceChoices(agents.headers, projects?.projects ?? [], agents.headers.find((h) => h.taskId === selectedTaskId)), [agents.headers, projects?.projects, selectedTaskId]);
 
   // ---- stored views: a per-viewer saved query (grouping, chips, sort).
   const applyView = useCallback((v: StoredView) => update((p) => ({ ...p, grouping: v.grouping, filters: { ...v.filters }, sort: v.sort })), [update]);

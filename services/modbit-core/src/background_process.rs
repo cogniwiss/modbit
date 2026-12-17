@@ -39,8 +39,10 @@ use prost::Message;
 
 use crate::runtime::{Lineage, append, typed};
 use crate::server::{Core, accept, error_code, id16, reject, require_lease, wire_id};
-use crate::terminal_stream::{broker, owner_task, sessions_of};
-use crate::verify::{KernelGate, UserEffect};
+use crate::terminal_stream::{
+    Owner, broker, opening, owner_task, sessions_of, unrecorded_open, user_gate,
+};
+use crate::verify::UserEffect;
 
 /// A reason longer than this is cut.
 const MAX_REASON_CHARS: usize = 256;
@@ -52,6 +54,11 @@ const KILL_WAIT_SECS: u64 = 10;
 fn ended_lock() -> &'static tokio::sync::Mutex<()> {
     static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
     LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+/// The Core's record of a terminal's end: the agent's, or the person's own.
+fn is_end(event_type: &str) -> bool {
+    matches!(event_type, "BackgroundProcessEnded" | "UserTerminalEnded")
 }
 
 /// What the task's log says of its terminals: the handles whose end it
@@ -73,7 +80,13 @@ fn recorded_ends(store: &EventStore, task: TaskId) -> Ends {
     for e in store
         .read_aggregate_of_types(
             task.as_bytes(),
-            &["BackgroundProcessEnded", "ProcessExited", "TerminalCreated"],
+            &[
+                "BackgroundProcessEnded",
+                "ProcessExited",
+                "TerminalCreated",
+                "UserTerminalOpened",
+                "UserTerminalEnded",
+            ],
             0,
         )
         .unwrap_or_default()
@@ -84,8 +97,8 @@ fn recorded_ends(store: &EventStore, task: TaskId) -> Ends {
             .and_then(|p| p["handle_id"].as_str().map(str::to_owned))
             .unwrap_or_default();
         match e.envelope.event_type.as_str() {
-            "BackgroundProcessEnded" => ends.by_core.insert(handle),
-            "TerminalCreated" => ends.started.insert(handle),
+            t if is_end(t) => ends.by_core.insert(handle),
+            "TerminalCreated" | "UserTerminalOpened" => ends.started.insert(handle),
             _ => ends.by_agent.insert(handle),
         };
     }
@@ -165,9 +178,7 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
         let store = core.store.lock().await;
         match store.prior_command(&record) {
             Ok(Some(CommandOutcome::Replayed(events) | CommandOutcome::Applied(events))) => {
-                let e = events
-                    .iter()
-                    .find(|e| e.envelope.event_type == "BackgroundProcessEnded");
+                let e = events.iter().find(|e| is_end(&e.envelope.event_type));
                 let payload = e
                     .and_then(|e| store.payload(&e.envelope).ok())
                     .unwrap_or_default();
@@ -190,7 +201,8 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
     let Some(info) = sessions.into_iter().find(|s| s.session_id == p.session_id) else {
         return reject(cid, "UNKNOWN_SESSION", p.session_id);
     };
-    if owner_task(&info.owner) != Some(task_id) {
+    let owner = Owner::of(&info.owner);
+    if owner.task() != Some(task_id) {
         return reject(
             cid,
             "SESSION_NOT_OWNED",
@@ -202,47 +214,27 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
     }
     // The Capability Kernel decides it, as the agent's own `shell.cancel`
     // would be decided. A denial is final and signals nothing.
-    let gate = {
-        let store = core.store.lock().await;
-        KernelGate {
-            lease: store
-                .leases_for_task(&task_id)
-                .ok()
-                .and_then(|l| l.into_iter().next()),
-            execution_profile: task.execution_profile.clone(),
-            mode: core
-                .tools
-                .tasking
-                .mode_in_force(&store, task_id)
-                .unwrap_or(modbit_domain::mode::TaskMode::Ask),
-            emergency_stopped: store
-                .session(&task.session_id)
-                .ok()
-                .flatten()
-                .and_then(|s| s.emergency_stopped_at)
-                .is_some(),
-            config: core.tools.configurations.for_task(
-                task_id,
-                &core.data_dir,
-                task.workspace_root.as_deref(),
-            ),
-        }
-    };
-    let decision = match gate.decide_user_effect(
-        "terminal.kill",
-        &format!("kill:{task_id}:{}", info.session_id),
-    ) {
-        UserEffect::Allowed(rule) => format!("allow: {rule}"),
-        UserEffect::ApprovedByCommand(why) => format!("user-command: {why}"),
-        UserEffect::Denied(code, reason) => {
-            return reject(
-                cid,
-                &code,
-                format!(
-                    "the Capability Kernel denied stopping terminal {}: {reason}",
-                    info.session_id
-                ),
-            );
+    // A person ending the shell they opened themselves narrows what runs and
+    // asks nobody: no mode, configuration or emergency stop keeps it alive.
+    let decision = if matches!(owner, Owner::User(_)) {
+        "owner: the person's own terminal".to_owned()
+    } else {
+        match user_gate(core, &task).await.decide_user_effect(
+            "terminal.kill",
+            &format!("kill:{task_id}:{}", info.session_id),
+        ) {
+            UserEffect::Allowed(rule) => format!("allow: {rule}"),
+            UserEffect::ApprovedByCommand(why) => format!("user-command: {why}"),
+            UserEffect::Denied(code, reason) => {
+                return reject(
+                    cid,
+                    &code,
+                    format!(
+                        "the Capability Kernel denied stopping terminal {}: {reason}",
+                        info.session_id
+                    ),
+                );
+            }
         }
     };
     let _guard = ended_lock().lock().await;
@@ -289,19 +281,22 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
     let (killed, event) = match &exit {
         Some(x) => (
             true,
-            TaskEvent::BackgroundProcessEnded {
-                handle_id: info.session_id.clone(),
-                how: "KILLED".into(),
-                exit_code: x.exit_code,
-                signal: x.signal,
-                output_ref: x.output_ref.clone(),
-                total_bytes: x.total_bytes,
-                timed_out: x.timed_out,
-                ended_by,
-                reason: reason.clone(),
-                source: "KILL_COMMAND".into(),
-                decision: decision.clone(),
-            },
+            ended_record(
+                owner,
+                EndFacts {
+                    handle_id: info.session_id.clone(),
+                    how: "KILLED",
+                    exit_code: x.exit_code,
+                    signal: x.signal,
+                    output_ref: x.output_ref.clone(),
+                    total_bytes: x.total_bytes,
+                    timed_out: x.timed_out,
+                    ended_by,
+                    reason: reason.clone(),
+                    source: "KILL_COMMAND",
+                    decision: decision.clone(),
+                },
+            ),
         ),
         None => {
             // It had ended before the command ran. When its end is already on
@@ -310,7 +305,11 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
             if by_core.contains(&info.session_id) {
                 let store = core.store.lock().await;
                 let p = store
-                    .read_aggregate_of_types(task_id.as_bytes(), &["BackgroundProcessEnded"], 0)
+                    .read_aggregate_of_types(
+                        task_id.as_bytes(),
+                        &["BackgroundProcessEnded", "UserTerminalEnded"],
+                        0,
+                    )
                     .unwrap_or_default()
                     .into_iter()
                     .filter_map(|e| store.payload(&e.envelope).ok())
@@ -333,11 +332,7 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
         aggregate_type: AggregateType::Task,
         aggregate_id: *task_id.as_bytes(),
         expected_sequence: None,
-        events: vec![typed(
-            "BackgroundProcessEnded",
-            &event,
-            Actor::User(core.user_id),
-        )],
+        events: vec![typed(event.event_type(), &event, Actor::User(core.user_id))],
     };
     let mut store = core.store.lock().await;
     let (events, replayed) = match store.execute_command(record, req) {
@@ -358,26 +353,82 @@ pub(crate) async fn kill_terminal(core: &Core, env: CommandEnvelope) -> CommandA
 }
 
 /// The event for a process the broker reports as ended.
-fn ended_event(info: &modbit_terminal::SessionInfo, source: &str, decision: &str) -> TaskEvent {
-    TaskEvent::BackgroundProcessEnded {
-        handle_id: info.session_id.clone(),
-        how: if info.lost {
-            "LOST"
-        } else if info.cancelled {
-            "KILLED"
-        } else {
-            "EXITED"
+fn ended_event(
+    info: &modbit_terminal::SessionInfo,
+    source: &'static str,
+    decision: &str,
+) -> TaskEvent {
+    ended_record(
+        Owner::of(&info.owner),
+        EndFacts {
+            handle_id: info.session_id.clone(),
+            how: if info.lost {
+                "LOST"
+            } else if info.cancelled {
+                "KILLED"
+            } else {
+                "EXITED"
+            },
+            exit_code: info.exit_code,
+            signal: None,
+            output_ref: info.output_ref.clone(),
+            total_bytes: info.bytes_so_far,
+            timed_out: info.timed_out,
+            ended_by: String::new(),
+            reason: String::new(),
+            source,
+            decision: decision.into(),
+        },
+    )
+}
+
+/// How a terminal ended, whoever it belongs to.
+struct EndFacts {
+    handle_id: String,
+    how: &'static str,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    output_ref: String,
+    total_bytes: u64,
+    timed_out: bool,
+    ended_by: String,
+    reason: String,
+    source: &'static str,
+    decision: String,
+}
+
+/// The record of an end. The person's own terminal has its own event, which
+/// no wake reads and no protocol state materializes: it was never a handle of
+/// the agent's.
+fn ended_record(owner: Owner, f: EndFacts) -> TaskEvent {
+    if matches!(owner, Owner::User(_)) {
+        TaskEvent::UserTerminalEnded {
+            handle_id: f.handle_id,
+            how: f.how.into(),
+            exit_code: f.exit_code,
+            signal: f.signal,
+            output_ref: f.output_ref,
+            total_bytes: f.total_bytes,
+            timed_out: f.timed_out,
+            ended_by: f.ended_by,
+            reason: f.reason,
+            source: f.source.into(),
+            decision: f.decision,
         }
-        .into(),
-        exit_code: info.exit_code,
-        signal: None,
-        output_ref: info.output_ref.clone(),
-        total_bytes: info.bytes_so_far,
-        timed_out: info.timed_out,
-        ended_by: String::new(),
-        reason: String::new(),
-        source: source.into(),
-        decision: decision.into(),
+    } else {
+        TaskEvent::BackgroundProcessEnded {
+            handle_id: f.handle_id,
+            how: f.how.into(),
+            exit_code: f.exit_code,
+            signal: f.signal,
+            output_ref: f.output_ref,
+            total_bytes: f.total_bytes,
+            timed_out: f.timed_out,
+            ended_by: f.ended_by,
+            reason: f.reason,
+            source: f.source.into(),
+            decision: f.decision,
+        }
     }
 }
 
@@ -396,8 +447,10 @@ fn watch_every() -> std::time::Duration {
 }
 
 /// Watch the broker's sessions for task-owned processes that ended without a
-/// record on their task's log, and record them (once each). Runs for the
-/// life of the Core; with no broker there is nothing to watch.
+/// record on their task's log, and record them (once each); and for a
+/// person's terminal whose start no log has, because the Core that started it
+/// died first. Runs for the life of the Core; with no broker there is nothing
+/// to watch.
 pub(crate) fn spawn_watcher(core: Arc<Core>) {
     if core.tools.execd.is_none() {
         return;
@@ -410,6 +463,8 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
         // `shell.start` is a terminal whose end is news).
         let mut seen: HashSet<String> = HashSet::new();
         let mut waiting: HashMap<String, std::time::Instant> = HashMap::new();
+        // The person's terminals whose start is known to be on the log.
+        let mut opened: HashSet<String> = HashSet::new();
         loop {
             tokio::time::sleep(every).await;
             let Ok((mut client, _)) = broker(&core).await else {
@@ -418,11 +473,52 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
             let Ok(sessions) = sessions_of(&mut client).await else {
                 continue;
             };
+            for info in &sessions {
+                let Owner::User(task_id) = Owner::of(&info.owner) else {
+                    continue;
+                };
+                if opened.contains(&info.session_id) {
+                    continue;
+                }
+                // An open in progress writes its own record.
+                let Ok(_opening) = opening().try_lock() else {
+                    break;
+                };
+                let mut store = core.store.lock().await;
+                let Ok(Some(task)) = store.task(&task_id) else {
+                    continue;
+                };
+                if !recorded_ends(&store, task_id)
+                    .started
+                    .contains(&info.session_id)
+                {
+                    let Some(event) = unrecorded_open(info) else {
+                        continue;
+                    };
+                    if append(
+                        &mut store,
+                        &core,
+                        Lineage::task(core.tenant_id, task.session_id, task_id),
+                        AggregateType::Task,
+                        *task_id.as_bytes(),
+                        vec![typed(
+                            event.event_type(),
+                            &event,
+                            Actor::Core("background-watcher".into()),
+                        )],
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
+                }
+                opened.insert(info.session_id.clone());
+            }
             for info in sessions {
                 if info.running || seen.contains(&info.session_id) {
                     continue;
                 }
-                let Some(task_id) = owner_task(&info.owner) else {
+                let Some(task_id) = Owner::of(&info.owner).task() else {
                     seen.insert(info.session_id);
                     continue;
                 };
@@ -453,6 +549,7 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
                     }
                     continue;
                 }
+                let ended = ended_event(&info, "WATCHER", "");
                 let _ = append(
                     &mut store,
                     &core,
@@ -460,8 +557,8 @@ pub(crate) fn spawn_watcher(core: Arc<Core>) {
                     AggregateType::Task,
                     *task_id.as_bytes(),
                     vec![typed(
-                        "BackgroundProcessEnded",
-                        &ended_event(&info, "WATCHER", ""),
+                        ended.event_type(),
+                        &ended,
                         Actor::Core("background-watcher".into()),
                     )],
                 );

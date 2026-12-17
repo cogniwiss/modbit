@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packagedExecutable } from "./packaged-app.js";
-import { startAndOpen } from "./support/conversation-harness.ts";
+import { runTask } from "./support/new-task.ts";
 import { closeApp, launch, makeRepo } from "./support/ui-harness.ts";
 
 type Body = { tools: unknown; messages: { role: string; content: string }[] };
@@ -53,7 +53,8 @@ async function firstRequest(env: Record<string, string>): Promise<Body> {
   const repo = makeRepo(mkdtempSync(join(tmpdir(), "modbit-harness-repo-")));
   const { app, page } = await launch(mkdtempSync(join(tmpdir(), "modbit-harness-data-")), { env: { MODBIT_OPENAI_BASE_URL: model.url, ...env } });
   try {
-    await startAndOpen(page, "Explain the repository", repo);
+    // Not startAndOpen: a fast task is under review, its conversation gone, before that has seen it load (hosted Linux).
+    await runTask(page, "Explain the repository", repo);
     await expect.poll(() => model.seen.length, { timeout: 60_000 }).toBeGreaterThan(0);
     return model.seen[0]!;
   } finally {

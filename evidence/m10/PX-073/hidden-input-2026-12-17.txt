@@ -1,0 +1,79 @@
+PX-073: the agent's input in a view nobody has open. 2026-12-17, macOS arm64 and Linux arm64 (Docker, Xvfb), Electron 45.7.0.
+
+FOUND BY hosted CI, run 49972374815 on d1a2bfb0: packaged ubuntu-latest and packaged windows-latest, the same 5 tests each
+(browser-boundary:252, :361; browser-hardening:55, :173, :429); desktop E2E macos-latest, 1 test (browser-emulation:215).
+Every one is a click the host answered as done that the page never got.
+
+PROBE, a bare Electron main process with no test driver: one WebContentsView off the window, a page with one button.
+  off the window                                0/3 clicks arrive; the press is not acknowledged within 1.5 s; not delivered later either
+  the same view in the window                   3/3
+  focus emulation (what Playwright turns on)    0/5 clicks without waiting for a frame, 5/5 after one on macOS, 0/5 on Linux
+  beside the window, awake, one frame drawn     macOS 12/12, Linux 12/12, also minimised; frame in 1 to 64 ms
+  beside the window, awake, two frames          macOS and Linux 40/40 first use; later uses take 1 to 2 s (one frame a second for a page
+                                                whose picture is on no screen), which a 2 s limit missed 1 time in 6
+  a cross-site frame, through the page          Linux 2/3 in the plain case; macOS 0/3 minimised (the outer page got the press)
+  a cross-site frame, through its own session   3/3 on both, plain and minimised
+So a Playwright run passes or fails by which comes first, and a person's run with the panel closed lost the input.
+
+RED: browser-unwatched.spec.ts on the unfixed product, 2 of 2 fail: the first click TARGET_OCCLUDED ("nothing is at the click point": the
+view had no size), the key answered SUCCESS with no keydown in the page, the frame's click answered SUCCESS "at -125,-111".
+
+FIXED: browser-unwatched.spec.ts --repeat-each=15: 30 of 30.
+
+MUTATIONS on macOS, each undone alone:
+  not kept awake                  caught (2 failed)
+  the view has no size            caught (2 failed)
+  the cover check removed         caught (2 failed)
+  a frame's press by the page     caught (1 failed, minimised; the agent was told OUTCOME_UNKNOWN, not done)
+  not put in the window           SURVIVES on macOS; the probe shows Linux needs it (0/5 without)
+  no frame awaited                SURVIVES on macOS; the probe shows it is needed when the press follows at once
+The last two rest on the probe until hosted Linux runs the spec.
+
+REVIEW OF 5dfa894e, repaired the same day. macOS arm64 only. Two reviewers ran the app without a driver; each fault was run again here.
+
+RED on 5dfa894e, the new specs in browser-unwatched.spec.ts (an unknown outcome latches the session and ends a scripted run, so later steps were not reached):
+  a click in a document rewritten by document.open            arrived, answered OUTCOME_UNKNOWN, session latched
+  a click in a half-size frame of the page                    pressed at the unscaled point, off the button, answered SUCCESS
+  a click in another site's half-size frame, cover over it    pressed through the cover, answered SUCCESS
+  a click in a frame inside another site's frame              sent to the page at the frame's own coordinates, OUTCOME_UNKNOWN
+  a click in another site's frame, phone at a scale, minimised  lost, OUTCOME_UNKNOWN
+  an emergency stop, a takeover during the wait for a frame   the click and the key were sent all the same
+  The other cases of those specs (a sandboxed frame, a page under CSP sandbox, a key in a frame out of view, a page that overrides
+  elementFromPoint) had failed in the reviewers' own runs; here each is shown by undoing its guard, below.
+
+PROBES, a bare Electron main process, plain and minimised (no listener at all and synthetic events: plain only):
+  a sandboxed document draws frames and runs the host's listeners; its timers never fire, and the wait for a frame ended in a timer
+  performance.eventCounts, read in the host's world, counts a trusted press after document.open, in a sandboxed document, behind a page
+    listener that stops the event, and with no listener at all; synthetic events are not counted
+  a frame's own session takes the frame's own coordinates at page scales 1, 0.9 and 0.5; by way of the page it is missed when minimised
+
+MUTATIONS, each undone alone, all caught by browser-unwatched.spec.ts (16 of 16):
+  a timer in the wait for a frame; the document's own count not read; a key without the scroll; a frame's press by way of the page while
+  emulated; the frame's scale left out; its padding left out; a turned frame not refused; the holder of a nested frame not looked up; a
+  frame whose holder was not read taken for the page; asked in the page's world; pressed without asking where the pointer is; no check of
+  the stop and the lease before the pointer moves, before the press, before a key, before a fill, before a choice.
+
+GREEN: browser-unwatched.spec.ts --repeat-each=10: 110 of 110. All browser specs, apps-browser and workers: 47 of 47.
+
+NOT SHOWN: the same check before a credential is filled (the same code as a fill, no spec of its own); any of this on Linux or Windows
+(the hosted runs will); a page that puts something else under the pointer in the moment between the last look and the press.
+
+LATER THE SAME DAY, on 507d8b3a, which repairs the review's faults.
+
+PACKAGED, macOS arm64 (unsigned): browser-boundary, browser-hardening, browser-emulation, packaged-harness: 20 of 20.
+
+LINUX, the real app with the real Core in a local container (Debian 12, arm64, xvfb; the hosted runners are Ubuntu on x64, and this is the
+development build, not the package):
+  browser-unwatched, -boundary, -hardening, -emulation, two rounds: 29 of 29, then 28 of 29.
+  The one failure was the test's: browser-boundary.spec.ts:102 asked that nothing at all be sent to the page while the denied methods were
+  tried, and the Core's own reading of the page at the end of the turn fell in that window (Page.getFrameTree, DOM.getDocument,
+  Accessibility.getFullAXTree, DOM.getBoxModel; no denied method). It now asks that no denied method was sent, and that the recorder
+  recorded. Corrected: 12 of 12 on Linux, 5 of 5 on macOS.
+  browser-unwatched --repeat-each=3: 33 of 33.
+
+MUTATIONS on Linux, the first two cases of browser-unwatched, twice each:
+  not put in the window    caught, 4 of 4 failed
+  not kept awake           caught, 4 of 4 failed
+  no frame awaited         SURVIVES, 4 of 4 passed: no spec shows on either system that the wait is needed; it rests on the probe
+
+STILL NOT SHOWN: anything on Windows; the package on Linux; x64 Linux.
