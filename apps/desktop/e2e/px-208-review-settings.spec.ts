@@ -412,10 +412,13 @@ test("QUAL-PX-208: Review and Settings in the page shape: change sets and findin
     });
 
     // Every listed key is taken by the running app in its context. Anywhere and single keys: pressed with nothing focused, on home.
+    // What the last key opened can show after home was looked for and found: look again until home is up (seen on Linux hosted runners).
     const home = async () => {
-      if ((await page.getByTestId("settings-nav").count()) > 0) await page.getByTestId("nav-back").click();
-      if ((await page.getByTestId("goal").count()) === 0 || !(await page.getByTestId("goal").isVisible())) await page.getByTestId("agents-new-task").click();
-      await expect(page.getByTestId("goal")).toBeVisible();
+      await expect(async () => {
+        if ((await page.getByTestId("settings-nav").count()) > 0) await page.getByTestId("nav-back").click({ timeout: 2_000 });
+        if (!(await page.getByTestId("goal").isVisible())) await page.getByTestId("agents-new-task").click({ timeout: 2_000 });
+        await expect(page.getByTestId("goal")).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
     };
     const settle = async () => {
       for (let i = 0; i < 3 && (await page.locator('[role="dialog"], [data-testid="palette"], [data-testid="confirm"]').count()) > 0; i++) await page.keyboard.press("Escape");
