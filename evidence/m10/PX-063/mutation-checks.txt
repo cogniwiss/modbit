@@ -48,3 +48,41 @@ CAUGHT: lease fence of AddProjectMember removed
 CAUGHT: lease fence of RemoveProjectMember removed
   file: services/modbit-core/src/projects.rs
   test: qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing FAILED
+
+After the review fixes, 2026-12-17, the same way. The check "a removed worktree forgets its checkout" was made again, since its code moved.
+
+CAUGHT: CreateProject binds to the path it is given
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+CAUGHT: ListProjects narrows by the path it is given
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+CAUGHT: a task is judged by its checkout only
+  file: services/modbit-core/src/projects.rs
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED
+CAUGHT: a worktree made from a worktree is followed one step
+  file: services/modbit-core/src/worktrees.rs
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED
+CAUGHT: unreadable approvals are none
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: unreadable open tasks are none
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: an unreadable task log is empty
+  file: services/modbit-core/src/attention.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: unreadable worktrees are none
+  file: services/modbit-core/src/transcript.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: attention that cannot be read is none in the headers
+  file: services/modbit-core/src/transcript.rs
+  test: qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors FAILED
+CAUGHT: the dialog offers the selected task's own root
+  file: apps/desktop/src/renderer/projects/project-model.ts
+  test: workspace choices: the selected task's worktree is not a workspace; the checkout it was made from is, and is first FAILED
+CAUGHT: a removed worktree forgets its checkout
+  file: services/modbit-core/src/worktrees.rs
+  test: qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own_repositorys_project FAILED
+  test: qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task FAILED
+  test: qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there FAILED
