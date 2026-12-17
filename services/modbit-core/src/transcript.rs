@@ -1636,20 +1636,21 @@ pub(crate) fn headers(
         digests
             .get(&t.task_id)
             .is_some_and(|d| d.attention_events > 0)
-    });
-    let pending: std::collections::HashSet<_> = store
-        .approvals_for_session(&session)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|a| a.state == ApprovalState::Requested)
-        .map(|a| a.task_id)
+    })
+    .map_err(|e| ("STORE_ERROR", e.to_string()))?;
+    // Every approval still requested is an attention item of its own kind.
+    let pending: std::collections::HashSet<_> = items
+        .iter()
+        .filter(|i| i.kind == "APPROVAL")
+        .map(|i| i.task_id)
         .collect();
     let projects =
         crate::projects::memberships(store).map_err(|e| ("STORE_ERROR", e.to_string()))?;
     // A task that works in a worktree of its own names the checkout the
     // worktree was made from (`checkout_root`): the repository the person
     // knows. Its `workspace_root` stays the root it really works in.
-    let worktrees = crate::worktrees::registry_of_session(store, &session);
+    let worktrees = crate::worktrees::read_registry_of_session(store, &session)
+        .map_err(|e| ("STORE_ERROR", e.to_string()))?;
     let checkout_of = |root: &str| -> Option<String> {
         worktrees
             .iter()

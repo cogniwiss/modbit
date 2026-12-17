@@ -18,7 +18,6 @@ use std::collections::HashMap;
 
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::project::{self, ProjectEvent};
-use modbit_domain::task::Task;
 use modbit_domain::{ProjectId, SessionId, TaskId};
 use modbit_event_store::{
     AppendRequest, CommandOutcome, CommandRecord, EventStore, ProjectMemberRow, ProjectRow,
@@ -339,18 +338,28 @@ async fn run(
             let p = wire::ListProjects::decode(env.payload.as_slice())
                 .map_err(|_| bad("ListProjects"))?;
             let store = core.store.lock().await;
-            let want =
-                (!p.workspace_root.trim().is_empty()).then(|| canonical_root(&p.workspace_root));
+            // A worktree's path finds the projects of its checkout, as a create
+            // with that path binds to it.
+            let want = if p.workspace_root.trim().is_empty() {
+                None
+            } else {
+                let root = canonical_root(&p.workspace_root);
+                Some(
+                    crate::worktrees::recorded_checkouts_of(&store, &root)
+                        .map_err(|e| store_err(&e))?,
+                )
+            };
             let mut reader = Reader::new(core, &store);
             let mut out = Vec::new();
             for row in store.projects().map_err(|e| store_err(&e))? {
                 if row.archived && !p.include_archived {
                     continue;
                 }
-                if want
-                    .as_deref()
-                    .is_some_and(|w| !crate::worktrees::same_path(w, &row.workspace_root))
-                {
+                if want.as_ref().is_some_and(|places| {
+                    !places
+                        .iter()
+                        .any(|w| crate::worktrees::same_path(w, &row.workspace_root))
+                }) {
                     continue;
                 }
                 out.push(reader.view(&row)?);
@@ -553,7 +562,13 @@ async fn create(
     if p.workspace_root.trim().is_empty() {
         return Err(fail("BAD_PAYLOAD", "workspace_root required"));
     }
+    // A worktree's path stands for the checkout it was made from: a project is
+    // bound for good, and a worktree is cleaned up.
     let root = canonical_root(&p.workspace_root);
+    let root = crate::worktrees::recorded_checkouts_of(&store, &root)
+        .map_err(|e| store_err(&e))?
+        .pop()
+        .unwrap_or(root);
     check_unique(&store, &root, &name, None)?;
     project::check_room(live_in(&store, &root, None)?.len()).map_err(from_domain)?;
     let event = ProjectEvent::ProjectCreated {
@@ -641,18 +656,6 @@ async fn archive(
     append(core, &mut store, record, actor, session, id, &event)
 }
 
-/// The workspace a task belongs to as a project sees it: the checkout a
-/// worktree task was made from (also after the worktree was cleaned up), else
-/// the root it works in.
-fn workspace_of(store: &EventStore, task: &Task) -> Result<Option<String>, Failure> {
-    let Some(root) = task.workspace_root.as_deref() else {
-        return Ok(None);
-    };
-    let origin = crate::worktrees::recorded_origin_of(store, task.session_id, root)
-        .map_err(|e| store_err(&e))?;
-    Ok(Some(origin.unwrap_or_else(|| root.to_owned())))
-}
-
 async fn membership(
     core: &Core,
     record: CommandRecord,
@@ -700,11 +703,18 @@ async fn membership(
         .task(&task_id)
         .map_err(|e| store_err(&e))?
         .ok_or_else(|| fail("UNKNOWN_TASK", task_id.to_string()))?;
-    let root = workspace_of(&store, &task)?;
-    // The workspace guard compares the way the rest of the Core does.
-    let same = root
-        .as_deref()
-        .is_some_and(|r| crate::worktrees::same_path(r, &row.workspace_root));
+    // A task belongs where it works and to the checkout its worktree was made
+    // from, also after the worktree was cleaned up. The workspace guard
+    // compares the way the rest of the Core does.
+    let places = match task.workspace_root.as_deref() {
+        Some(root) => {
+            crate::worktrees::recorded_checkouts_of(&store, root).map_err(|e| store_err(&e))?
+        }
+        None => Vec::new(),
+    };
+    let same = places
+        .iter()
+        .any(|r| crate::worktrees::same_path(r, &row.workspace_root));
     let candidate = project::Candidate {
         task_id,
         origin: task.origin,
@@ -712,7 +722,7 @@ async fn membership(
         workspace_root: if same {
             Some(row.workspace_root.as_str())
         } else {
-            root.as_deref()
+            places.last().map(String::as_str)
         },
     };
     let members = store.project_members(&id).map_err(|e| store_err(&e))?.len();

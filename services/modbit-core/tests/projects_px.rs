@@ -12,10 +12,11 @@ use modbit_domain::project::{MAX_LIVE_PROJECTS_PER_WORKSPACE, MAX_MEMBERS};
 use modbit_protocol::client::{Client, ClientError};
 use modbit_protocol::v1::{
     AddProjectMember, AgentHeaders, AgentStatusClass, ApprovalResolvedAck, ArchiveProject,
-    ArchiveTask, CancelTask, CommandStatus, CreateProject, CreateTask, GetAgentHeaders, GetProject,
-    Id, InvokeTool, ListProjects, ListWorktrees, ProjectChanged, ProjectList, ProjectView,
-    RemoveProjectMember, RemoveWorktree, RenameProject, ResolveApproval, SessionLeaseAcquired,
-    TaskArchived, TaskCreated, TaskIsolation, ToolInvoked, WorktreeList, WorktreeRemoval,
+    ArchiveTask, CancelTask, CommandStatus, CreateProject, CreateTask, GetAgentHeaders,
+    GetAttention, GetProject, Id, InvokeTool, ListProjects, ListWorktrees, ProjectChanged,
+    ProjectList, ProjectView, RemoveProjectMember, RemoveWorktree, RenameProject, ResolveApproval,
+    SessionLeaseAcquired, TaskArchived, TaskCreated, TaskIsolation, ToolInvoked, WorktreeList,
+    WorktreeRemoval,
 };
 use prost::Message;
 use px_common::{
@@ -1877,6 +1878,51 @@ impl Fx {
         assert_eq!(r.archived, archived);
     }
 
+    /// Remove a worktree of an ended task as soon as the cleanup rule allows.
+    async fn clean_up(&mut self, worktree_id: &str) {
+        // Past the 1 ms protection window: the Core says when it is.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            match self.remove_worktree(worktree_id, false, true).await {
+                Ok(r) => {
+                    assert!(r.removed, "{r:?}");
+                    break;
+                }
+                Err((code, why)) => {
+                    assert_eq!(code, "WORKTREE_PROTECTED", "{why}");
+                    assert!(std::time::Instant::now() < deadline, "{why}");
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+    }
+
+    /// A task that works in `root` and was cancelled, so it is no draft.
+    async fn ended_task_in(&mut self, root: &str, isolation: TaskIsolation) -> Id {
+        let msg = CreateTask {
+            session_id: Some(self.session.clone()),
+            goal_text: "ended".into(),
+            execution_profile: "local_trusted".into(),
+            origin: "cli".into(),
+            workspace_root: root.into(),
+            isolation: isolation as i32,
+            ..Default::default()
+        };
+        let (t, _): (TaskCreated, bool) = self
+            .call(rand_id(), "CreateTask", msg.encode_to_vec(), true)
+            .await
+            .unwrap();
+        let t = t.task_id.unwrap();
+        let msg = CancelTask {
+            task_id: Some(t.clone()),
+        };
+        let _: (modbit_protocol::v1::TaskCancelRequested, bool) = self
+            .call(rand_id(), "CancelTask", msg.encode_to_vec(), true)
+            .await
+            .unwrap();
+        t
+    }
+
     /// One read by its command type, with the refusal kept.
     async fn read<R: prost::Message + Default>(
         &mut self,
@@ -2025,21 +2071,7 @@ async fn qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own
     let (ra, rb) = (fx.root(0), fx.root(1));
     let task = fx.isolated_task(0, 0x20, true).await;
     let w = fx.worktrees().await.worktrees[0].clone();
-    // Past the 1 ms protection window: the Core says when it is.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        match fx.remove_worktree(&w.worktree_id, false, true).await {
-            Ok(r) => {
-                assert!(r.removed, "{r:?}");
-                break;
-            }
-            Err((code, why)) => {
-                assert_eq!(code, "WORKTREE_PROTECTED", "{why}");
-                assert!(std::time::Instant::now() < deadline, "{why}");
-                tokio::task::yield_now().await;
-            }
-        }
-    }
+    fx.clean_up(&w.worktree_id).await;
     assert!(!Path::new(&w.path).exists(), "the worktree is gone");
     let mine = fx.create_project("Mine", &ra).await.unwrap();
     let other = fx.create_project("Other", &rb).await.unwrap();
@@ -2057,6 +2089,112 @@ async fn qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own
     fx.core.kill();
 }
 
+/// A client may name a worktree's path where it means the workspace: the header
+/// of a task in a worktree of its own carries that path. The project is bound
+/// to the checkout the worktree was made from, while the worktree is there and
+/// after its cleanup, so the task that worked there joins it.
+#[tokio::test]
+async fn qual_px_063_a_project_made_at_a_worktrees_path_is_bound_to_its_checkout_and_takes_its_task()
+ {
+    let mut fx = Fx::new(1, &[("MODBIT_WORKTREE_PROTECT_MS", "1")]).await;
+    let root = fx.root(0);
+    let task = fx.isolated_task(0, 0x20, true).await;
+    let path = fx.headers().await.headers[0].workspace_root.clone();
+    assert_ne!(Path::new(&path), Path::new(&root));
+    let w = fx.worktrees().await.worktrees[0].clone();
+
+    for (when, name) in [("while it is there", "Live"), ("once removed", "Gone")] {
+        if name == "Gone" {
+            fx.clean_up(&w.worktree_id).await;
+            assert!(!Path::new(&path).exists(), "the worktree is gone");
+            assert_eq!(fx.headers().await.headers[0].workspace_root, path);
+        }
+        let p = fx.create_project(name, &path).await.unwrap();
+        assert_eq!(p.workspace_root, root, "{when}");
+        fx.add(&p, &task).await.unwrap();
+        assert_eq!(ids(&fx.get(&p).await), sorted(&[&task]), "{when}");
+        fx.remove(&p, &task).await.unwrap();
+        // It is one workspace: names are unique across both spellings, and the
+        // list narrowed to either holds the project.
+        assert_eq!(
+            code(fx.create_project(name, &root).await),
+            "PROJECT_NAME_TAKEN",
+            "{when}"
+        );
+        for spelled in [&path, &root] {
+            let l: ProjectList = fx
+                .read(
+                    "ListProjects",
+                    ListProjects {
+                        workspace_root: spelled.clone(),
+                        include_archived: false,
+                    }
+                    .encode_to_vec(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                l.projects.iter().any(|q| q.project_id == p.project_id),
+                "{when}: {spelled}"
+            );
+        }
+    }
+    fx.core.kill();
+}
+
+/// A project already bound to a worktree's path (made before the log knew the
+/// path as one) keeps taking the tasks that work there. A worktree made from a
+/// worktree leads back to the repository, so its task joins either project.
+#[tokio::test]
+async fn qual_px_063_a_stored_project_at_a_worktrees_path_still_takes_the_tasks_that_work_there() {
+    let mut fx = Fx::new(2, &[("MODBIT_WORKTREE_PROTECT_MS", "1")]).await;
+    let (ra, rb) = (fx.root(0), fx.root(1));
+    let wt = modbit_tools::direct::worktree_root(Path::new(&ra))
+        .unwrap()
+        .join("feature")
+        .to_string_lossy()
+        .into_owned();
+    let stored = fx.create_project("Stored", &wt).await.unwrap();
+    let repo = fx.create_project("Repo", &ra).await.unwrap();
+    let other = fx.create_project("Other", &rb).await.unwrap();
+    let maker = fx.draft_task(0, 0x20).await;
+    let r = fx
+        .invoke(
+            &maker,
+            "git.worktree.create",
+            json!({"branch": "task/feature", "path": wt.replace('\\', "/")}).to_string(),
+        )
+        .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+
+    let there = fx.ended_task_in(&wt, TaskIsolation::None).await;
+    let nested = fx.ended_task_in(&wt, TaskIsolation::Worktree).await;
+    for t in [&there, &nested] {
+        assert_eq!(code(fx.add(&other, t).await), "WORKSPACE_MISMATCH");
+        for p in [&stored, &repo] {
+            fx.add(p, t).await.unwrap();
+            fx.remove(p, t).await.unwrap();
+        }
+    }
+    // Also once the nested worktree is gone.
+    let w = fx
+        .worktrees()
+        .await
+        .worktrees
+        .into_iter()
+        .find(|w| w.task_id.as_ref() == Some(&nested))
+        .unwrap();
+    fx.clean_up(&w.worktree_id).await;
+    for p in [&stored, &repo] {
+        fx.add(p, &nested).await.unwrap();
+        fx.remove(p, &nested).await.unwrap();
+    }
+    // The repository's own tasks are not the stored project's.
+    let plain = fx.cancelled_task(0, 0x40).await;
+    assert_eq!(code(fx.add(&stored, &plain).await), "WORKSPACE_MISMATCH");
+    fx.core.kill();
+}
+
 /// Rename one table of a running Core's database, as damage to the file
 /// would make it unreadable: the Core's next read of it fails.
 fn rename_table(db: &Path, from: &str, to: &str) {
@@ -2065,6 +2203,17 @@ fn rename_table(db: &Path, from: &str, to: &str) {
         .unwrap();
     conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to};"))
         .unwrap();
+}
+
+/// The same for one column, which only some reads of the table use.
+fn rename_column(db: &Path, table: &str, from: &str, to: &str) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    conn.execute_batch(&format!(
+        "ALTER TABLE {table} RENAME COLUMN {from} TO {to};"
+    ))
+    .unwrap();
 }
 
 /// What the Core could not read it does not report as absent: every read that
@@ -2127,6 +2276,101 @@ async fn qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_
         .await
         .unwrap();
     assert_eq!(ids(&l.projects[0]), sorted(&[&t]));
+    fx.core.kill();
+}
+
+/// The counts that ask a person to act are not made smaller by a failed read:
+/// the approvals, the open tasks, a task's own log and the worktrees.
+#[tokio::test]
+async fn qual_px_063_approvals_attention_and_worktrees_the_core_cannot_read_are_errors() {
+    let mut fx = Fx::new(1, &[]).await;
+    let root = fx.root(0);
+    let needy = fx.finished_task(0, 0x50).await;
+    let p = fx.create_project("Waiting", &root).await.unwrap();
+    fx.add(&p, &needy).await.unwrap();
+    fx.pending_approval(&needy, 0, "wt-a").await;
+    let before = fx.get(&p).await.rollup.unwrap();
+    assert_eq!(before.pending_approvals, 1);
+    assert!(before.attention_items > 0);
+    let attention = GetAttention {
+        session_id: Some(fx.session.clone()),
+    }
+    .encode_to_vec();
+    let headers = GetAgentHeaders {
+        session_id: Some(fx.session.clone()),
+        include_archived: true,
+    }
+    .encode_to_vec();
+    let project = GetProject {
+        project_id: p.project_id.clone(),
+    }
+    .encode_to_vec();
+    let list = ListProjects::default().encode_to_vec();
+    let all = [
+        ("GetAttention", &attention),
+        ("GetAgentHeaders", &headers),
+        ("GetProject", &project),
+        ("ListProjects", &list),
+    ];
+    let mut wrong = Vec::new();
+    for table in ["approvals", "tasks", "events"] {
+        rename_table(&fx.db(), table, "unreadable");
+        for (kind, payload) in all {
+            match fx
+                .c
+                .command(envelope_fenced(rand_id(), kind, payload.clone(), None))
+                .await
+            {
+                Err(ClientError::Rejected { code, .. }) => {
+                    assert_eq!(code, "STORE_ERROR", "{kind} without {table}");
+                }
+                Ok(_) => wrong.push(format!("{kind} answered without {table}")),
+                Err(e) => panic!("{kind}: {e}"),
+            }
+        }
+        rename_table(&fx.db(), "unreadable", table);
+    }
+    // The open tasks alone: the approvals are found without this column.
+    rename_column(&fx.db(), "tasks", "goal_text", "unreadable");
+    match fx
+        .c
+        .command(envelope_fenced(rand_id(), "GetAttention", attention, None))
+        .await
+    {
+        Err(ClientError::Rejected { code, .. }) => assert_eq!(code, "STORE_ERROR"),
+        Ok(_) => wrong.push("GetAttention answered without the open tasks".into()),
+        Err(e) => panic!("{e}"),
+    }
+    rename_column(&fx.db(), "tasks", "unreadable", "goal_text");
+    assert_eq!(fx.get(&p).await.rollup.unwrap(), before);
+    fx.core.kill();
+
+    // The worktrees alone: the digest the headers start from does not use this
+    // column of the log, the read of the worktree events does, and a cancelled
+    // task has no attention item to read.
+    let mut fx = Fx::new(1, &[]).await;
+    fx.isolated_task(0, 0x20, true).await;
+    rename_column(&fx.db(), "events", "integrity_hash", "unreadable");
+    let payload = GetAgentHeaders {
+        session_id: Some(fx.session.clone()),
+        include_archived: true,
+    }
+    .encode_to_vec();
+    match fx
+        .c
+        .command(envelope_fenced(rand_id(), "GetAgentHeaders", payload, None))
+        .await
+    {
+        Err(ClientError::Rejected { code, .. }) => assert_eq!(code, "STORE_ERROR"),
+        Ok(_) => wrong.push("GetAgentHeaders answered without the worktrees".into()),
+        Err(e) => panic!("{e}"),
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    rename_column(&fx.db(), "events", "unreadable", "integrity_hash");
+    assert_eq!(
+        Path::new(&fx.headers().await.headers[0].checkout_root),
+        Path::new(&fx.root(0))
+    );
     fx.core.kill();
 }
 

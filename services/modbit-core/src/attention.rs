@@ -34,8 +34,12 @@ pub(crate) struct AttentionItem {
     pub since_offset: u64,
 }
 
-/// Every open item of a session, oldest first.
-pub(crate) fn attention(store: &EventStore, session: SessionId) -> Vec<AttentionItem> {
+/// Every open item of a session, oldest first. What cannot be read is an
+/// error: an item a person must act on is never left out in silence.
+pub(crate) fn attention(
+    store: &EventStore,
+    session: SessionId,
+) -> modbit_event_store::Result<Vec<AttentionItem>> {
     attention_of(store, session, |_| true)
 }
 
@@ -46,11 +50,11 @@ pub(crate) fn attention_of(
     store: &EventStore,
     session: SessionId,
     wanted: impl Fn(&Task) -> bool,
-) -> Vec<AttentionItem> {
+) -> modbit_event_store::Result<Vec<AttentionItem>> {
     let mut items = Vec::new();
     // Approvals still requested (docs/23): resolved ones are gone with
     // `ApprovalResolved`.
-    for a in store.approvals_for_session(&session).unwrap_or_default() {
+    for a in store.approvals_for_session(&session)? {
         if a.state != ApprovalState::Requested {
             continue;
         }
@@ -69,24 +73,21 @@ pub(crate) fn attention_of(
         });
     }
     let tasks: Vec<Task> = store
-        .open_tasks()
-        .unwrap_or_default()
+        .open_tasks()?
         .into_iter()
         .filter(|t| t.session_id == session && wanted(t))
         .collect();
     for t in &tasks {
-        items.extend(task_items(store, t));
+        items.extend(task_items(store, t)?);
     }
     items.sort_by_key(|i| i.since_offset);
-    items
+    Ok(items)
 }
 
 /// The items one task raises, from its own log.
-fn task_items(store: &EventStore, t: &Task) -> Vec<AttentionItem> {
+fn task_items(store: &EventStore, t: &Task) -> modbit_event_store::Result<Vec<AttentionItem>> {
     let mut out = Vec::new();
-    let events = store
-        .read_aggregate(t.task_id.as_bytes(), 0, usize::MAX)
-        .unwrap_or_default();
+    let events = store.read_aggregate(t.task_id.as_bytes(), 0, usize::MAX)?;
     // The latest attention reason since the task last ran: a `TaskResumed`
     // or `TaskStarted` clears what came before it.
     let mut attention: Option<(u64, String, Option<serde_json::Value>)> = None;
@@ -315,5 +316,5 @@ fn task_items(store: &EventStore, t: &Task) -> Vec<AttentionItem> {
             });
         }
     }
-    out
+    Ok(out)
 }
