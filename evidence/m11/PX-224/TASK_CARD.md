@@ -19,3 +19,20 @@ Built: every answer key is classified (`tools.rs::scope_key`); an unclassified k
 Not cut: prose a person wrote, such as a commit's subject, is shown for a commit that touched a file in scope.
 
 Tests: `surface_protocol.rs::px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_nested_answer` (real Core, real child and Git worktree, scripted model); `tools.rs::scoped_answers` (3).
+
+## 1. The history is current and persisted
+
+Reproduced first, on a real Core (`reproduction-2026-12-17.txt`): a commit made while the Core ran was not in the next `search.graph`; in a workspace below the top of its repository `owners`, `cochange`, `commits` and `changed_lines` were all empty for a file with history. Seen to fail for want of the thing: no `history` component, and nothing in an answer told a failed Git read from an empty history. Found in passing and fixed with it: Git quoted a non-ASCII name, so such a file had no history under its own name.
+
+Built:
+
+- `modbit_git::Repo::position` (top, prefix, HEAD, shallow; one process) and `log_recent_under` (one directory's own commits and paths; NUL-separated, so a name is its own bytes and no commit message can pass for a record).
+- `crates/retrieval/src/history.rs`: `History`, its key (HEAD, prefix, window, shallow) and the note an answer carries.
+- `IndexStore`: a `history` blob under the same manifest, checksums and commit order as the other blobs; `checkpoint_history` puts one into the current snapshot alone. `FORMAT_VERSION` is 2, so a store of an earlier build is discarded once, with the reason recorded.
+- `index_host.rs`: the stored history stands when HEAD did not move; `bring_history_to_head` runs before every answer that reads history; one writer of the store at a time.
+
+Tests: `memory_graph_index.rs::px_224_*` (4, real Core, real Git). The restart test empties the repository's object database first: HEAD resolves and any read of a commit fails, so the served history was not read from Git. `persisted_indexes.rs::the_history_is_stored_under_its_head_and_only_when_git_gave_it`. The existing tests of damage, of death inside a write (a stage `history_blob` is added to both) and of SIGKILL under repeated writes (HEAD moves in every round) now cover the blob.
+
+Existing assertions changed: the component counts of `px_111_*`, the memory qualification and `persisted_indexes.rs` go from 5 to 6, with `history` in each list. `persisted_indexes.rs` compared the best five BM25 paths of a refreshed and a fresh index; its corpus is this crate's source, and editing that source swapped two near ties at the cut. It now compares every matching path.
+
+Cost: one more Git process on each answer that reads history. Not measured on a large repository or on Windows.

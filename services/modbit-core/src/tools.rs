@@ -3330,30 +3330,86 @@ fn excerpt(text: &str, lines: Option<(u32, u32)>) -> (String, Option<(u32, u32)>
     }
 }
 
-/// Recent commits of a root through the real git (empty outside a repository).
-pub(crate) fn recent_commits(root: &Path) -> Vec<modbit_retrieval::CommitRecord> {
-    modbit_git::Repo::open(root)
-        .and_then(|r| r.log_recent(200))
-        .map(|v| {
-            v.into_iter()
-                .map(|c| modbit_retrieval::CommitRecord {
-                    sha: c.sha,
-                    author: c.author,
-                    date: c.date,
-                    subject: c.subject,
-                    files: c.files,
-                })
-                .collect()
-        })
-        .unwrap_or_default()
+/// The history of a root as the real Git gives it now, or `None` when `have`
+/// already is it: HEAD, the place in the repository and the window are what a
+/// history is keyed by, and one Git process tells them, so an unmoved HEAD
+/// costs no read of the log (PX-224). What could not be read says so; it is
+/// never an empty history.
+pub(crate) fn history_now(
+    root: &Path,
+    have: Option<&modbit_retrieval::History>,
+) -> Option<modbit_retrieval::History> {
+    use modbit_retrieval::history::{History, HistoryState, WINDOW};
+    let failed = |e: &modbit_git::Error| {
+        let why: String = e.to_string().chars().take(300).collect();
+        Some(History::missing(HistoryState::Failed, why))
+    };
+    let at = match modbit_git::Repo::position(root) {
+        Ok(p) => p,
+        Err(modbit_git::Error::NotARepository(_)) => {
+            // Git says the same of a repository it finds damaged.
+            let there = root.ancestors().any(|d| d.join(".git").exists());
+            return Some(if there {
+                History::missing(
+                    HistoryState::Failed,
+                    "there is a `.git` here and Git does not accept it as a repository",
+                )
+            } else {
+                History::missing(
+                    HistoryState::NoRepository,
+                    "the workspace is in no Git repository",
+                )
+            });
+        }
+        Err(e) => return failed(&e),
+    };
+    let Some(head) = at.head else {
+        return Some(History {
+            prefix: at.prefix,
+            ..History::missing(HistoryState::NoCommits, "the repository has no commit yet")
+        });
+    };
+    if have.is_some_and(|h| h.stands_at(&head, &at.prefix, WINDOW, at.shallow)) {
+        return None;
+    }
+    let commits = match at.repo.log_recent_under(&at.prefix, WINDOW as usize) {
+        Ok(v) => v
+            .into_iter()
+            .map(|c| modbit_retrieval::CommitRecord {
+                sha: c.sha,
+                author: c.author,
+                date: c.date,
+                subject: c.subject,
+                files: c.files,
+            })
+            .collect(),
+        Err(e) => return failed(&e),
+    };
+    Some(History {
+        state: HistoryState::Read,
+        head,
+        prefix: at.prefix,
+        window: WINDOW,
+        shallow: at.shallow,
+        commits,
+        reason: String::new(),
+    })
 }
 
-/// Changed line ranges of the worktree versus HEAD (empty outside a repository).
+/// Changed line ranges of the worktree versus HEAD, by paths of the root
+/// (empty outside a repository). A root below the repository's top is told
+/// only of its own files, by its own names.
 pub(crate) fn worktree_changed_lines(root: &Path) -> modbit_retrieval::graph::ChangedLines {
-    modbit_git::Repo::open(root)
-        .and_then(|r| r.diff_worktree())
+    let Ok(at) = modbit_git::Repo::position(root) else {
+        return Default::default();
+    };
+    at.repo
+        .diff_worktree()
         .map(|d| modbit_retrieval::graph::changed_lines_from_unified(&d.unified))
         .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(p, lines)| Some((p.strip_prefix(at.prefix.as_str())?.to_owned(), lines)))
+        .collect()
 }
 
 /// The (check id, status) pairs of every verification run of the task.
@@ -3645,8 +3701,9 @@ fn scope_key(key: &str) -> ScopeKey {
             ScopeKey::Open
         }
         // The evidence graph and the knowledge map.
-        "revision" | "owners" | "commits" | "changed_lines" | "sha" | "author" | "date"
-        | "subject" | "exports" | "claim" | "status" | "text" => ScopeKey::Open,
+        "history" | "state" | "head" | "window" | "commits_read" | "revision" | "owners"
+        | "commits" | "changed_lines" | "sha" | "author" | "date" | "subject" | "exports"
+        | "claim" | "status" | "text" => ScopeKey::Open,
         // Recorded evidence, the pack and the ledger.
         "offset"
         | "event_type"
@@ -3964,6 +4021,11 @@ impl IndexPort {
                 ws_rev,
             )
             .map_err(|e| ("INDEX_REBUILD".to_owned(), e))?;
+        }
+        // A commit moves no workspace revision, so the answers that read the
+        // history ask Git where HEAD is (PX-224).
+        if matches!(req.kind.as_str(), "graph" | "retrieve" | "pack" | "impact") {
+            crate::index_host::bring_history_to_head(&mut graph_guard, idx.root(), &self.state);
         }
         let opts = modbit_retrieval::SearchOptions {
             case_insensitive: req.case_insensitive,

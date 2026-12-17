@@ -12,9 +12,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use modbit_retrieval::history::{History, HistoryState};
 use modbit_retrieval::indexset::{Derived, IndexSet, assemble_records, refresh_derived};
-use modbit_retrieval::persist::{FileRecord, IndexStore};
-use modbit_retrieval::{SearchOptions, SymbolIndex};
+use modbit_retrieval::persist::{
+    CheckpointStats, FORMAT_VERSION, FileRecord, IndexStore, encode_trigram_snapshot,
+};
+use modbit_retrieval::{CommitRecord, GraphQuery, SearchOptions, SymbolIndex};
 
 fn copy_tree(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -30,6 +33,53 @@ fn copy_tree(from: &Path, to: &Path) {
             std::fs::copy(&p, &dest).unwrap();
         }
     }
+}
+
+/// The history a host's Git would give at `head`: two commits of two files of
+/// the corpus.
+fn history_at(head: &str) -> History {
+    let commit = |sha: &str, author: &str| CommitRecord {
+        sha: sha.to_owned(),
+        author: author.to_owned(),
+        date: "2026-12-17T00:00:00+00:00".to_owned(),
+        subject: "a change".to_owned(),
+        files: vec![
+            "retrieval/src/graph.rs".to_owned(),
+            "memory/src/lib.rs".to_owned(),
+        ],
+    };
+    History {
+        state: HistoryState::Read,
+        head: head.to_owned(),
+        window: 200,
+        commits: vec![commit(head, "ann"), commit("base", "bea")],
+        ..History::default()
+    }
+}
+
+/// A host whose HEAD is `head`: the stored history stands when it was read
+/// there, else Git is read.
+fn at_head(head: &str) -> impl FnOnce(Option<&History>) -> Option<History> {
+    let now = history_at(head);
+    move |have| {
+        (!have.is_some_and(|h| h.stands_at(&now.head, &now.prefix, now.window, now.shallow)))
+            .then_some(now)
+    }
+}
+
+/// Write everything `set` holds to `store`, as the host does.
+fn snapshot(store: &IndexStore, set: &IndexSet, revision: u64) -> CheckpointStats {
+    let records = assemble_records(&set.exact, &set.symbols, &set.refs, &set.graph);
+    let tri = set.exact.trigram_index();
+    store
+        .checkpoint_encoded(
+            revision,
+            &records,
+            &encode_trigram_snapshot(tri),
+            tri.len(),
+            Some(set.graph.history()),
+        )
+        .unwrap()
 }
 
 /// A scratch workspace: a copy of `crates/`, and a store directory beside it.
@@ -72,17 +122,14 @@ impl Corpus {
             &self.root,
             revision,
             with_store.then_some(&store),
-            vec![],
+            at_head("one"),
             BTreeMap::new(),
         )
         .unwrap()
     }
 
     fn checkpoint(&self, set: &IndexSet, revision: u64) {
-        let records = assemble_records(&set.exact, &set.symbols, &set.refs, &set.graph);
-        self.store()
-            .checkpoint(revision, &records, set.exact.trigram_index())
-            .unwrap();
+        snapshot(&self.store(), set, revision);
     }
 }
 
@@ -143,7 +190,8 @@ const QUERIES: &[&str] = &[
 fn the_exact_index_opens_alone_and_the_rest_completes_to_the_same_set() {
     let c = corpus();
     let store = IndexStore::open(&c.store_base, &c.root);
-    let whole = IndexSet::open(&c.root, 1, Some(&store), vec![], Default::default()).unwrap();
+    let whole =
+        IndexSet::open(&c.root, 1, Some(&store), at_head("one"), Default::default()).unwrap();
     let want = answers(&whole);
     let files = whole.exact.stats().files;
     drop(whole);
@@ -158,9 +206,16 @@ fn the_exact_index_opens_alone_and_the_rest_completes_to_the_same_set() {
         !other.lexical_dir().exists(),
         "phase one must not build the lexical index"
     );
-    let rest =
-        IndexSet::open_rest(&exact, 1, Some(&other), vec![], Default::default(), phase).unwrap();
-    for name in ["trigram", "symbols", "refs", "graph", "lexical"] {
+    let rest = IndexSet::open_rest(
+        &exact,
+        1,
+        Some(&other),
+        at_head("one"),
+        Default::default(),
+        phase,
+    )
+    .unwrap();
+    for name in ["trigram", "symbols", "refs", "graph", "history", "lexical"] {
         assert!(
             rest.status.components.iter().any(|x| x.name == name),
             "{name}: {:?}",
@@ -251,14 +306,16 @@ fn answers(set: &IndexSet) -> serde_json::Value {
     }
     // BM25 scores depend on how the segments are laid out (a refreshed index
     // keeps deleted documents in its statistics until they merge away), so
-    // the comparison is of what is found — the paths of the best hits — not of
-    // the third decimal of a score.
+    // the comparison is of what is found, every path that matches, not of the
+    // third decimal of a score. A cut at the best five is a comparison of
+    // scores again: two files a hair apart at the cut swap when the corpus,
+    // which is this crate's own source, changes.
     let lexical: Vec<serde_json::Value> = QUERIES
         .iter()
         .map(|q| {
             let mut paths: Vec<String> = set
                 .lexical
-                .search(q, 5)
+                .search(q, 10_000)
                 .unwrap()
                 .iter()
                 .map(|h| h.path.clone())
@@ -299,10 +356,10 @@ fn answers(set: &IndexSet) -> serde_json::Value {
 fn a_warm_start_derives_nothing_and_answers_exactly_as_a_fresh_build_does() {
     let c = corpus();
     let cold = c.open(1, true);
-    for name in ["trigram", "symbols", "refs", "graph", "lexical"] {
+    for name in ["trigram", "symbols", "refs", "graph", "history", "lexical"] {
         assert_eq!(state_of(&cold, name), "built", "{name}: {:?}", cold.status);
     }
-    assert_eq!(cold.status.builds, 5);
+    assert_eq!(cold.status.builds, 6);
     assert!(
         cold.status
             .components
@@ -313,7 +370,7 @@ fn a_warm_start_derives_nothing_and_answers_exactly_as_a_fresh_build_does() {
     let want = answers(&cold);
     drop(cold);
     let warm = c.open(1, true);
-    for name in ["trigram", "symbols", "refs", "graph", "lexical"] {
+    for name in ["trigram", "symbols", "refs", "graph", "history", "lexical"] {
         assert_eq!(state_of(&warm, name), "loaded", "{name}: {:?}", warm.status);
     }
     assert_eq!(
@@ -321,7 +378,7 @@ fn a_warm_start_derives_nothing_and_answers_exactly_as_a_fresh_build_does() {
         "a warm start builds nothing: {:?}",
         warm.status
     );
-    assert_eq!(warm.status.loads, 5);
+    assert_eq!(warm.status.loads, 6);
     assert_eq!(
         warm.status.recomputed_files, 0,
         "{:?}",
@@ -549,6 +606,87 @@ fn damage_is_detected_named_and_rebuilt_around_and_the_answers_stay_right() {
     assert_same(&answers(&warm), &want, "after damage");
 }
 
+/// PX-224: the history blob is keyed by its HEAD. A moved HEAD is read again
+/// and nothing else is derived; it can be put into a snapshot alone; a history
+/// that was not read is never stored and takes the stored one from nobody; a
+/// damaged one is detected, named and read again.
+#[test]
+fn the_history_is_stored_under_its_head_and_only_when_git_gave_it() {
+    let c = corpus();
+    let store = c.store();
+    let owners = |set: &IndexSet| {
+        set.graph
+            .query(&GraphQuery {
+                path: "memory/src/lib.rs".into(),
+                relation: "owners".into(),
+                ..Default::default()
+            })
+            .owners
+    };
+    assert!(
+        !store.checkpoint_history(&history_at("one")).unwrap(),
+        "there is no snapshot to put it in"
+    );
+    c.checkpoint(&c.open(1, true), 1);
+    let moved = IndexSet::open(&c.root, 1, Some(&store), at_head("two"), BTreeMap::new()).unwrap();
+    assert_eq!(
+        state_of(&moved, "history"),
+        "refreshed",
+        "{:?}",
+        moved.status
+    );
+    assert_eq!(moved.status.builds, 0, "{:?}", moved.status);
+    assert_eq!(moved.status.recomputed_files, 0);
+    assert_eq!(owners(&moved), [("ann".into(), 1), ("bea".into(), 1)]);
+    // Alone into the snapshot: the other blobs stay as they are.
+    let before = store.load();
+    assert!(store.checkpoint_history(moved.graph.history()).unwrap());
+    let after = store.load();
+    assert_eq!(after.generation, before.generation + 1);
+    assert_eq!(after.records, before.records);
+    assert_eq!(after.history, Some(history_at("two")));
+    assert!(after.reasons.is_empty(), "{:?}", after.reasons);
+    // A host whose Git fails.
+    let failing = |_: Option<&History>| Some(History::missing(HistoryState::Failed, "bad object"));
+    let failed = IndexSet::open(&c.root, 1, Some(&store), failing, BTreeMap::new()).unwrap();
+    assert_eq!(state_of(&failed, "history"), "unavailable");
+    let note = failed.graph.query(&GraphQuery {
+        path: "memory/src/lib.rs".into(),
+        relation: "owners".into(),
+        ..Default::default()
+    });
+    assert!(note.owners.is_empty());
+    let note = note.history.unwrap();
+    assert_eq!(
+        (note.state, note.reason.as_str()),
+        (HistoryState::Failed, "bad object")
+    );
+    assert!(!store.checkpoint_history(failed.graph.history()).unwrap());
+    snapshot(&store, &failed, 3);
+    assert_eq!(
+        store.load().history,
+        Some(history_at("two")),
+        "a failed read takes nothing from the store"
+    );
+    // Damage the parser cannot see.
+    let blob = store
+        .dir()
+        .join(format!("history.{}.json", after.generation));
+    let text = std::fs::read_to_string(&blob).unwrap();
+    std::fs::write(&blob, text.replace("\"ann\"", "\"bob\"")).unwrap();
+    let warm = IndexSet::open(&c.root, 1, Some(&store), at_head("two"), BTreeMap::new()).unwrap();
+    assert_eq!(state_of(&warm, "history"), "rebuilt", "{:?}", warm.status);
+    assert!(
+        warm.status
+            .rebuild_reasons
+            .iter()
+            .any(|r| r.starts_with("history: checksum mismatch")),
+        "{:?}",
+        warm.status.rebuild_reasons
+    );
+    assert_eq!(owners(&warm), [("ann".into(), 1), ("bea".into(), 1)]);
+}
+
 /// A different format version is discarded, not read.
 #[test]
 fn a_snapshot_of_another_root_or_format_is_not_this_workspaces() {
@@ -562,7 +700,8 @@ fn a_snapshot_of_another_root_or_format_is_not_this_workspaces() {
     let manifest = c.store().dir().join("manifest.json");
     let text = std::fs::read_to_string(&manifest).unwrap();
     let (body, _) = text.split_once('\n').unwrap();
-    let bumped = body.replacen("\"format\":1", "\"format\":99", 1);
+    let bumped = body.replacen(&format!("\"format\":{FORMAT_VERSION}"), "\"format\":99", 1);
+    assert_ne!(bumped, body);
     let sum = {
         use sha2::{Digest, Sha256};
         hex::encode(Sha256::digest(bumped.as_bytes()))
@@ -603,7 +742,6 @@ fn refresh_from_a_changed_set_equals_a_fresh_build() {
         &changed,
         2,
         BTreeMap::new(),
-        None,
     )
     .unwrap();
     assert_eq!(stats.files, 2);
@@ -624,16 +762,19 @@ fn child_writer() {
     };
     let root = PathBuf::from(&dir).join("ws");
     let store = IndexStore::open(&PathBuf::from(&dir).join("indexes"), &root);
-    let set = IndexSet::open(&root, 2, Some(&store), vec![], BTreeMap::new()).unwrap();
-    let records = assemble_records(&set.exact, &set.symbols, &set.refs, &set.graph);
-    store
-        .checkpoint(2, &records, set.exact.trigram_index())
-        .unwrap();
+    let set = IndexSet::open(&root, 2, Some(&store), at_head("one"), BTreeMap::new()).unwrap();
+    snapshot(&store, &set, 2);
 }
 
 #[test]
 fn a_process_killed_inside_a_checkpoint_leaves_a_whole_snapshot_and_the_answers_stay_right() {
-    for stage in ["blob", "before_manifest", "mid_manifest", "after_manifest"] {
+    for stage in [
+        "blob",
+        "history_blob",
+        "before_manifest",
+        "mid_manifest",
+        "after_manifest",
+    ] {
         let c = corpus();
         let cold = c.open(1, true);
         c.checkpoint(&cold, 1);
@@ -693,6 +834,7 @@ fn a_process_killed_inside_a_checkpoint_leaves_a_whole_snapshot_and_the_answers_
             after.reasons
         );
         assert!(after.records.is_some() && after.trigrams.is_some());
+        assert_eq!(after.history, Some(history_at("one")), "{stage}");
         // The next start uses it, cleans the garbage on its next checkpoint,
         // and answers as a fresh build does.
         let warm = c.open(1, true);
@@ -721,7 +863,7 @@ fn px_111_incremental_refresh_numbers() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let mut set = IndexSet::open(&root, 1, None, vec![], BTreeMap::new()).unwrap();
+    let mut set = IndexSet::open(&root, 1, None, at_head("one"), BTreeMap::new()).unwrap();
     let files = set.exact.stats().files;
     let rust: Vec<String> = set
         .exact
@@ -743,7 +885,6 @@ fn px_111_incremental_refresh_numbers() {
             paths,
             rev,
             BTreeMap::new(),
-            None,
         )
         .unwrap();
         started.elapsed().as_micros()
@@ -778,7 +919,7 @@ fn px_111_incremental_breakdown() {
         .join("../..")
         .canonicalize()
         .unwrap();
-    let mut set = IndexSet::open(&root, 1, None, vec![], BTreeMap::new()).unwrap();
+    let mut set = IndexSet::open(&root, 1, None, at_head("one"), BTreeMap::new()).unwrap();
     let path = "crates/retrieval/src/impact.rs".to_owned();
     let ms = |t: std::time::Instant| t.elapsed().as_micros();
     let mut rows: Vec<(String, u128)> = Vec::new();
@@ -817,7 +958,6 @@ fn px_111_incremental_breakdown() {
         set.graph.refresh_with_specs(
             vec![(path.clone(), Some((lang.clone(), specs)))],
             BTreeMap::new(),
-            None,
             rev,
         );
         let graph = ms(t);

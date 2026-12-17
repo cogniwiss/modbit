@@ -72,6 +72,12 @@ Packing is budget-aware: exact task constraints and critical diagnostics first, 
 
 Workspace service emits revision events. Small edits update exact/BM25/AST/Git metadata incrementally. Semantic embedding is queued only for changed chunks. A query may run against an older semantic index only if its generation is declared and changed files are covered by exact/lexical overlay; otherwise escalate to fresh deterministic retrieval.
 
+### The history an answer rests on
+
+As built (PX-224, first part): `crates/retrieval/src/history.rs` holds the newest 200 commits that touched the workspace, read at one HEAD. `IndexStore` keeps them as a `history` blob beside the per-file records, under that HEAD, the workspace's place in its repository and the window. An answer that reads history (`search.graph`, `search.retrieve`, `context.pack`, `search.impact`, `GetImpact`) first asks Git where HEAD is, one process and no log. When HEAD did not move the stored commits stand, also across a restart; when it moved, the log and the worktree's changed lines are read again and the history is put into the current snapshot. Paths are relative to the workspace root, which may lie below the repository's top; a commit that touched nothing under the root is not in the window.
+
+`search.graph` states the history it answered from in `history`: `state` (`read`, `no_repository`, `no_commits`, `failed`), the `head`, the `window`, `commits_read`, whether that is `complete`, and the `reason` when something is missing. A failed read is never stored and takes the stored history from nobody. `GetIndexStatus` lists it as the component `history`, which may also be `refreshed` or `unavailable`.
+
 ## Answers to a child that reads part of the worktree
 
 As built (REQ-PX-116, PX-224): `services/modbit-core/src/tools.rs::scope_results` cuts every answer of the search port to the `fs.read` selectors of the child's lease. Every key an answer may carry is classified in `scope_key`; an object that names a file outside the scope, at its own level, in an object nested in it or in what it was derived from, is dropped whole. A key nobody classified is removed with its value and counted in `withheld_unclassified`, so a new field that bears a path fails closed. `evidence.search` with `scope: session` is answered from the child's own task, and the answer's `scope` says so.

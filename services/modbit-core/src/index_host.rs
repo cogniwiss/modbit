@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
@@ -24,11 +24,12 @@ use modbit_retrieval::indexset::{
 };
 use modbit_retrieval::persist::{self, IndexStore};
 use modbit_retrieval::{
-    EvidenceGraph, LexicalIndex, RefGraph, RepositoryIndex, SemanticIndex, SymbolIndex,
+    EvidenceGraph, History, HistoryState, LexicalIndex, RefGraph, RepositoryIndex, SemanticIndex,
+    SymbolIndex,
 };
 use tokio::sync::Mutex;
 
-use crate::tools::{ToolHost, recent_commits, symbol_spans, worktree_changed_lines};
+use crate::tools::{ToolHost, history_now, symbol_spans, worktree_changed_lines};
 
 /// A snapshot is written after this many refreshes, or this long after the
 /// last one, whichever comes first (and always after a load that had to
@@ -69,6 +70,11 @@ pub(crate) struct IndexState {
     pub searches_scanned: AtomicU64,
     refreshes_since_checkpoint: AtomicU64,
     last_checkpoint: std::sync::Mutex<Instant>,
+    /// One writer of the store at a time: a snapshot and a history put into
+    /// one each name the other's blobs in their manifest.
+    writing: Mutex<()>,
+    /// The history in memory is newer than the stored one.
+    history_unsaved: AtomicBool,
 }
 
 impl IndexState {
@@ -80,6 +86,8 @@ impl IndexState {
             searches_scanned: AtomicU64::new(0),
             refreshes_since_checkpoint: AtomicU64::new(0),
             last_checkpoint: std::sync::Mutex::new(Instant::now()),
+            writing: Mutex::new(()),
+            history_unsaved: AtomicBool::new(false),
         }
     }
 
@@ -133,7 +141,6 @@ pub(crate) fn refresh_with_guards(
         &changed,
         revision,
         lines,
-        None,
     )?;
     if let Some(sem) = semantic.as_mut() {
         // docs/18: embedding is queued for changed chunks, then flushed here.
@@ -158,6 +165,45 @@ pub(crate) fn refresh_with_guards(
         changed,
         u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
     ))
+}
+
+/// Bring a graph's history to the HEAD of the moment: nothing when it did not
+/// move; else the commits are read again, the changed lines with them, and
+/// the history goes into the store, so a restart at this HEAD reads no log.
+/// A store that is busy is tried again by the next question.
+pub(crate) fn bring_history_to_head(graph: &mut EvidenceGraph, root: &Path, state: &IndexState) {
+    if let Some(now) = history_now(root, Some(graph.history())) {
+        let (was, is) = (graph.history().head.clone(), now.note());
+        if let Ok(mut s) = state.status.lock()
+            && let Some(c) = s.components.iter_mut().find(|c| c.name == "history")
+        {
+            c.files = now.files();
+            (c.state, c.reason) = if now.state == HistoryState::Read {
+                let why = if was.is_empty() {
+                    format!("read at {}", is.head)
+                } else {
+                    format!("HEAD moved from {was} to {}", is.head)
+                };
+                ("refreshed".to_owned(), why)
+            } else {
+                ("unavailable".to_owned(), is.reason)
+            };
+        }
+        state
+            .history_unsaved
+            .store(now.storable(), Ordering::Relaxed);
+        graph.set_history(now, worktree_changed_lines(root));
+    }
+    if state.history_unsaved.load(Ordering::Relaxed)
+        && let Ok(_one_writer) = state.writing.try_lock()
+    {
+        match state.store.checkpoint_history(graph.history()) {
+            Ok(true) => state.history_unsaved.store(false, Ordering::Relaxed),
+            // No snapshot yet: the one being written takes the history along.
+            Ok(false) => {}
+            Err(e) => eprintln!("modbit-core: the history was not stored: {e}"),
+        }
+    }
 }
 
 impl ToolHost {
@@ -271,9 +317,9 @@ impl ToolHost {
         let (root, st) = (key.clone(), store.clone());
         let guard = Arc::clone(&exact_arc).lock_owned().await;
         let rest = tokio::task::spawn_blocking(move || {
-            let commits = recent_commits(&root);
             let lines = worktree_changed_lines(&root);
-            IndexSet::open_rest(&guard, revision, Some(&st), commits, lines, phase)
+            let history = |have: Option<&History>| history_now(&root, have);
+            IndexSet::open_rest(&guard, revision, Some(&st), history, lines, phase)
         })
         .await
         .context("opening the derived indexes")?
@@ -286,8 +332,10 @@ impl ToolHost {
             status,
         } = rest;
         // A load that had to derive anything leaves the store whole again.
-        let whole =
-            status.builds == 0 && status.recomputed_files == 0 && status.rebuild_reasons.is_empty();
+        let whole = status.builds == 0
+            && status.recomputed_files == 0
+            && status.rebuild_reasons.is_empty()
+            && !status.components.iter().any(|c| c.state == "refreshed");
         let (symbols, graph, refs) = (
             Arc::new(Mutex::new(symbols)),
             Arc::new(Mutex::new(graph)),
@@ -477,7 +525,8 @@ struct SnapshotHandles {
 impl SnapshotHandles {
     async fn write(&self) -> Result<()> {
         let state = &self.state;
-        let (revision, records, tri, tri_files) = {
+        let _one_writer = state.writing.lock().await;
+        let (revision, records, tri, tri_files, history) = {
             let idx = self.index.lock().await;
             let sym = self.symbols.lock().await;
             let rg = self.refs.lock().await;
@@ -487,12 +536,13 @@ impl SnapshotHandles {
                 assemble_records(&idx, &sym, &rg, &gr),
                 persist::encode_trigram_snapshot(idx.trigram_index()),
                 idx.trigram_index().len(),
+                gr.history().clone(),
             )
         };
         let (store, began) = (state.store.clone(), Instant::now());
         let st2 = store.clone();
         let stats = tokio::task::spawn_blocking(move || {
-            st2.checkpoint_encoded(revision, &records, &tri, tri_files)
+            st2.checkpoint_encoded(revision, &records, &tri, tri_files, Some(&history))
         })
         .await
         .context("writing the index snapshot")?

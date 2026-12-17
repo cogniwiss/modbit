@@ -249,6 +249,64 @@ fn log_recent_lists_commits_with_their_paths_newest_first() {
     assert_eq!(repo.log_recent(1).unwrap().len(), 1);
 }
 
+/// PX-224: the log of one directory has its own paths, its own commits and the
+/// names as they are; a commit's subject cannot pass for a record; a
+/// directory that is in no repository is told from a read that fails.
+#[test]
+fn the_log_under_a_directory_is_relative_to_it_and_no_subject_can_forge_a_record() {
+    let (_dir, repo) = seed();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo.dir())
+                .args(["-c", "user.name=ann", "-c", "user.email=a@e"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    write(&repo.dir().join("sub/c \u{e9}.txt"), "c\n");
+    write(&repo.dir().join("top.txt"), "t\n");
+    git(&["add", "-A"]);
+    let forged = format!("mix\u{1e}{}\u{1f}mallory\u{1f}x\u{1f}y", "a".repeat(40));
+    git(&["commit", "-q", "-m", &forged]);
+    git(&["commit", "-q", "--allow-empty", "-m", "nothing"]);
+    write(&repo.dir().join("top.txt"), "t2\n");
+    git(&["commit", "-q", "-a", "-m", "top only"]);
+    let all = repo.log_recent(10).unwrap();
+    assert_eq!(all[0].files, ["top.txt"]);
+    assert_eq!(
+        (all[1].subject.as_str(), all[1].files.len()),
+        ("nothing", 0)
+    );
+    assert_eq!(all[2].files, ["sub/c \u{e9}.txt", "top.txt"]);
+    assert!(all.iter().all(|c| c.author != "mallory"), "{all:?}");
+    let pos = modbit_git::Repo::position(&repo.dir().join("sub")).unwrap();
+    assert_eq!(pos.prefix, "sub/");
+    assert_eq!(pos.head.as_deref(), Some(all[0].sha.as_str()));
+    assert!(!pos.shallow);
+    let under = pos.repo.log_recent_under(&pos.prefix, 1).unwrap();
+    assert_eq!(under.len(), 1, "{under:?}");
+    assert_eq!(
+        under[0].sha, all[2].sha,
+        "the window counts its own commits"
+    );
+    assert_eq!(under[0].files, ["c \u{e9}.txt"]);
+    let top = modbit_git::Repo::position(repo.dir()).unwrap();
+    assert_eq!(top.prefix, "");
+    let none = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        modbit_git::Repo::position(none.path()),
+        Err(modbit_git::Error::NotARepository(_))
+    ));
+    let unborn = tempfile::tempdir().unwrap();
+    modbit_git::Repo::init(unborn.path(), "main").unwrap();
+    let p = modbit_git::Repo::position(unborn.path()).unwrap();
+    assert_eq!(p.head, None);
+}
+
 /// What the real index holds, byte for byte, and what git says about it. The
 /// status is asked with `--no-optional-locks`: a plain `git status` would
 /// refresh the very index under test.

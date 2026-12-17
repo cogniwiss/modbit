@@ -51,10 +51,12 @@ pub(crate) async fn impact(
     let symbols = core.tools.symbols(&root).await.map_err(to_failure)?;
     let graph = core.tools.graph(&root).await.map_err(to_failure)?;
     let refs = core.tools.refs(&root).await.map_err(to_failure)?;
+    let state = core.tools.index_state(&root).await.map_err(to_failure)?;
     let idx = index.try_lock().map_err(|_| busy())?;
     let sym = symbols.try_lock().map_err(|_| busy())?;
-    let gr = graph.try_lock().map_err(|_| busy())?;
+    let mut gr = graph.try_lock().map_err(|_| busy())?;
     let rg = refs.try_lock().map_err(|_| busy())?;
+    crate::index_host::bring_history_to_head(&mut gr, &root, &state);
     let mut paths = p.paths.clone();
     if paths.is_empty() {
         paths = gr.changed_paths();
@@ -253,10 +255,12 @@ pub(crate) async fn advisory_impact(core: &Core, task: &Task) -> Option<String> 
     let symbols = core.tools.symbols(&root).await.ok()?;
     let graph = core.tools.graph(&root).await.ok()?;
     let refs = core.tools.refs(&root).await.ok()?;
+    let state = core.tools.index_state(&root).await.ok()?;
     let idx = index.try_lock().ok()?;
     let sym = symbols.try_lock().ok()?;
-    let gr = graph.try_lock().ok()?;
+    let mut gr = graph.try_lock().ok()?;
     let rg = refs.try_lock().ok()?;
+    crate::index_host::bring_history_to_head(&mut gr, &root, &state);
     let changed: Vec<String> = gr
         .changed_paths()
         .into_iter()
