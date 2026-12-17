@@ -58,6 +58,8 @@ export const OBSERVER_SOURCE = `(() => {
     document.addEventListener('focusout', () => { focus = true; arm(); }, true);
   };
   if (document) observe();
+  // First in line on the window, before any script of the page: a trusted press reached this document. No detail of it leaves.
+  for (const t of ['pointerdown', 'keydown']) addEventListener(t, (e) => { if (e.isTrusted) report({ kind: 'input' }); }, true);
   addEventListener('pageshow', () => report({ kind: 'load', coalesced: 0 }));
 })();`;
 

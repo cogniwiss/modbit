@@ -1,0 +1,30 @@
+PX-073: the agent's input in a view nobody has open. 2026-12-17, macOS arm64 and Linux arm64 (Docker, Xvfb), Electron 45.7.0.
+
+FOUND BY hosted CI, run 49972374815 on d1a2bfb0: packaged ubuntu-latest and packaged windows-latest, the same 5 tests each
+(browser-boundary:252, :361; browser-hardening:55, :173, :429); desktop E2E macos-latest, 1 test (browser-emulation:215).
+Every one is a click the host answered as done that the page never got.
+
+PROBE, a bare Electron main process with no test driver: one WebContentsView off the window, a page with one button.
+  off the window                                0/3 clicks arrive; the press is not acknowledged within 1.5 s; not delivered later either
+  the same view in the window                   3/3
+  focus emulation (what Playwright turns on)    0/5 clicks without waiting for a frame, 5/5 after one on macOS, 0/5 on Linux
+  beside the window, awake, one frame drawn     macOS 12/12, Linux 12/12, also minimised; frame in 1 to 64 ms
+  beside the window, awake, two frames          macOS and Linux 40/40 first use; later uses take 1 to 2 s (one frame a second for a page
+                                                whose picture is on no screen), which a 2 s limit missed 1 time in 6
+  a cross-site frame, through the page          Linux 2/3 in the plain case; macOS 0/3 minimised (the outer page got the press)
+  a cross-site frame, through its own session   3/3 on both, plain and minimised
+So a Playwright run passes or fails by which comes first, and a person's run with the panel closed lost the input.
+
+RED: browser-unwatched.spec.ts on the unfixed product, 2 of 2 fail: the first click TARGET_OCCLUDED ("nothing is at the click point": the
+view had no size), the key answered SUCCESS with no keydown in the page, the frame's click answered SUCCESS "at -125,-111".
+
+FIXED: browser-unwatched.spec.ts --repeat-each=15: 30 of 30.
+
+MUTATIONS on macOS, each undone alone:
+  not kept awake                  caught (2 failed)
+  the view has no size            caught (2 failed)
+  the cover check removed         caught (2 failed)
+  a frame's press by the page     caught (1 failed, minimised; the agent was told OUTCOME_UNKNOWN, not done)
+  not put in the window           SURVIVES on macOS; the probe shows Linux needs it (0/5 without)
+  no frame awaited                SURVIVES on macOS; the probe shows it is needed when the press follows at once
+The last two rest on the probe until hosted Linux runs the spec.

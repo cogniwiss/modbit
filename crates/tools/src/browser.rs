@@ -235,7 +235,7 @@ pub const FAILURE_TAXONOMY: &[(&str, &str)] = &[
     ),
     (
         "OUTCOME_UNKNOWN",
-        "the page's process failed after the input may have been dispatched: observe the page (browser.snapshot) before anything else, and do not repeat the input blind",
+        "the input was sent and nothing says it arrived (the page's process failed, or the page never reported it): observe the page (browser.snapshot) before anything else, and do not repeat the input blind",
     ),
     (
         "WAIT_TIMEOUT",

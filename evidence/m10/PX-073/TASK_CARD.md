@@ -55,6 +55,10 @@ macOS arm64, Node 26, Electron 45.7.0, Playwright. The model is the repository's
 - Mutations (`mutation-check-2026-12-16.txt`): all 19 caught. M6 (a task selects another task's view) survived the first pass: `describe` refuses it again, so only the reclaim order moved. `browser-hardening.spec.ts` now asserts that order, and M6, M6b and M6c are caught.
 - Changed fixture: QUAL-PX-230 compares every default request with a recording, and registering a tool adds its name to the index of deferred tools in that text. The recording is untouched; `TOOLS_ADDED` in `px_230_harness_configuration.rs` names this one insertion and its record, and the comparison is still byte for byte.
 
+## Input in a hidden view (2026-12-17)
+
+Hosted CI found clicks answered as done that no page got. The cause was in the product, not the runners: Chromium drops input for a page it considers hidden, and Playwright hid that by making every page believe it is visible. What was measured, the red run, the fix and the two mutations macOS cannot catch are in `hidden-input-2026-12-17.txt`; docs/22 has the behaviour. The earlier local and packaged runs above passed with this fault present.
+
 ## The raw entry
 
 `MODBIT_BROWSER_RAW_CDP_PROBE=1` installs a function in the main process that sends one method through the same funnel and deny list. Unset, nothing is installed (asserted). It is not reachable from a renderer, a page or the model.

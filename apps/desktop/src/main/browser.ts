@@ -60,6 +60,11 @@ export interface SiteAsk {
   atMs: number;
 }
 
+/** How long an action waits for the page to draw before it gives up with nothing sent: well past the one frame a second Chromium grants a page whose picture is on no screen. */
+const FRAME_WAIT_MS = 4_000;
+/** The actions sent as real presses, whose arrival the page's documents report. */
+const PRESSES: ReadonlySet<string> = new Set(["click", "check", "uncheck", "press"]);
+
 export interface HostedSession {
   browserSessionId: string;
   taskId: string;
@@ -107,6 +112,10 @@ export interface HostedSession {
   frames: Map<string, FrameRec>;
   /** Times the view's process died: an action that spans one has an unknown outcome. */
   goneCount: number;
+  /** Trusted pointer and key presses the documents reported getting, by DevTools session ("" the page's, else an out-of-process frame's): what says an input arrived where it was meant to. */
+  inputsSeen: Map<string, number>;
+  /** Agent actions under way that keep the page awake. */
+  awake: number;
   /** When the session last served a request or was shown (the LRU order). */
   lastUsedAt: number;
   /** The view was reclaimed to free memory; it is brought back on the next use. */
@@ -293,7 +302,8 @@ export class BrowserHost {
       if (!existing.attached) await this.attach(existing);
       return { browserSessionId: opened.browserSessionId, partition: opened.partition, leaseGeneration: opened.leaseGeneration.toString() };
     }
-    const view = this.makeView(opened.partition);
+    const lastBounds = { x: 0, y: 0, width: 1024, height: 768 };
+    const view = this.makeView(opened.partition, lastBounds);
     const workspace = await this.workspaceOf(c, sessionId, taskId);
     const feedback = new PageFeedback();
     feedback.secrets = () => this.secretValues();
@@ -308,7 +318,7 @@ export class BrowserHost {
       shown: false,
       leaseGeneration: Number(opened.leaseGeneration),
       controller: opened.controller === "USER" ? "USER" : "AGENT",
-      lastBounds: { x: 0, y: 0, width: 1024, height: 768 },
+      lastBounds,
       webContentsId: view.webContents.id,
       dialogOpen: false,
       dialogSeen: null,
@@ -324,6 +334,8 @@ export class BrowserHost {
       children: new Map(),
       frames: new Map(),
       goneCount: 0,
+      inputsSeen: new Map(),
+      awake: 0,
       lastUsedAt: this.touchSeq(),
       reclaimed: null,
       pendingReset: null,
@@ -363,8 +375,8 @@ export class BrowserHost {
     return { browserSessionId: opened.browserSessionId, partition: opened.partition, leaseGeneration: opened.leaseGeneration.toString() };
   }
 
-  private makeView(partition: string): WebContentsView {
-    return new WebContentsView({
+  private makeView(partition: string, bounds: HostedSession["lastBounds"]): WebContentsView {
+    const view = new WebContentsView({
       webPreferences: {
         partition,
         sandbox: true,
@@ -378,6 +390,9 @@ export class BrowserHost {
         enableWebSQL: false,
       },
     });
+    // A view nobody has opened yet has a size all the same: without one its page is laid out in nothing, and no element has a place to click.
+    view.setBounds(bounds);
+    return view;
   }
 
   /** The task's workspace root (what a certificate trust is remembered for); the session's id when none. */
@@ -818,7 +833,7 @@ export class BrowserHost {
   private async reviveNow(h: HostedSession): Promise<void> {
     const was = h.reclaimed;
     if (!was) return;
-    const view = this.makeView(h.partition);
+    const view = this.makeView(h.partition, h.lastBounds);
     h.view = view;
     h.webContentsId = view.webContents.id;
     h.shown = false;
@@ -1196,10 +1211,7 @@ export class BrowserHost {
         case "capture":
           return this.capture(h, req.clip, req.fit ?? null);
         case "act":
-          // An input into a frame is routed to it by hit-testing the composited surface, and a view that is
-          // off the window composites nothing on Linux and Windows: it is parked beside the window for the action.
-          if (req.frame) return this.parked(h, () => this.act(h, req.backend_dom_node_id, req.action, req.value ?? "", req.key ?? "", req.at ?? null, req.credential_handle ?? null, req.frame ?? null));
-          return this.act(h, req.backend_dom_node_id, req.action, req.value ?? "", req.key ?? "", req.at ?? null, req.credential_handle ?? null, req.frame ?? null);
+          return this.drivable(h, () => this.act(h, req.backend_dom_node_id, req.action, req.value ?? "", req.key ?? "", req.at ?? null, req.credential_handle ?? null, req.frame ?? null));
         case "scroll":
           return this.scroll(h, req.backend_dom_node_id ?? null, req.frame ?? null, req.mode, req.dx ?? 0, req.dy ?? 0);
         case "console": {
@@ -1473,6 +1485,10 @@ export class BrowserHost {
       if (p.name !== OBSERVER_BINDING) return;
       try {
         const r = JSON.parse(String(p.payload)) as { kind?: string; added?: number; removed?: number; attributes?: number; text?: number; focus?: boolean; coalesced?: number };
+        if (r.kind === "input") {
+          h.inputsSeen.set(sessionId ?? "", (h.inputsSeen.get(sessionId ?? "") ?? 0) + 1);
+          return;
+        }
         h.batcher.report({ ...r, frame: sessionId ? (h.children.get(sessionId)?.targetId ?? null) : null });
       } catch {
         // a report the host cannot read is no notice
@@ -1633,11 +1649,50 @@ export class BrowserHost {
     win.contentView.addChildView(h.view);
     try {
       h.view.setBounds({ ...h.lastBounds, x: width + 64 });
-      await sleep(100);
       return await fn();
     } finally {
-      win.contentView.removeChildView(h.view);
+      this.unpark(h, win);
     }
+  }
+
+  /** The view leaves the window again, unless the person opened it meanwhile: then it is theirs, where `show` put it. */
+  private unpark(h: HostedSession, win: BrowserWindow): void {
+    if (!h.shown && !win.isDestroyed()) win.contentView.removeChildView(h.view);
+  }
+
+  /**
+   * Run an agent's action on a page that can take input. Chromium drops a click or a key meant for a page it considers hidden - in a view
+   * nobody has open, or in a window that is minimised or covered - and it routes a click by the last frame drawn. So for the action the view
+   * is in the window (beside it when it is not shown) and kept awake; `drawn` then waits for the frame.
+   */
+  private async drivable<T>(h: HostedSession, fn: () => Promise<T>): Promise<T> {
+    const wc = h.view.webContents;
+    h.awake += 1;
+    wc.setBackgroundThrottling(false);
+    try {
+      return await this.parked(h, fn);
+    } finally {
+      h.awake -= 1;
+      if (h.awake === 0 && !wc.isDestroyed()) wc.setBackgroundThrottling(true);
+    }
+  }
+
+  /** Whether the page drew within the bound: one frame, asked for in the host's own world, where the page's script cannot answer for it. */
+  private async drawn(h: HostedSession, frameSession?: string): Promise<boolean> {
+    // A frame in another process draws on its own, and a click is routed to it only once it has.
+    if (frameSession && !(await this.drawnIn(h))) return false;
+    return this.drawnIn(h, frameSession);
+  }
+
+  private async drawnIn(h: HostedSession, sessionId?: string): Promise<boolean> {
+    const opts = sessionId ? { sessionId } : {};
+    const asked = (async () => {
+      const tree = (await this.send(h, "Page.getFrameTree", {}, opts)) as { frameTree: FrameTree };
+      const world = (await this.send(h, "Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: OBSERVER_WORLD }, opts)) as { executionContextId: number };
+      const r = (await this.send(h, "Runtime.evaluate", { contextId: world.executionContextId, expression: "new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(true), 0)))", awaitPromise: true, returnByValue: true }, opts)) as { result: { value?: unknown } };
+      return r.result.value === true;
+    })().catch(() => false);
+    return Promise.race([asked, sleep(FRAME_WAIT_MS).then(() => false)]);
   }
 
   private async capture(h: HostedSession, clip: Clip | null, fit: [number, number] | null): Promise<unknown> {
@@ -1680,7 +1735,7 @@ export class BrowserHost {
             image = await attempt();
           }
         } finally {
-          win.contentView.removeChildView(h.view);
+          this.unpark(h, win);
         }
       }
     } catch (e) {
@@ -1710,23 +1765,32 @@ export class BrowserHost {
     return { ...(rec.sessionId ? { sessionId: rec.sessionId } : {}), rec };
   }
 
-  /** The offset of a frame's viewport in the page's viewport: the sum of its iframe elements' content boxes up the chain. */
-  private async frameOffset(h: HostedSession, rec: FrameRec | undefined): Promise<{ x: number; y: number }> {
-    let x = 0;
-    let y = 0;
-    let cur = rec;
+  /**
+   * From a point in a frame's viewport up to the page's: the point there; the same point in the viewport of the frame's own DevTools
+   * session (null when the page's session drives it); and what covers the frame at that point in a document above it, if anything does.
+   */
+  private async frameRoute(h: HostedSession, rec: FrameRec, atX: number, atY: number): Promise<{ x: number; y: number; covered: string | null; own: { x: number; y: number } | null }> {
+    let x = atX;
+    let y = atY;
+    let own: { x: number; y: number } | null = null;
+    let cur: FrameRec | undefined = rec;
     let guard = 0;
     while (cur && cur.ownerBackendId !== undefined && guard++ < 8) {
-      const parent = cur.parentKey ? h.frames.get(cur.parentKey) : undefined;
+      const parent: FrameRec | undefined = cur.parentKey ? h.frames.get(cur.parentKey) : undefined;
       const sid = parent?.sessionId;
+      if (own === null && rec.sessionId !== undefined && sid !== rec.sessionId) own = { x, y };
       const opts = sid ? { sessionId: sid } : {};
       const resolved = (await this.send(h, "DOM.resolveNode", { backendNodeId: cur.ownerBackendId }, opts)) as { object: { objectId: string } };
-      const r = (await this.send(h, "Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: "function() { const r = this.getBoundingClientRect(); return { x: r.left + this.clientLeft, y: r.top + this.clientTop }; }", returnByValue: true }, opts)) as { result: { value?: { x: number; y: number } } };
-      x += r.result.value?.x ?? 0;
-      y += r.result.value?.y ?? 0;
+      const fn = "function(x, y) { const r = this.getBoundingClientRect(); const at = { x: r.left + this.clientLeft + x, y: r.top + this.clientTop + y }; const el = this.getRootNode().elementFromPoint(at.x, at.y); return { ...at, covered: el === this ? null : el ? el.tagName + (el.id ? '#' + el.id : '') : 'nothing' }; }";
+      const r = (await this.send(h, "Runtime.callFunctionOn", { objectId: resolved.object.objectId, functionDeclaration: fn, arguments: [{ value: x }, { value: y }], returnByValue: true }, opts)) as { result: { value?: { x: number; y: number; covered: string | null } } };
+      const v = r.result.value;
+      if (!v) return { x, y, covered: "something unreadable", own };
+      if (v.covered !== null) return { x: v.x, y: v.y, covered: v.covered, own };
+      x = v.x;
+      y = v.y;
       cur = parent;
     }
-    return { x, y };
+    return { x, y, covered: null, own };
   }
 
   /**
@@ -1830,6 +1894,8 @@ export class BrowserHost {
       return navStarted || h.stateVersion !== versionBefore;
     };
     const st = { dispatched: false };
+    const seen = () => h.inputsSeen.get(sessionId ?? "") ?? 0;
+    const seenBefore = seen();
     try {
       const out = await this.perform(h, call, action, value, key, at, credentialHandle, backendNodeId, settle, sessionId, rec, st);
       // IMP-EV-0081 / PX-121: the page's process died while the input was in
@@ -1837,6 +1903,10 @@ export class BrowserHost {
       if (st.dispatched && (h.goneCount !== goneBefore || wc.isCrashed() || !(await this.alive(h)))) return { kind: "error", code: "OUTCOME_UNKNOWN", message: `the page's process failed during the ${action}; the input may have been delivered` };
       // PX-120: the action led the page to a destination the policy refuses.
       const refused = this.mainFrameRefusal(h, started);
+      // A press the page's documents never reported, and that led nowhere, is not a press that happened: it is said, never answered as done.
+      if (st.dispatched && PRESSES.has(action) && (out as { kind?: string }).kind === "acted" && !navStarted && !refused && seen() === seenBefore) {
+        return { kind: "error", code: "OUTCOME_UNKNOWN", message: `the ${action} was sent and ${sessionId ? "the frame" : "the page"} never reported getting it` };
+      }
       if (refused && (out as { kind?: string }).kind === "acted") return { kind: "error", code: "TARGET_NOT_ALLOWED", message: `${refused.reason} (${describeClass(refused.class)}); the action led the page to a destination the policy refuses` };
       return out;
     } catch (e) {
@@ -1848,6 +1918,10 @@ export class BrowserHost {
       wc.removeListener("did-finish-load", onDone);
       wc.removeListener("did-fail-load", onDone);
     }
+  }
+
+  private notDrawn(action: string): unknown {
+    return { kind: "error", code: "BROWSER_TIMEOUT", message: `the page drew nothing within ${FRAME_WAIT_MS / 1000} s, so a ${action} could not reach it; nothing was sent` };
   }
 
   private async perform(h: HostedSession, call: (fn: string, args?: unknown[]) => Promise<{ result: { value?: unknown }; exceptionDetails?: { text?: string } }>, action: string, value: string, key: string, at: [number, number] | null, credentialHandle: string | null, backendNodeId: number, settle: () => Promise<boolean>, sessionId: string | undefined, rec: FrameRec | undefined, st: { dispatched: boolean }): Promise<unknown> {
@@ -1865,6 +1939,7 @@ export class BrowserHost {
           }
         }
         await this.send(h, "DOM.scrollIntoViewIfNeeded", { backendNodeId }, sopts).catch(() => {});
+        if (!(await this.drawn(h, sessionId))) return this.notDrawn(action);
         // The element's box in viewport coordinates (what a click and a
         // hit test both use); the centre, or the point the model chose
         // inside it (a visual region, M7.5) — clamped to the box, never outside it.
@@ -1877,11 +1952,16 @@ export class BrowserHost {
         // an overlay, a menu or a dialog over it makes the click TARGET_OCCLUDED.
         const hit = await call("function(x, y) { const el = (this.ownerDocument || document).elementFromPoint(x, y); if (!el) return 'NONE'; return (el === this || this.contains(el) || el.contains(this)) ? 'ok' : (el.tagName + (el.id ? '#' + el.id : '')); }", [lx, ly]);
         if (hit.result.value !== "ok") return { kind: "error", code: "TARGET_OCCLUDED", message: `${hit.result.value === "NONE" ? "nothing" : String(hit.result.value)} is at the click point, over the element` };
-        // A frame's element is in its frame's viewport: the input goes in the page's.
-        const off = rec ? await this.frameOffset(h, rec) : { x: 0, y: 0 };
+        // A frame's element is in its frame's viewport; its place in the page's is what every document above the frame must leave free.
+        const route = rec ? await this.frameRoute(h, rec, lx, ly) : { x: lx, y: ly, covered: null, own: null };
+        if (route.covered !== null) return { kind: "error", code: "TARGET_OCCLUDED", message: `${route.covered} is at the click point, over the frame the element is in` };
+        // A frame in another process gets the press in its own session: by way of the page it goes wherever the last composited surface says,
+        // which is the page itself while nothing of the window is on a screen. (An emulated page is painted at a scale only the page's own route knows.)
+        const direct = sessionId !== undefined && route.own !== null && h.emulationScale === 1 ? route.own : null;
+        const to = direct ? { sessionId: sessionId!, structural: true } : { structural: true };
         // An emulated page is painted at a scale: the input goes where the element is painted in the view.
-        const x = (lx + off.x) * h.emulationScale;
-        const y = (ly + off.y) * h.emulationScale;
+        const x = direct ? direct.x : route.x * h.emulationScale;
+        const y = direct ? direct.y : route.y * h.emulationScale;
         this.agentInputInFlight += 1;
         try {
           // A click whose handler opens a dialog holds the renderer, and the
@@ -1889,14 +1969,14 @@ export class BrowserHost {
           // past a bound — the dialog is reported on the next request.
           const bounded = <T,>(p: Promise<T>) => Promise.race([p, new Promise<void>((r) => setTimeout(r, 1_500))]);
           st.dispatched = true;
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, { structural: true }));
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, { structural: true }));
-          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, { structural: true }));
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y }, to));
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 }, to));
+          await bounded(this.send(h, "Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 }, to));
         } finally {
           this.agentInputInFlight -= 1;
           this.agentInputUntil = Date.now() + 250;
         }
-        detail = `${action} at ${Math.round(x)},${Math.round(y)}`;
+        detail = `${action} at ${Math.round(route.x * h.emulationScale)},${Math.round(route.y * h.emulationScale)}`;
         break;
       }
       case "fill": {
@@ -1960,6 +2040,7 @@ export class BrowserHost {
         break;
       }
       case "press": {
+        if (!(await this.drawn(h, sessionId))) return this.notDrawn(action);
         await this.send(h, "DOM.focus", { backendNodeId }, sopts).catch(() => {});
         const codes: Record<string, number> = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Space: 32 };
         const code = codes[key];
