@@ -1,0 +1,26 @@
+test px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history ... FAILED
+test px_224_a_restart_serves_the_history_from_the_store_without_reading_git ... FAILED
+test px_224_a_workspace_below_the_top_of_its_repository_gets_its_own_paths ... FAILED
+test px_224_a_commit_made_while_the_core_runs_is_in_the_next_answer ... FAILED
+
+--
+thread 'px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history' (59913572) panicked at services/modbit-core/tests/memory_graph_index.rs:4539:50:
+called `Option::unwrap()` on a `None` value
+--
+thread 'px_224_a_restart_serves_the_history_from_the_store_without_reading_git' (59913573) panicked at services/modbit-core/tests/memory_graph_index.rs:1580:28:
+no component history: IndexStatusView { workspace_root: "/private/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmp8lzFfu", store_dir: "/var/folders/_1/1xvpd9n50m97rq8_c4ylpw940000gn/T/.tmpI8LiYM/indexes/fd98de7e70b19ec9", workspace_revision: 1, builds: 5, loads: 0, refreshes: 0, last_refresh_ms: 0, last_refresh_files: 0, components: [IndexComponentView { name: "exact", state: "hydrated", files: 2, persisted_bytes: 0, load_ms: 8, build_ms: 0, reason: "" }, IndexComponentView { name: "trigram", state: "built", files: 2, persisted_bytes: 0, load_ms: 0, build_ms: 0, reason: "first build: nothi
+--
+thread 'px_224_a_workspace_below_the_top_of_its_repository_gets_its_own_paths' (59913574) panicked at services/modbit-core/tests/memory_graph_index.rs:4503:5:
+assertion `left == right` failed: {"changed_lines":[],"cochange":[],"commits":[],"evidence":[],"importers":[],"imports":[],"owners":[],"path":"src/a.rs","revision":1,"tests":[]}
+  left: Array []
+ right: Array [Array [String("ann"), Number(1)]]
+
+--
+thread 'px_224_a_commit_made_while_the_core_runs_is_in_the_next_answer' (59913571) panicked at services/modbit-core/tests/memory_graph_index.rs:4361:5:
+assertion `left == right` failed: {"changed_lines":[],"cochange":[[".modbit/verification.json",1],["src/b.rs",1]],"commits":[{"author":"t","date":"2026-12-17T04:09:17+03:00","files":[".modbit/verification.json","src/a.rs","src/b.rs"],"sha":"4ae6bc23ce8075e92e0e2ad2710ae5c565646443","subject":"base"}],"evidence":[],"importers":[],"imports":[],"owners":[["t",1]],"path":"src/a.rs","revision":1,"tests":[]}
+  left: String("4ae6bc23ce8075e92e0e2ad2710ae5c565646443")
+ right: String("154b2d5bddb9029db7c24abc71a9adace0efcced")
+
+--
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 28 filtered out; finished in 2.28s
+

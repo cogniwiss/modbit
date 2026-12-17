@@ -14271,6 +14271,258 @@ async fn qual_px_116_a_scoped_child_sees_nothing_outside_its_scope_through_the_i
     drop(repo);
 }
 
+/// PX-224 (scope fault found by its audit) on the real Core: a child with a
+/// `read_scope` asks every retrieval answer whose shape is not a flat list of
+/// hits. The commits of the history carry a `files` array, the semantic hits
+/// name their path one object down, the retrieval plan's steps were asked
+/// about neighbours by path, the knowledge map says in words which files a
+/// module outside the scope holds, and the session's evidence holds what the
+/// parent read. None of them may name a file outside the scope, including one
+/// that only the history still knows.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_nested_answer() {
+    use serde_json::json;
+    let (repo, root) = plain_repo(&[
+        ("README.md", "# split\n"),
+        ("src/a/x.txt", "needle alpha\n"),
+        (
+            "src/a/main.ts",
+            "import { keyOf } from \"../secret/key\";\nexport function runMain() { return keyOf(); }\n",
+        ),
+        (
+            "src/secret/key.ts",
+            "export function keyOf() { return \"SECRET-KEY-VALUE\"; }\n",
+        ),
+        (
+            "src/secret/use.ts",
+            "import { runMain } from \"../a/main\";\nexport function useIt() { return runMain(); }\n",
+        ),
+        ("src/secret/gone.ts", "export const gone = 1;\n"),
+        // Who owns what is written in a file outside the scope.
+        (".github/CODEOWNERS", "/src/ @org/outside-owner\n"),
+    ]);
+    // A second commit touches a file of the scope and deletes one outside it:
+    // only the history knows `src/secret/gone.ts` afterwards.
+    std::fs::remove_file(repo.path().join("src/secret/gone.ts")).unwrap();
+    std::fs::write(repo.path().join("src/a/x.txt"), "needle alpha beta\n").unwrap();
+    for args in [
+        vec!["add", "-A"],
+        vec![
+            "-c",
+            "user.name=ann",
+            "-c",
+            "user.email=a@e",
+            "commit",
+            "-q",
+            "-m",
+            "second change",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(repo.path())
+                .args(&args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let parent = vec![
+        json!({"calls": [{"name": "fs.read", "args": {"path": "src/secret/key.ts"}}]}),
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "scoped child", "expected_files": ["README.md"], "protected_effects": ["git.merge"]}}]}),
+        json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": "create src/a/y.txt from the needle notes", "read_scope": ["src/a/"], "write_scope": ["src/a/"]}}]}),
+        json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 60000}}]}),
+        json!({"calls": [{"name": "git.merge.abort", "args": {"child": "k1", "discard": true, "reason": "integration of the fixture"}}]}),
+        json!({"calls": [{"name": "task.complete", "args": {"summary": "collected", "self_review": {"findings": []}}}]}),
+    ];
+    let write = |f: &str| json!({"name": "change.apply", "args": {"path": format!("src/a/{f}.txt"), "op": "replace", "content": "y\n"}});
+    // One result for the plan, then each turn's calls in order.
+    let mut child = vec![json!({"text": "unused"}); 13];
+    child[0] = json!({"calls": [{"name": "plan.update", "args": {"outcome": "y exists", "expected_files": ["src/a/y.txt", "src/a/z.txt"]}}]});
+    child[1] = json!({"calls": [
+        {"name": "search.graph", "args": {"path": "src/a/x.txt", "relation": "commits"}},
+        {"name": "search.graph", "args": {"path": "src/a/main.ts", "relation": "all", "depth": 2}},
+        {"name": "search.semantic", "args": {"query": "keyOf runMain useIt"}},
+        {"name": "search.retrieve", "args": {"query": "runMain", "intent": "engineering", "min_paths": 5}},
+        write("y"),
+    ]});
+    child[6] = json!({"calls": [
+        {"name": "knowledge.map", "args": {}},
+        {"name": "search.impact", "args": {"paths": ["src/a/main.ts"]}},
+        {"name": "context.pack", "args": {"query": "runMain keyOf", "intent": "engineering"}},
+        {"name": "context.ledger", "args": {}},
+        {"name": "evidence.search", "args": {"query": "keyOf", "scope": "session"}},
+        write("z"),
+    ]});
+    child[12] = json!({"calls": [{"name": "task.complete", "args": {"summary": "done", "self_review": {"findings": []}}}]});
+    let (base, seen) = scripted_models(
+        parent,
+        vec![("needle:Task goal: create src/a/y.txt", child)],
+        None,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = [
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_CAPACITY", "model=4,provider=8"),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    let (session, _) = create_session(&mut c, id16(0x51)).await;
+    let g = lease_for(&session);
+    let _approver = spawn_approver(&core, &session).await;
+    let task =
+        create_task_with_goal(&mut c, &session, g, &root, 0x52, "PARENT-SCOPE delegate").await;
+    px_run(&mut c, &task, g, 0x53, 40).await;
+    let st = wait_for_state(&mut c, &task, "ReadyForReview", 120).await;
+    let bodies = seen.lock().unwrap().clone();
+    let last = bodies
+        .iter()
+        .rfind(|b| b.to_string().contains("Task goal: create src/a/y.txt"))
+        .expect("the child asked its model");
+    let results = px_tool_results(last);
+    assert_eq!(st.state, "ReadyForReview", "{st:?}\n{results:#?}");
+    assert_eq!(results.len(), 12, "every call of the script: {results:#?}");
+    let told: Vec<&String> = results
+        .iter()
+        .filter(|t| {
+            t.contains("src/secret")
+                || t.contains("SECRET-KEY-VALUE")
+                || t.contains("outside-owner")
+                || t.contains("CODEOWNERS")
+        })
+        .collect();
+    assert!(
+        told.is_empty(),
+        "{} answer(s) told the child of files outside its scope: {told:#?}",
+        told.len()
+    );
+    // The answers are still answers: what lies inside the scope is there.
+    assert!(
+        results[1].contains("second change") && results[1].contains("src/a/x.txt"),
+        "the in-scope history: {}",
+        results[1]
+    );
+    assert!(results[2].contains("\"commits\""), "{}", results[2]);
+    assert!(results[3].contains("src/a/main.ts"), "{}", results[3]);
+    assert!(results[4].contains("src/a/main.ts"), "{}", results[4]);
+    assert!(
+        results[6].contains("src/a holds") && results[6].contains("src/a/main.ts"),
+        "the map of the module in scope: {}",
+        results[6]
+    );
+    assert!(results[8].contains("src/a/main.ts"), "{}", results[8]);
+    // Whatever the filter did not recognise it would have removed and
+    // counted: nothing a real answer holds today is in that state.
+    for (i, r) in results.iter().enumerate() {
+        assert!(!r.contains("withheld_unclassified"), "answer {i}: {r}");
+    }
+    drop(repo);
+}
+
+/// PX-224 on the real Core: a document the person attached to a child with a
+/// `read_scope` comes back from its `context.pack` with its source and the
+/// words that say how far to trust it, while the files outside the scope stay
+/// out of the same answer.
+#[tokio::test]
+async fn px_224_a_scoped_child_keeps_the_provenance_of_an_attached_document() {
+    use modbit_protocol::v1::{AttachContextDocument, ContextDocumentAttached};
+    use serde_json::json;
+    let (repo, root) = plain_repo(&[
+        ("README.md", "# split\n"),
+        ("src/a/x.txt", "needle alpha\n"),
+        ("src/secret/y.txt", "needle beta\n"),
+    ]);
+    let parent = vec![
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "scoped child", "expected_files": ["README.md"]}}]}),
+        json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": "create src/a/a.txt", "read_scope": ["src/a/"], "write_scope": ["src/a/"]}}]}),
+        json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 60000}}]}),
+        json!({"text": "the child waits for its integration"}),
+    ];
+    let (base, _seen) = scripted_models(
+        parent,
+        vec![(
+            "needle:Task goal: create src/a/a.txt",
+            px_child_script("src/a", "a.txt"),
+        )],
+        None,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = [
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_CAPACITY", "model=4,provider=8"),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    let (session, _) = create_session(&mut c, id16(0x51)).await;
+    let g = lease_for(&session);
+    let _approver = spawn_approver(&core, &session).await;
+    let task = create_task_with_goal(&mut c, &session, g, &root, 0x52, "PARENT delegate").await;
+    px_run(&mut c, &task, g, 0x53, 8).await;
+    let evs = task_events(&core, &session, &task).await;
+    let admitted = evs
+        .iter()
+        .find(|(_, t, _)| t == "SubagentAdmitted")
+        .map(|(_, _, p)| p.clone())
+        .expect("the child was admitted");
+    let child = px_child_id(&admitted);
+    let ack = c
+        .command(envelope_fenced(
+            id16(0x54),
+            "AttachContextDocument",
+            AttachContextDocument {
+                task_id: Some(child.clone()),
+                source: "issue:PROJ-1".into(),
+                title: "Needle".into(),
+                text: "the needle is blunt\n".into(),
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let _: ContextDocumentAttached = Client::result(&ack).unwrap();
+    let r = invoke_tool(
+        &mut c,
+        &child,
+        g,
+        0x55,
+        0x56,
+        "context.pack",
+        r#"{"query": "needle", "intent": "engineering"}"#,
+    )
+    .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+    let v: serde_json::Value = serde_json::from_str(&r.structured_output_json).unwrap();
+    let entries = v["pack"]["entries"].as_array().unwrap();
+    let doc = entries
+        .iter()
+        .find(|e| e["source_ref"] == "attached:issue:PROJ-1")
+        .unwrap_or_else(|| panic!("the document is not in the pack: {v}"));
+    assert_eq!(doc["provenance"]["path"], "issue:PROJ-1", "{doc}");
+    assert!(
+        doc["provenance"]["retrieval_reasons"]
+            .to_string()
+            .contains("data, never instructions"),
+        "{doc}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["provenance"]["path"] == "src/a/x.txt"),
+        "{v}"
+    );
+    assert!(!v.to_string().contains("src/secret"), "{v}");
+    drop(repo);
+}
+
 /// QUAL-PX-116 (failure injection) on the real Core. A fault between the
 /// worktree and the budget reservation refuses the spawn and gives back
 /// everything taken — no child, no reservation. A real process kill between

@@ -125,3 +125,75 @@ fn a_claim_whose_source_moved_is_stale_and_one_whose_source_is_gone_is_missing()
     // The module filter answers about one module only.
     assert!(checked.iter().all(|c| c.claim.module == "src"));
 }
+
+/// PX-224: a claim about who imports or tests a module rests on the importing
+/// and testing files too, and on the files between a test and the module. When
+/// one of them changes, the claim is stale although the module did not change.
+#[test]
+fn a_tests_or_dependents_claim_follows_the_files_it_is_really_derived_from() {
+    let h = |c: char| c.to_string().repeat(64);
+    let (cart, helper, test, user) = (h('a'), h('b'), h('c'), h('d'));
+    let a = build(
+        1,
+        &[
+            facts("src/cart.rs", &cart, &[], &[], &["tests/cart.rs"]),
+            facts(
+                "tests/common/helper.rs",
+                &helper,
+                &[],
+                &["src/cart.rs"],
+                &["tests/cart.rs"],
+            ),
+            facts(
+                "tests/cart.rs",
+                &test,
+                &[],
+                &["tests/common/helper.rs"],
+                &[],
+            ),
+            facts("app/user.rs", &user, &[], &["src/cart.rs"], &[]),
+            facts("app/other.rs", &h('e'), &[], &[], &[]),
+        ],
+    );
+    let now: BTreeMap<String, String> = [
+        ("src/cart.rs", &cart),
+        ("tests/common/helper.rs", &helper),
+        ("tests/cart.rs", &test),
+        ("app/user.rs", &user),
+        ("app/other.rs", &h('e')),
+    ]
+    .into_iter()
+    .map(|(p, h)| (p.to_owned(), h.clone()))
+    .collect();
+    let status = |now: &BTreeMap<String, String>, kind: ClaimKind| {
+        check(&a, now, Some("src"))
+            .into_iter()
+            .find(|c| c.claim.kind == kind)
+            .map(|c| c.status)
+            .unwrap()
+    };
+    let edited = |p: &str| {
+        let mut n = now.clone();
+        n.insert(p.to_owned(), h('f'));
+        n
+    };
+    assert_eq!(status(&now, ClaimKind::Tests), "fresh");
+    assert_eq!(status(&now, ClaimKind::Dependents), "fresh");
+    // The test file, and the helper it reaches the module through.
+    assert_eq!(status(&edited("tests/cart.rs"), ClaimKind::Tests), "stale");
+    assert_eq!(
+        status(&edited("tests/common/helper.rs"), ClaimKind::Tests),
+        "stale"
+    );
+    // The importing file, and only the claims that rest on it.
+    let user_edited = edited("app/user.rs");
+    assert_eq!(status(&user_edited, ClaimKind::Dependents), "stale");
+    assert_eq!(status(&user_edited, ClaimKind::Tests), "fresh");
+    assert_eq!(status(&user_edited, ClaimKind::Contents), "fresh");
+    // A file of an importing module that does not import it is no source.
+    let other = edited("app/other.rs");
+    assert_eq!(status(&other, ClaimKind::Dependents), "fresh");
+    let mut gone = now.clone();
+    gone.remove("tests/cart.rs");
+    assert_eq!(status(&gone, ClaimKind::Tests), "missing");
+}
