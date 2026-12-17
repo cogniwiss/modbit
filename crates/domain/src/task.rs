@@ -3784,7 +3784,6 @@ impl Task {
             | TaskEvent::ReviewerResultRecorded { .. }
             | TaskEvent::ReviewFindingDismissed { .. }
             | TaskEvent::RevisionActivated { .. }
-            | TaskEvent::ReviewEnvironmentDisposed { .. }
             | TaskEvent::ContextEpochOpened { .. }
             | TaskEvent::CompactionStarted { .. }
             | TaskEvent::CompactionCommitted { .. }
@@ -3869,7 +3868,10 @@ impl Task {
             // accounting records (REQ-EPR-010): a review concludes and a
             // late invoice arrives after the request's own run is over; and
             // CI results (PX-009), which finish on the forge's schedule.
+            // A review environment is given back when its reviewer ends, which
+            // may be after the candidate was cancelled (REQ-PX-133).
             TaskEvent::SandboxReleased { .. }
+            | TaskEvent::ReviewEnvironmentDisposed { .. }
             | TaskEvent::CiEvidenceRecorded { .. }
             | TaskEvent::ForgePullRequestStateRead { .. }
             | TaskEvent::AutoFixSet { .. }
@@ -4080,6 +4082,16 @@ mod tests {
             )
             .is_err()
         );
+        // What was taken for a review is given back after the task is over,
+        // and it stays over.
+        let disposed = TaskEvent::ReviewEnvironmentDisposed {
+            env_id: "env".into(),
+            killed: 0,
+            worktree_removed: true,
+            reason: "review over".into(),
+        };
+        t.apply(&disposed, Timestamp(4)).unwrap();
+        assert_eq!(t.state, TaskState::Cancelled);
         assert!(Task::create(TaskId::new(), &TaskEvent::TaskQueued, Timestamp(1)).is_err());
     }
 

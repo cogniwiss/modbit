@@ -1586,6 +1586,18 @@ message StatAggregateView {
   uint32 unknown_cost_samples = 9;
   uint64 mean_wall_ms = 10;
   bool low_confidence = 11;          // below the sample threshold: a prior, not evidence
+  UndecidedLegsView undecided = 12;  // REQ-PX-133: absent when there is none
+}
+
+// REQ-PX-133: legs that are over and counted as no outcome (the escalation in
+// force when its request was cancelled, also one that had failed by then, and
+// a reviewer that ended without a report). They are in none of the counts and
+// means of their key; what they spent is here.
+message UndecidedLegsView {
+  uint32 samples = 1;
+  uint64 cost_minor = 2;             // what is priced of them, summed
+  uint64 held_minor = 3;             // held for attempts whose usage is unknown
+  uint32 unknown_cost_samples = 4;   // legs whose whole cost is not known
 }
 
 // ---- Plan compilation (REQ-EPR-004, docs/38 §5) ----

@@ -794,7 +794,7 @@ async fn conclude_review(core: &Arc<Core>, review_task: &Task, actor: &Actor) {
     };
     let env = {
         let store = core.store.lock().await;
-        crate::review_env::find(&store, &env_id)
+        crate::review_env::admitted(&store, candidate_task_id, &env_id)
     };
     if let Some(env) = env {
         crate::review_env::dispose(&core, &env, "review over", &actor).await;

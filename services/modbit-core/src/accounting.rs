@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 
 use modbit_domain::event::{Actor, AggregateType};
 use modbit_domain::routing::{ConditionalExecutionPlan, RoutingCandidate};
+use modbit_domain::run::RunState;
 use modbit_domain::task::{TaskEvent, TaskState, WaitReason};
 use modbit_domain::{RunId, TaskId, TenantId};
 use modbit_event_store::{EventStore, NewEvent, StoredEvent};
@@ -1739,6 +1740,15 @@ pub(crate) fn derive_until(
                             rt.state,
                             TaskState::Completed | TaskState::Cancelled | TaskState::Failed
                         )
+                        // REQ-PX-133: once the request is over, a reviewer
+                        // that is not running is over too. A Core that died
+                        // under it leaves it suspended, with nothing to end it.
+                        || (rec.request.terminal
+                            && !store
+                                .runs_for_task(&rt.task_id)
+                                .unwrap_or_default()
+                                .iter()
+                                .any(|r| matches!(r.state, RunState::Pending | RunState::Running)))
                     });
                 if ended { "NO_REPORT" } else { "OPEN" }.to_owned()
             });
@@ -2729,6 +2739,283 @@ mod tests {
         let derived = f.derive();
         assert!(derived.cost.wall_clock_ms >= 60, "the premise");
         assert_eq!(recorded.cost.wall_clock_ms, derived.cost.wall_clock_ms);
+    }
+
+    /// Put `plan_id` in force on the current run and continue its first leg on
+    /// its stronger slot, which made `attempts`: an outcome, and its price
+    /// when the provider said what it used.
+    fn escalate(f: &mut Fixture, plan_id: &str, attempts: &[(&str, Option<u64>)]) {
+        let core = Actor::Core("test".into());
+        let mut plan: ConditionalExecutionPlan = f
+            .store
+            .read_session(&f.session, 0, usize::MAX)
+            .unwrap()
+            .iter()
+            .find(|e| e.envelope.event_type == "RoutingPlanCompiled")
+            .map(|e| f.store.payload(&e.envelope).unwrap()["plan"].clone())
+            .map(|p| serde_json::from_value(p).unwrap())
+            .unwrap();
+        plan.plan_id = plan_id.into();
+        plan.run_id = f.run;
+        plan.routing_epoch += 1;
+        plan.slots.push(Slot {
+            slot_id: "stronger".into(),
+            predecessor: Some("initial".into()),
+            trigger: Trigger::QualityRejected,
+            model: "gpt-5".into(),
+            ..plan.slots[0].clone()
+        });
+        let plan = plan.sealed();
+        let active = |slot: &str| RunEvent::SlotActivated {
+            plan_id: plan_id.into(),
+            slot_id: slot.into(),
+            activation: 1,
+            reserved_minor: 200,
+        };
+        let mut events = vec![
+            ev(
+                "RoutingPlanCompiled",
+                &RunEvent::RoutingPlanCompiled {
+                    plan_ref: modbit_domain::routing::plan_digest(&plan),
+                    plan: Box::new(plan),
+                },
+                core.clone(),
+            ),
+            ev("SlotActivated", &active("initial"), core.clone()),
+            ev("SlotActivated", &active("stronger"), core.clone()),
+            ev(
+                "ContinuationActivated",
+                &RunEvent::ContinuationActivated {
+                    plan_id: plan_id.into(),
+                    from_plan_id: plan_id.into(),
+                    from_slot_id: "initial".into(),
+                    slot_id: "stronger".into(),
+                    activation: 1,
+                    trigger: "QUALITY_REJECTED".into(),
+                    cause: "NO_PROGRESS".into(),
+                    endpoint: "openai".into(),
+                    model: "gpt-5".into(),
+                    gate_ref: String::new(),
+                    candidate_revision: 1,
+                    reject_reasons: vec![],
+                    failed_leg_attempts: 1,
+                    failed_leg_repair_attempts: 0,
+                    spent_minor: 0,
+                    reserved_minor: 200,
+                    remaining_minor: 0,
+                    currency: "USD".into(),
+                    scale: 2,
+                    note: String::new(),
+                },
+                core.clone(),
+            ),
+        ];
+        for (n, (outcome, cost)) in (1..).zip(attempts) {
+            let used = cost.map(|_| 1_000);
+            let attempt = RunEvent::RoutingAttemptRecorded {
+                plan_id: plan_id.into(),
+                slot_id: "stronger".into(),
+                attempt: n,
+                outcome: (*outcome).into(),
+                usage_known: cost.is_some(),
+                input_tokens: used,
+                output_tokens: used,
+                provider_request_id: None,
+                cached_input_tokens: None,
+                cache_write_tokens: None,
+                latency_ms: Some(10),
+                cost_minor: *cost,
+                priced_under: "registry-1".into(),
+            };
+            events.push(ev("RoutingAttemptRecorded", &attempt, core.clone()));
+        }
+        f.append(f.tenant, AggregateType::Run, true, events)
+            .unwrap();
+    }
+
+    /// REQ-PX-133: a continuation cancelled with its request is over and
+    /// nothing decided it. It is one sample with what it spent and no
+    /// outcome; while the request is open it is none.
+    #[test]
+    fn a_cancelled_escalation_is_a_cost_and_no_outcome() {
+        use modbit_bench_outcome_statistics::Spent;
+        for (attempts, cost, spent) in [
+            (
+                &[("SUCCEEDED", Some(30)), ("SUCCEEDED", Some(40))][..],
+                Some(70),
+                (70, 0),
+            ),
+            // The call it was waiting for may have been billed.
+            (
+                &[("SUCCEEDED", Some(30)), ("CANCELLED", None)][..],
+                None,
+                (30, 200),
+            ),
+            // Cancelled before it asked anything: it cost nothing.
+            (&[][..], Some(0), (0, 0)),
+        ] {
+            let mut f = fixture();
+            escalate(&mut f, "cascade", attempts);
+            let open = f.derive();
+            assert_eq!(open.request.final_outcome, "open", "the premise");
+            assert_eq!(crate::statistics::samples_from_record(&open, &|_| None), []);
+            let task = f.store.task(&f.task).unwrap().unwrap();
+            let core = Actor::Core("test".into());
+            let parts = crate::runtime::cancel_parts(&f.store, f.tenant, &task, &core);
+            f.store.append_all(parts, None).unwrap();
+            let rec = f.derive();
+            assert_eq!(rec.legs.escalations[0].success, None, "undecided, as ever");
+            let samples = crate::statistics::samples_from_record(&rec, &|_| None);
+            assert_eq!(samples.len(), 1, "{samples:?}");
+            let (priced_minor, held_minor) = spent;
+            assert_eq!(
+                (samples[0].cost_minor, samples[0].undecided),
+                (
+                    cost,
+                    Some(Spent {
+                        priced_minor,
+                        held_minor
+                    })
+                ),
+                "{samples:?}"
+            );
+        }
+    }
+
+    /// REQ-PX-133: a reviewer is over when its request is and it runs no more.
+    /// One that still runs is not, and one suspended under a request that is
+    /// under way is not either: that review is still owed.
+    #[test]
+    fn a_reviewer_is_over_when_its_request_is_and_it_runs_no_more() {
+        let mut f = fixture();
+        let (tenant, request) = (f.tenant, f.task);
+        let core = Actor::Core("test".into());
+        let review = TaskId::new();
+        let leg = RunEvent::ReviewLegActivated {
+            plan_id: "plan-acct".into(),
+            slot_id: "reviewer".into(),
+            activation: 1,
+            endpoint: "openai".into(),
+            model: "gpt-5".into(),
+            candidate_revision: 1,
+            gate_ref: String::new(),
+            env_id: "env-1".into(),
+            review_task_id: review,
+            brief_ref: String::new(),
+            reserved_minor: 10,
+        };
+        let leg = ev("ReviewLegActivated", &leg, core.clone());
+        f.append(tenant, AggregateType::Run, true, vec![leg])
+            .unwrap();
+        let created = [
+            TaskEvent::TaskCreated {
+                session_id: f.session,
+                goal_text: "review it".into(),
+                workspace_id: modbit_domain::WorkspaceId::new(),
+                workspace_root: None,
+                base_revision: None,
+                execution_profile: "review_isolated".into(),
+                policy_profile_id: None,
+                origin: modbit_domain::task::TaskOrigin::Review,
+            },
+            TaskEvent::TaskQueued,
+            TaskEvent::TaskStarted,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        (f.task, f.run) = (review, RunId::new());
+        f.append(tenant, AggregateType::Task, false, created.into())
+            .unwrap();
+        let started = [
+            RunEvent::RunCreated {
+                task_id: review,
+                attempt: 1,
+                owner_location: OwnerLocation::Local,
+                kernel_lease_generation: 1,
+                harness_digest: String::new(),
+            },
+            RunEvent::RunStarted,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        f.append(tenant, AggregateType::Run, true, started.into())
+            .unwrap();
+        let outcome = |f: &Fixture, task_state: &'static str| {
+            let p = Pending {
+                task_state,
+                stop: String::new(),
+                review_pending: false,
+                at: None,
+            };
+            let rec = derive(&f.store, f.tenant, request, Some(&p)).unwrap();
+            let leg = rec.executed_path.iter().find(|l| l.role == "reviewer");
+            leg.unwrap().outcome.clone()
+        };
+        for over in ["ReadyForReview", "Cancelled", "Completed", "Failed"] {
+            assert_eq!(outcome(&f, over), "OPEN", "it runs: {over}");
+        }
+        let suspended = ev("RunSuspended", &RunEvent::RunSuspended, core);
+        f.append(tenant, AggregateType::Run, true, vec![suspended])
+            .unwrap();
+        assert_eq!(outcome(&f, "ReadyForReview"), "OPEN", "still owed");
+        for over in ["Cancelled", "Completed", "Failed"] {
+            assert_eq!(outcome(&f, over), "NO_REPORT", "{over}");
+        }
+    }
+
+    /// REQ-PX-133: a request a person returned to work escalates again in its
+    /// next run. That continuation is a sample of its own with its own cost.
+    #[test]
+    fn an_escalation_of_a_returned_request_keeps_its_cost() {
+        let mut f = fixture();
+        let core = Actor::Core("test".into());
+        escalate(&mut f, "cascade-1", &[("SUCCEEDED", Some(30))]);
+        let events = [
+            TaskEvent::TaskQueued,
+            TaskEvent::TaskStarted,
+            TaskEvent::TaskReadyForReview,
+            TaskEvent::TaskReturnedToWork,
+        ]
+        .map(|e| ev(e.event_type(), &e, core.clone()));
+        f.append(f.tenant, AggregateType::Task, false, events.into())
+            .unwrap();
+        f.run = RunId::new();
+        let created = RunEvent::RunCreated {
+            task_id: f.task,
+            attempt: 2,
+            owner_location: OwnerLocation::Local,
+            kernel_lease_generation: 1,
+            harness_digest: String::new(),
+        };
+        f.append(
+            f.tenant,
+            AggregateType::Run,
+            true,
+            vec![ev("RunCreated", &created, core)],
+        )
+        .unwrap();
+        escalate(&mut f, "cascade-2", &[("SUCCEEDED", Some(40))]);
+        let failed = Pending {
+            task_state: "Waiting",
+            stop: "NO_PROGRESS".into(),
+            review_pending: false,
+            at: None,
+        };
+        let rec = derive(&f.store, f.tenant, f.task, Some(&failed)).unwrap();
+        let last = rec.executed_path.last().unwrap();
+        assert_eq!(
+            (last.trigger.as_str(), last.cost_minor),
+            ("RETURNED", 40),
+            "the premise: {last:?}"
+        );
+        let samples = crate::statistics::samples_from_record(&rec, &|_| None);
+        let seen: Vec<_> = samples
+            .iter()
+            .map(|s| (s.success, s.cost_minor, s.undecided))
+            .collect();
+        assert_eq!(
+            seen,
+            [(false, Some(30), None), (false, Some(40), None)],
+            "{samples:?}"
+        );
     }
 
     #[test]

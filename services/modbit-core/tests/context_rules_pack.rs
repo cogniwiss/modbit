@@ -415,7 +415,12 @@ enum Reply {
     Hang,
     /// The same reply, after a pause (a model that takes its time).
     After(Duration, Box<Reply>),
+    /// The same reply, once the test has opened the gate.
+    Until(Gate, Box<Reply>),
 }
+
+/// Closed until the test opens it.
+type Gate = Arc<std::sync::atomic::AtomicBool>;
 
 impl Reply {
     fn text(t: impl Into<String>) -> Self {
@@ -553,12 +558,26 @@ async fn serve(handler: Handler) -> (String, Seen) {
                     s.len() - 1
                 };
                 let mut reply = handler(&body, index);
-                while let Reply::After(pause, next) = reply {
-                    tokio::time::sleep(pause).await;
-                    reply = *next;
+                loop {
+                    reply = match reply {
+                        Reply::After(pause, next) => {
+                            tokio::time::sleep(pause).await;
+                            *next
+                        }
+                        Reply::Until(gate, next) => {
+                            while !gate.load(std::sync::atomic::Ordering::SeqCst) {
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                            }
+                            *next
+                        }
+                        ready => {
+                            reply = ready;
+                            break;
+                        }
+                    };
                 }
                 match reply {
-                    Reply::After(..) => unreachable!("unwrapped above"),
+                    Reply::After(..) | Reply::Until(..) => unreachable!("unwrapped above"),
                     Reply::Hang => {
                         tokio::time::sleep(Duration::from_secs(600)).await;
                     }
@@ -2268,6 +2287,222 @@ async fn px_109_a_core_killed_mid_summary_resumes_consistently_and_completes() {
         assert_paired(b);
     }
     drop(repo_dir);
+}
+
+const FORK_GOAL: &str = "FORK-GOAL-7: look at the notes and say what they hold";
+
+/// QUAL-PX-109 (failure injection): the task is forked while the summarizer is
+/// answering. The model's answer comes back to a history that has branched: it
+/// is refused on the log, no request of the source or of the fork ever carries
+/// it, the fork opens no epoch, and the source still completes its task. Both
+/// ways a summary is made are held: the worker beside the loop (`24000`) and
+/// the bounded one the loop waits for (`3000`).
+#[tokio::test(flavor = "multi_thread")]
+async fn px_109_a_fork_during_a_summary_never_gets_it_and_the_source_completes() {
+    for (budget, mode) in [("24000", "ASYNC"), ("3000", "SYNC_FALLBACK")] {
+        fork_during_a_summary(budget, mode).await;
+    }
+}
+
+async fn fork_during_a_summary(budget: &str, mode: &str) {
+    use modbit_protocol::v1::{ForkTask, TaskForked};
+    use std::sync::atomic::Ordering::SeqCst;
+    let notes: Vec<(String, String)> = (0..24)
+        .map(|i| (format!("n{i}.txt"), format!("note {i}\n")))
+        .collect();
+    let big = "filler line for the transcript\n".repeat(400);
+    let mut files: Vec<(&str, &str)> = vec![("big.txt", big.as_str())];
+    files.extend(notes.iter().map(|(p, c)| (p.as_str(), c.as_str())));
+    let (_repo, root) = repo(&files);
+
+    // The summary is held until the fork exists; what the fork does after its
+    // first turn is held until the source is done; the source goes on reading
+    // small files until the test has seen what became of the summary.
+    let (answer, source_done, settled): (Gate, Gate, Gate) = Default::default();
+    let asked: Gate = Default::default();
+    let held = Arc::new(Mutex::new(None::<Value>));
+    let handler: Handler = {
+        let (answer, source_done, settled, asked, held) = (
+            Arc::clone(&answer),
+            Arc::clone(&source_done),
+            Arc::clone(&settled),
+            Arc::clone(&asked),
+            Arc::clone(&held),
+        );
+        Arc::new(move |body, _| {
+            if is_summarizer(body) {
+                let first = !asked.swap(true, SeqCst);
+                let mut v = faithful_summary(body);
+                // The file both modes' ranges name.
+                v["files"] = json!([{"path": "made.txt", "note": "made"}]);
+                if first {
+                    v["progress"] = json!("HELD-PROGRESS-9: written before the fork");
+                    *held.lock().unwrap() = Some(v.clone());
+                }
+                return Reply::Until(Arc::clone(&answer), Box::new(Reply::text(v.to_string())));
+            }
+            let turn = turn_of(body);
+            let read = |i: usize| Reply::call("fs.read", json!({"path": format!("n{i}.txt")}));
+            if request_text(body).contains(FORK_GOAL) {
+                return match turn {
+                    1 => read(0),
+                    2 => Reply::Until(Arc::clone(&source_done), Box::new(read(1))),
+                    _ => ask(),
+                };
+            }
+            match turn {
+                1 => Reply::call(
+                    "plan.update",
+                    json!({"outcome": "read the big file", "expected_files": ["made.txt"]}),
+                ),
+                // A change, so that the turn leaves a checkpoint to fork at.
+                2 => Reply::call(
+                    "change.apply",
+                    json!({"path": "made.txt", "op": "create", "content": "made\n"}),
+                ),
+                _ if settled.load(SeqCst) => Reply::call(
+                    "task.complete",
+                    json!({"summary": "read", "self_review": {"findings": []}}),
+                ),
+                _ if asked.load(SeqCst) => Reply::Until(
+                    Arc::clone(&answer),
+                    Box::new(Reply::After(
+                        Duration::from_millis(200),
+                        Box::new(read(turn % 24)),
+                    )),
+                ),
+                // Enough small turns that a summary of them is smaller.
+                3..=12 => read(turn),
+                _ => Reply::call("fs.read", json!({"path": "big.txt"})),
+            }
+        })
+    };
+    let mut l = live(
+        handler,
+        &[
+            ("MODBIT_COMPACTION_TOKEN_BUDGET", budget),
+            ("MODBIT_COMPACTION_SUMMARIZER", "run"),
+            ("MODBIT_COMPACTION_SUMMARIZER_TIMEOUT_MS", "120000"),
+        ],
+        Some(&root),
+    )
+    .await;
+    let task = l
+        .surface
+        .task(&root, "Read the big file", "local_autonomous")
+        .await;
+    l.surface.start(&task, 60).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(120);
+    while !asked.load(SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{mode}: the run never asked for a summary"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let started = of(&l.surface.events(&l.core, &task).await, "CompactionStarted");
+    assert_eq!(started.len(), 1, "{mode}: {started:#?}");
+    assert_eq!(started[0]["mode"], mode, "{}", started[0]);
+    let held_id = started[0]["compaction_id"].clone();
+
+    // Forked at the end of the turn that made the file, with the request open.
+    let ack = l
+        .surface
+        .c
+        .command(envelope(
+            random_id(),
+            "ForkTask",
+            ForkTask {
+                task_id: Some(task.clone()),
+                turn_ordinal: 2,
+                goal_text: FORK_GOAL.into(),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+            l.surface.lease,
+        ))
+        .await
+        .unwrap();
+    let forked: TaskForked = Client::result(&ack).unwrap();
+    let fork = forked.task_id.clone().unwrap();
+    assert!(
+        !answer.load(SeqCst) && held.lock().unwrap().is_some(),
+        "{mode}: the summary was in flight when the task was forked"
+    );
+    l.surface.trust(&forked.worktree).await;
+    l.surface.start(&fork, 20).await;
+
+    // The summary comes back late.
+    answer.store(true, SeqCst);
+    loop {
+        let view = l.surface.inspector(&task).await;
+        let status = view
+            .compactions
+            .iter()
+            .find(|r| held_id == r.compaction_id.as_str())
+            .map(|r| r.status.clone())
+            .unwrap_or_default();
+        if status != "PENDING" {
+            assert_eq!(
+                status, "REJECTED",
+                "{mode}: a summary of the history before the fork was installed"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{mode}: the late summary was neither installed nor refused"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    settled.store(true, SeqCst);
+
+    // The source completes.
+    let st = l.surface.settle(&task, 180).await;
+    assert!(!st.loop_alive, "{mode}: {st:?}");
+    assert_eq!(st.state, "ReadyForReview", "{mode}: {st:?}");
+    let evs = l.surface.events(&l.core, &task).await;
+    let refused = of(&evs, "CompactionRejectedStale")
+        .into_iter()
+        .find(|r| r["compaction_id"] == held_id)
+        .expect("the refusal is on the log");
+    assert_eq!(
+        refused["reason"],
+        if mode == "ASYNC" {
+            "BRANCH_CHANGED"
+        } else {
+            "SOURCE_ADVANCED"
+        },
+        "{refused}"
+    );
+    assert!(
+        !of(&evs, "ContextEpochOpened")
+            .iter()
+            .any(|e| e["compaction_id"] == held_id),
+        "{mode}"
+    );
+    // The fork goes on after that, and never hears of it.
+    source_done.store(true, SeqCst);
+    let st = l.surface.settle(&fork, 180).await;
+    assert!(!st.loop_alive, "{mode}: {st:?}");
+    assert_eq!(st.state, "Waiting", "{mode}: {st:?}");
+    let evs = l.surface.events(&l.core, &fork).await;
+    for ty in ["CompactionStarted", "ContextEpochOpened"] {
+        assert!(of(&evs, ty).is_empty(), "{mode}: the fork has a {ty}");
+    }
+    let bodies = l.seen.lock().unwrap().clone();
+    let of_fork = bodies
+        .iter()
+        .filter(|b| !is_summarizer(b) && request_text(b).contains(FORK_GOAL))
+        .count();
+    assert_eq!(of_fork, 3, "{mode}: the fork took its three turns");
+    for b in bodies.iter().filter(|b| !is_summarizer(b)) {
+        assert!(
+            !b.to_string().contains("HELD-PROGRESS-9"),
+            "{mode}: the late summary reached a model request"
+        );
+        assert_paired(b);
+    }
 }
 
 /// QUAL-PX-109: the thresholds differ between a small-window and a

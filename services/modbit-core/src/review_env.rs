@@ -286,44 +286,54 @@ pub(crate) async fn admit(
     })
 }
 
-/// The environment `env_id` stands for on `candidate`'s log, if it was
-/// admitted and not yet disposed.
+/// The environment `env_id` names, admitted for a task that is not over and
+/// not yet disposed. For a caller that has only the id.
 pub(crate) fn find(
     store: &modbit_event_store::EventStore,
     env_id: &str,
 ) -> Option<ReviewEnvironment> {
+    store
+        .unfinished_tasks()
+        .unwrap_or_default()
+        .into_iter()
+        .find_map(|t| admitted(store, t.task_id, env_id))
+}
+
+/// The environment `env_id` stands for on `candidate`'s log, if it was
+/// admitted and not yet disposed, whatever state the candidate is in: one
+/// cancelled while its reviewer worked still has its environment to give back.
+pub(crate) fn admitted(
+    store: &modbit_event_store::EventStore,
+    candidate: TaskId,
+    env_id: &str,
+) -> Option<ReviewEnvironment> {
     let mut found: Option<ReviewEnvironment> = None;
-    for t in store.unfinished_tasks().unwrap_or_default() {
-        let events = store
-            .read_aggregate(t.task_id.as_bytes(), 0, usize::MAX)
-            .unwrap_or_default();
-        for e in &events {
-            let p = store.payload(&e.envelope).unwrap_or_default();
-            match e.envelope.event_type.as_str() {
-                "ReviewEnvironmentAdmitted" if p["env_id"] == env_id => {
-                    found = Some(ReviewEnvironment {
-                        env_id: env_id.to_owned(),
-                        candidate_task_id: t.task_id,
-                        review_task_id: p["review_task_id"]
-                            .as_str()
-                            .and_then(|s| TaskId::parse(s).ok())
-                            .unwrap_or_default(),
-                        worktree: p["worktree"].as_str().unwrap_or_default().to_owned(),
-                        branch: p["branch"].as_str().unwrap_or_default().to_owned(),
-                        revision: p["revision"].as_str().unwrap_or_default().to_owned(),
-                        lease_id: p["lease_id"]
-                            .as_str()
-                            .and_then(|s| CapabilityLeaseId::parse(s).ok())
-                            .unwrap_or_default(),
-                        sandbox: p["sandbox"].as_str().unwrap_or_default().to_owned(),
-                    });
-                }
-                "ReviewEnvironmentDisposed" if p["env_id"] == env_id => found = None,
-                _ => {}
+    let events = store
+        .read_aggregate(candidate.as_bytes(), 0, usize::MAX)
+        .unwrap_or_default();
+    for e in &events {
+        let p = store.payload(&e.envelope).unwrap_or_default();
+        match e.envelope.event_type.as_str() {
+            "ReviewEnvironmentAdmitted" if p["env_id"] == env_id => {
+                found = Some(ReviewEnvironment {
+                    env_id: env_id.to_owned(),
+                    candidate_task_id: candidate,
+                    review_task_id: p["review_task_id"]
+                        .as_str()
+                        .and_then(|s| TaskId::parse(s).ok())
+                        .unwrap_or_default(),
+                    worktree: p["worktree"].as_str().unwrap_or_default().to_owned(),
+                    branch: p["branch"].as_str().unwrap_or_default().to_owned(),
+                    revision: p["revision"].as_str().unwrap_or_default().to_owned(),
+                    lease_id: p["lease_id"]
+                        .as_str()
+                        .and_then(|s| CapabilityLeaseId::parse(s).ok())
+                        .unwrap_or_default(),
+                    sandbox: p["sandbox"].as_str().unwrap_or_default().to_owned(),
+                });
             }
-        }
-        if found.is_some() {
-            break;
+            "ReviewEnvironmentDisposed" if p["env_id"] == env_id => found = None,
+            _ => {}
         }
     }
     found

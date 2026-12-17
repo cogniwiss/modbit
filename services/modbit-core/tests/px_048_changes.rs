@@ -813,6 +813,64 @@ async fn px_048_reverting_a_new_file_leaves_no_trace_in_the_index() {
 // Commit and push
 // ===========================================================================
 
+/// QUAL-PX-057: the push class asks under Run everything. The one tool with the
+/// push capability is the Core's own, so this is where a push can be asked
+/// about; it reaches the network too, so that class is named first and the
+/// push beside it. The person denies it: nothing is committed or pushed.
+#[tokio::test]
+async fn qual_px_057_a_push_asks_under_run_everything() {
+    use modbit_protocol::v1::{ApprovalList, ListApprovals, RunModeView, SetRunMode};
+    let mut fx = Fx::new(&[("notes.txt", "one\n")]).await;
+    let remote = add_bare_remote(&fx);
+    let root = PathBuf::from(&fx.root);
+    let head = git(&root, &["rev-parse", "HEAD"]);
+    write(&fx.path("notes.txt"), "two\n");
+    let st = fx.state().await;
+    fx.stage(&[("notes.txt", &Fx::revision_of(&st, "notes.txt"))], true)
+        .await
+        .unwrap();
+    let mode = SetRunMode {
+        task_id: Some(fx.task.clone()),
+        mode: "RUN_EVERYTHING".into(),
+        acknowledge_risk: true,
+    };
+    let v: RunModeView = fx.cmd("SetRunMode", mode, true).await.unwrap();
+    assert_eq!(v.mode, "RUN_EVERYTHING");
+
+    let pending = fx.commit_push("Change the note").await.unwrap();
+    assert_eq!(pending.status, "APPROVAL_PENDING", "{pending:?}");
+    let list = ListApprovals {
+        session_id: Some(fx.session.clone()),
+    };
+    let asked: ApprovalList = fx.cmd("ListApprovals", list, false).await.unwrap();
+    assert_eq!(asked.approvals.len(), 1);
+    let scope: serde_json::Value = serde_json::from_str(&asked.approvals[0].scope_json).unwrap();
+    assert_eq!(scope["run_mode"], "RUN_EVERYTHING");
+    assert_eq!(scope["ask_reason"], "ALWAYS_ASK:NETWORK");
+    assert_eq!(
+        scope["ask_classes"],
+        serde_json::json!(["NETWORK", "PUSH"]),
+        "{scope}"
+    );
+    fx.resolve(&pending.approval_id, false, &pending.intent_hash)
+        .await
+        .unwrap();
+    assert!(
+        fx.state().await.effects.iter().any(|e| e.state == "DENIED"),
+        "the denied attempt is listed as denied"
+    );
+    // Nothing was decided for the next one: the same push asks again.
+    let again = fx.commit_push("Change the note").await.unwrap();
+    assert_eq!(again.status, "APPROVAL_PENDING", "{again:?}");
+    assert_ne!(again.approval_id, pending.approval_id);
+    assert_eq!(git(&root, &["rev-parse", "HEAD"]), head, "no commit");
+    assert_eq!(
+        git(remote.path(), &["for-each-ref"]),
+        "",
+        "the remote got nothing"
+    );
+}
+
 #[tokio::test]
 async fn px_048_commit_and_push_is_one_protected_effect_bound_to_its_exact_intent() {
     let base = notes();

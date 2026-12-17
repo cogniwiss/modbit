@@ -1559,6 +1559,9 @@ fn command_model() -> Script {
             "g-install-chain" => vec!["sh", "-c", "npm ci && mytool build"],
             "g-install-curl" => vec!["sh", "-c", "npm ci && curl http://127.0.0.1:9/"],
             "g-rmrf" => vec!["rm", "-rf", "dist"],
+            // A person's npm credentials by name. The shell is not asked to
+            // expand the path, so the file does not exist.
+            "g-secret" => vec!["cat", "~/.npmrc"],
             // A call that declares it needs more than it has (AFW-F11).
             "g-escalate" => vec!["mytool", "build"],
             _ => return Step::text("nothing to do"),
@@ -2244,6 +2247,48 @@ async fn qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everyth
     // And moving back down needs no acknowledgement.
     let v = set_mode(&mut c, &t_keep, g, "ASK", false).await.unwrap();
     assert_eq!(v.mode, "ASK");
+}
+
+/// The two other always-ask classes a command reaches: a credential store and a
+/// deletion ask under Run everything, with the class as the reason. Both
+/// commands are harmless if they ran (the named file and directory do not
+/// exist); neither does, because the person denies them. The push class belongs
+/// to the one tool that has the capability, which the model is never offered:
+/// `px_048_changes.rs` proves it.
+#[tokio::test]
+async fn qual_px_057_a_secret_and_a_deletion_ask_under_run_everything() {
+    let bin = Contained::new();
+    let (_repo, root) = bin.repo(&[("a.txt", "alpha\n")]);
+    let (base, _seen) = model(command_model()).await;
+    let dir = tempfile::tempdir().unwrap();
+    let core = bin.spawn(dir.path(), &env_of(&base, &[]));
+    let mut c = core.client().await;
+    let (session, g) = session_with_lease(&mut c, 0x10).await;
+    for (n, goal, class, effect) in [
+        (0x11u8, "g-secret", "SECRET", "SecretAccess"),
+        (0x12, "g-rmrf", "DELETION", "Destructive"),
+    ] {
+        let t = task_for(&mut c, &session, g, &root, n, goal).await;
+        set_mode(&mut c, &t, g, "RUN_EVERYTHING", true)
+            .await
+            .unwrap();
+        let asked = run_until_asked_or_done(&mut c, &session, &t, g).await;
+        assert_eq!(asked.len(), 1, "{goal} must ask under Run everything");
+        assert_eq!(asked[0].effect_class, effect, "{goal}");
+        let scope = scope_of(&asked[0]);
+        assert_eq!(scope["run_mode"], "RUN_EVERYTHING", "{goal}");
+        assert_eq!(scope["ask_reason"], format!("ALWAYS_ASK:{class}"), "{goal}");
+        assert_eq!(scope["ask_classes"], json!([class]), "{goal}");
+        decide(&mut c, &asked[0], false, g).await;
+        wait_task(&mut c, &t, 60).await;
+        assert!(
+            !receipts(&mut c, &t)
+                .await
+                .iter()
+                .any(|r| r.status == "AUTHORIZED"),
+            "{goal}: nothing was authorized"
+        );
+    }
 }
 
 // =====================================================================
@@ -3330,7 +3375,41 @@ async fn qual_px_146_a_subagent_does_not_inherit_autonomous_or_a_budget_window()
         .await
         .unwrap_err();
     assert_eq!(refused.0, "UNATTENDED_SUBAGENT", "{refused:?}");
+    // PX-057: nor is an allow rule made for a background agent, at any scope;
+    // the same rule for the person's own task is.
+    for scope in ["TASK", "REPO", "USER"] {
+        let refused = add_rule(&mut c, &child, g, &["git", "status"], scope, 0)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, "RULE_NOT_ALLOWED", "{scope}: {refused:?}");
+    }
+    let rules: AllowRuleList = cmd(
+        &mut c,
+        "ListAllowRules",
+        ListAllowRules {
+            task_id: None,
+            include_inactive: true,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(rules.rules.is_empty(), "{rules:?}");
+    assert_eq!(
+        child_free_rule(&mut c, &session, g, &root).await,
+        "ACTIVE",
+        "the refusal is about the child, not the rule"
+    );
     assert!(kinds(&events, "BudgetWindowExtended").is_empty());
+}
+
+/// The state of the same rule made for a task the person attends.
+async fn child_free_rule(c: &mut Client, session: &Id, g: Option<u64>, root: &str) -> String {
+    let mine = task_for(c, session, g, root, 0x12, "g-build").await;
+    add_rule(c, &mine, g, &["git", "status"], "TASK", 0)
+        .await
+        .unwrap()
+        .state
 }
 
 /// A Core that dies under an AUTONOMOUS task offers it for resumption; one it

@@ -379,6 +379,19 @@ pub struct StatSample {
     pub unknown_cost_samples: u32,
     /// Mean complete cost per observation, minor units.
     pub mean_cost_minor: u64,
+    /// Legs of it that ended without an outcome (REQ-PX-133): in none of the
+    /// fields above.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided_samples: u64,
+    /// What is priced of them, summed, minor units.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided_cost_minor: u64,
+}
+
+/// A count an older record does not have and a record without any leaves out.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// The Core's complete accounting of the request.
@@ -1324,6 +1337,8 @@ fn trial_body(
                 cost_known: a.cost_known,
                 unknown_cost_samples: a.unknown_cost_samples,
                 mean_cost_minor: a.mean_cost_minor,
+                undecided_samples: a.undecided.as_ref().map_or(0, |u| u.samples.into()),
+                undecided_cost_minor: a.undecided.as_ref().map_or(0, |u| u.cost_minor),
             })
             .collect();
     } else {
@@ -1538,7 +1553,7 @@ pub struct Comparison {
 pub struct SampleFamily {
     /// The key prefix (`solver`, `escalation`, `reviewer`).
     pub kind: String,
-    /// Runs that emitted at least one.
+    /// Runs that emitted at least one observation.
     pub runs: usize,
     /// Observations.
     pub samples: u32,
@@ -1550,6 +1565,13 @@ pub struct SampleFamily {
     pub total_cost_minor: u64,
     /// The keys seen.
     pub keys: Vec<String>,
+    /// Legs of it that ended without an outcome (REQ-PX-133): in none of the
+    /// fields above.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided_samples: u64,
+    /// What is priced of them, summed, minor units.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub undecided_cost_minor: u64,
 }
 
 /// The rule the comparisons follow, stated before any run.
@@ -1779,6 +1801,8 @@ pub fn report(
             unknown_cost_samples: 0,
             total_cost_minor: 0,
             keys: Vec::new(),
+            undecided_samples: 0,
+            undecided_cost_minor: 0,
         };
         for r in runs {
             let mut any = false;
@@ -1787,10 +1811,12 @@ pub fn report(
                 .iter()
                 .filter(|s| s.key.starts_with(&format!("{kind}|")))
             {
-                any = true;
+                any |= s.samples > 0;
                 fam.samples += s.samples;
                 fam.successes += s.successes;
                 fam.unknown_cost_samples += s.unknown_cost_samples;
+                fam.undecided_samples += s.undecided_samples;
+                fam.undecided_cost_minor += s.undecided_cost_minor;
                 if s.cost_known {
                     fam.total_cost_minor += s.mean_cost_minor * u64::from(s.samples);
                 }
@@ -2163,6 +2189,12 @@ pub fn summary_md(r: &PairedReport, spend: &SpendRecord, missing: &[String]) -> 
             f.total_cost_minor,
             f.keys.join(", ")
         ));
+        if f.undecided_samples > 0 {
+            s.push_str(&format!(
+                "  - and {} leg(s) that ended without an outcome, priced cost {} minor units\n",
+                f.undecided_samples, f.undecided_cost_minor
+            ));
+        }
     }
     s.push_str(&format!(
         "\n## Method\n\n{}\n\nRule: {}\n\nReport digest: `{}`\n",

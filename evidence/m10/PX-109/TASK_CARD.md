@@ -33,3 +33,17 @@
 - So the clause is not met on this model. The structured summary drops a fact the goal names, and the model does not page it back through the pointer.
 - Owner question: should the summarizer keep goal-named facts, or should the post-epoch context point at the transcript ref more directly?
 - No further dispatches are planned for this clause until that is decided. Graph unchanged: REAL_TESTING.
+
+## A fork during a summary, and the validation mutation (2026-12-17)
+
+Tests only, on branch `fix/px-133-leg-samples`. No product code was changed. macOS arm64, real Core over its socket, scripted provider; Windows and Linux were not run.
+
+- `context_rules_pack.rs`, `px_109_a_fork_during_a_summary_never_gets_it_and_the_source_completes`: the task is forked while the summarizer's answer is held, once for the worker beside the loop and once for the bounded summary the loop waits for.
+  - The late summary is refused on the log: `BRANCH_CHANGED` for the worker, `SOURCE_ADVANCED` for the bounded one.
+  - No model request of the source or the fork carries it, and the fork opens no epoch.
+  - The source still completes its task (`ReadyForReview` through `task.complete`, not a question).
+- The mutation QUAL-PX-109 asks for: with citation validation skipped, `px_109_every_way_a_summarizer_can_fail_falls_back_to_the_extractive_epoch` fails on `SUMMARY_FABRICATED_CITATION`. Each of the two staleness checks removed makes the fork test fail. `mutation-check-2026-12-17.txt`: 3 of 3 caught.
+
+Seen on the way, not tested and not changed: the bounded summary is checked against the head of the whole log, so from the code any event of another task during the call would refuse it, not only a fork. The run then asks for another at a later turn.
+
+Still open: the live pointer fetch, the summarizer default, the meaning of "85 percent of the window", completion after a fallback (shown only live, for one reason), and docs 19 and 30, which say nothing of the model summarizer.

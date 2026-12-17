@@ -1,0 +1,27 @@
+KILLED   PX-057: the secret class is removed
+    qual_px_057_a_secret_and_a_deletion_ask_under_run_everything
+      panicked at services/modbit-core/tests/run_control.rs:2276:9: assertion `left == right` failed: g-secret must ask under Run everything
+KILLED   PX-057: the outside-write class is removed
+    qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everything_dies_with_the_process
+      panicked at services/modbit-core/tests/run_control.rs:2157:9: assertion `left == right` failed: g-outside must ask under Run everything
+KILLED   PX-057: the network class is removed
+    qual_px_057_always_ask_classes_ask_under_run_everything_and_run_everything_dies_with_the_process
+      panicked at services/modbit-core/tests/run_control.rs:2157:9: assertion `left == right` failed: g-curl must ask under Run everything
+KILLED   PX-057: a deletion is asked about under another class (not removed, so the command does not run)
+    qual_px_057_a_secret_and_a_deletion_ask_under_run_everything
+      panicked at services/modbit-core/tests/run_control.rs:2280:9: assertion `left == right` failed: g-rmrf
+KILLED   PX-057: the push class is removed (the network class still asks, so nothing is pushed)
+    qual_px_057_a_push_asks_under_run_everything
+      panicked at services/modbit-core/tests/px_048_changes.rs:850:5: assertion `left == right` failed: {"ask_classes":["NETWORK"],"ask_reason":"ALWAYS_ASK:NETWORK","capabilities":["git.commit","git.push"],"contained":false,"effect_class":"EXTERNAL_SIDE_EFFECT","exe
+KILLED   PX-057: a subagent may be given a rule
+    qual_px_146_a_subagent_does_not_inherit_autonomous_or_a_budget_window
+      panicked at services/modbit-core/tests/run_control.rs:3383:14: called `Result::unwrap_err()` on an `Ok` value: AllowRuleView { rule_id: "edb29c46-e0ff-b694-8605-8fc771f8d9d4", pattern: ["git", "status"], scope: "TASK", scope_key: "01a28197-a85a-76e3-8770-e4758
+KILLED   PX-057: the CLI drops the acknowledgement
+    qual_px_057_run_modes_and_allow_rules_are_the_same_from_the_cli_and_the_desktop_client
+      panicked at apps/cli/tests/px_057_run_mode.rs:310:55: called `Result::unwrap()` on an `Err` value: "ACKNOWLEDGEMENT_REQUIRED"
+KILLED   PX-057: the CLI ignores the scope it is given
+    qual_px_057_run_modes_and_allow_rules_are_the_same_from_the_cli_and_the_desktop_client
+      panicked at apps/cli/tests/px_057_run_mode.rs:795:5: assertion `left == right` failed: the verbs give the same results from either surface
+KILLED   PX-057: the CLI lists revoked rules only as active ones
+    qual_px_057_run_modes_and_allow_rules_are_the_same_from_the_cli_and_the_desktop_client
+      panicked at apps/cli/tests/px_057_run_mode.rs:795:5: assertion `left == right` failed: the verbs give the same results from either surface

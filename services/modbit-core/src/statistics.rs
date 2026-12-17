@@ -44,6 +44,15 @@ fn leg_wall(leg: &crate::accounting::Leg) -> u64 {
     u64::try_from(leg.ended_at_ms.saturating_sub(leg.started_at_ms)).unwrap_or(0)
 }
 
+/// What a leg that is over and undecided spent (REQ-PX-133): its priced
+/// attempts, and the reservations held for those of unknown usage.
+fn spent(leg: Option<&crate::accounting::Leg>) -> stats::Spent {
+    leg.map_or_else(stats::Spent::default, |l| stats::Spent {
+        priced_minor: l.cost_minor,
+        held_minor: l.held_minor,
+    })
+}
+
 /// Escalation and Reviewer samples from one request's accounting record
 /// (REQ-PX-133; ADR-R-051, ADR-R-055). Every number is read from the record
 /// the accounting derived from the canonical log; nothing is estimated here.
@@ -52,11 +61,18 @@ fn leg_wall(leg: &crate::accounting::Leg) -> u64 {
 ///   stronger binding, gate, repository, verification). It succeeds when the
 ///   continuation did, and its cost is the continuation leg's priced spend,
 ///   so the failed first leg is never credited and never charged to the
-///   stronger one. An undecided escalation is not yet an outcome.
+///   stronger one. The one in force when its request was cancelled is over
+///   and undecided: a cost, and no outcome, also when it had failed before
+///   the cancel. One whose request is open is not a sample yet, a request
+///   that owes a review nobody ran included.
 /// * A review is one observation of the reviewer's family. It succeeds when
 ///   the reviewer reported and every finding it raised was supported by
-///   evidence at the revision (no false positive); a review that has not
-///   reported is not yet an outcome.
+///   evidence at the revision (no false positive). One that ended without a
+///   report is a cost, and no outcome, whether its request is open or over;
+///   one under way is not a sample yet.
+///
+/// The failed first leg of a cascade has no sample here: Solver samples come
+/// from published baselines, one per request.
 pub(crate) fn samples_from_record(
     rec: &crate::accounting::OutcomeRecord,
     family_of: &dyn Fn(&str) -> Option<String>,
@@ -67,40 +83,47 @@ pub(crate) fn samples_from_record(
     };
     let mut out = Vec::new();
     for esc in &rec.legs.escalations {
-        let Some(success) = esc.success else { continue };
+        // The slot names the leg. Its trigger does not: in a run after a
+        // return or a revision it is that run's, and a fallback has its own.
         let leg = rec.executed_path.iter().find(|l| {
-            l.role == "solver"
-                && l.trigger == "QUALITY_REJECTED"
+            l.role != "reviewer"
                 && l.segments
                     .iter()
                     .any(|s| s.plan_id == esc.plan_id && s.slot_id == esc.to_slot)
         });
+        let cancelled = leg.is_some_and(|l| l.outcome == "CANCELLED");
+        if esc.success.is_none() && !cancelled {
+            continue;
+        }
         out.push(stats::Sample {
             outcome_id: format!("{}:escalation:{}:{}", rec.task_id, esc.plan_id, esc.to_slot),
             key: escalation_key(model_of(&esc.from_binding), model_of(&esc.to_binding)),
-            success,
+            success: esc.success.unwrap_or(false),
             cost_minor: leg.and_then(leg_cost),
             wall_ms: leg.map_or(0, leg_wall),
             attributed_to: attributed_to.clone(),
+            undecided: esc.success.is_none().then(|| spent(leg)),
         });
     }
     for review in &rec.legs.reviews {
-        let Some(_verdict) = &review.verdict else {
-            continue;
-        };
         let leg = rec
             .executed_path
             .iter()
             .find(|l| l.role == "reviewer" && l.task_id == review.review_task_id);
+        let reported = review.verdict.is_some();
+        if !reported && leg.is_none_or(|l| l.outcome != "NO_REPORT") {
+            continue;
+        }
         let family =
             family_of(&review.binding).unwrap_or_else(|| model_of(&review.binding).to_owned());
         out.push(stats::Sample {
             outcome_id: format!("{}:review:{}", rec.task_id, review.review_task_id),
             key: stats::StatKey::Reviewer { family },
-            success: review.unsupported_findings == 0,
+            success: reported && review.unsupported_findings == 0,
             cost_minor: leg.and_then(leg_cost),
             wall_ms: leg.map_or(0, leg_wall),
             attributed_to: attributed_to.clone(),
+            undecided: (!reported).then(|| spent(leg)),
         });
     }
     out
@@ -402,10 +425,60 @@ fn view(snapshot: &stats::Snapshot, snapshot_ref: &str) -> wire::OutcomeStatisti
                 unknown_cost_samples: a.unknown_cost_samples,
                 mean_wall_ms: a.mean_wall_ms,
                 low_confidence: a.low_confidence,
+                undecided: a.undecided.map(|u| wire::UndecidedLegsView {
+                    samples: u.samples,
+                    cost_minor: u.cost_minor,
+                    held_minor: u.held_minor,
+                    unknown_cost_samples: u.unknown_cost_samples,
+                }),
             })
             .collect(),
         note: snapshot.note.clone(),
         refusal_code: String::new(),
         refusal_detail: String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::accounting::{Leg, OutcomeRecord, ReviewOutcome};
+
+    /// REQ-PX-133: a reviewer still at work is no sample; the same one ended
+    /// without a report is its cost and no outcome; one that reported is an
+    /// outcome.
+    #[test]
+    fn a_reviewer_is_counted_when_it_is_over() {
+        let record = |outcome: &str, verdict: Option<&str>| {
+            let mut rec = OutcomeRecord::default();
+            rec.executed_path.push(Leg {
+                role: "reviewer".into(),
+                task_id: "review-1".into(),
+                cost_minor: 12,
+                outcome: outcome.into(),
+                ..Leg::default()
+            });
+            rec.legs.reviews.push(ReviewOutcome {
+                binding: "openai/gpt-5".into(),
+                review_task_id: "review-1".into(),
+                verdict: verdict.map(str::to_owned),
+                ..ReviewOutcome::default()
+            });
+            samples_from_record(&rec, &|_| None)
+        };
+        assert_eq!(record("OPEN", None), []);
+        let over = record("NO_REPORT", None);
+        let reported = record("PASS", Some("PASS"));
+        assert_eq!((over.len(), reported.len()), (1, 1));
+        assert!(!over[0].success && reported[0].success);
+        assert_eq!(
+            over[0].undecided,
+            Some(stats::Spent {
+                priced_minor: 12,
+                held_minor: 0
+            })
+        );
+        assert_eq!(reported[0].undecided, None);
+        assert_eq!(over[0].cost_minor, Some(12));
     }
 }
