@@ -304,7 +304,7 @@ test("PX-063/064: a project is created, filled by menu, drag and keyboard, refus
   }
 });
 
-test("PX-063: the main process rejects invalid project arguments before the Core sees them, and a lease-less or foreign command is the Core's refusal", async () => {
+test("PX-063: the main process rejects invalid project arguments before the Core sees them, and a well-formed command the Core refuses keeps the Core's code", async () => {
   test.setTimeout(120_000);
   const repo = makeRepo(mkdtempSync(join(tmpdir(), "modbit-proj-args-")));
   const dataDir = mkdtempSync(join(tmpdir(), "modbit-e2e-projargs-"));
