@@ -8,13 +8,14 @@ mod px_common;
 
 use std::path::Path;
 
+use modbit_domain::project::{MAX_LIVE_PROJECTS_PER_WORKSPACE, MAX_MEMBERS};
 use modbit_protocol::client::{Client, ClientError};
 use modbit_protocol::v1::{
     AddProjectMember, AgentHeaders, AgentStatusClass, ApprovalResolvedAck, ArchiveProject,
-    CancelTask, CommandStatus, CreateProject, CreateTask, GetAgentHeaders, GetProject, Id,
-    InvokeTool, ListProjects, ListWorktrees, ProjectChanged, ProjectList, ProjectView,
+    ArchiveTask, CancelTask, CommandStatus, CreateProject, CreateTask, GetAgentHeaders, GetProject,
+    Id, InvokeTool, ListProjects, ListWorktrees, ProjectChanged, ProjectList, ProjectView,
     RemoveProjectMember, RemoveWorktree, RenameProject, ResolveApproval, SessionLeaseAcquired,
-    TaskCreated, TaskIsolation, ToolInvoked, WorktreeList, WorktreeRemoval,
+    TaskArchived, TaskCreated, TaskIsolation, ToolInvoked, WorktreeList, WorktreeRemoval,
 };
 use prost::Message;
 use px_common::{
@@ -1856,4 +1857,458 @@ async fn qual_px_068_a_worktree_removal_killed_between_the_directory_and_its_rec
     );
     fx.core.kill();
     assert_eq!(fx.on_disk().members.get(&tk), Some(&pk));
+}
+
+// ===========================================================================
+// PX-063: the guards and limits at their edges
+// ===========================================================================
+
+impl Fx {
+    /// Archive or restore a conversation (`ArchiveTask`), as the list does.
+    async fn archive_task(&mut self, task: &Id, archived: bool) {
+        let msg = ArchiveTask {
+            task_id: Some(task.clone()),
+            archived,
+        };
+        let (r, _): (TaskArchived, bool) = self
+            .call(rand_id(), "ArchiveTask", msg.encode_to_vec(), true)
+            .await
+            .unwrap();
+        assert_eq!(r.archived, archived);
+    }
+
+    /// One read by its command type, with the refusal kept.
+    async fn read<R: prost::Message + Default>(
+        &mut self,
+        kind: &str,
+        payload: Vec<u8>,
+    ) -> Result<R, Reject> {
+        self.call(rand_id(), kind, payload, false)
+            .await
+            .map(|(r, _)| r)
+    }
+}
+
+/// A draft is a task nobody started. Archiving its conversation starts
+/// nothing, so the draft is refused before, during and after the archive.
+#[tokio::test]
+async fn qual_px_063_an_archived_draft_is_still_a_draft_and_is_refused() {
+    let mut fx = Fx::new(1, &[]).await;
+    let root = fx.root(0);
+    let draft = fx.draft_task(0, 0x20).await;
+    let p = fx.create_project("Drafts", &root).await.unwrap();
+    assert_eq!(code(fx.add(&p, &draft).await), "TASK_IS_DRAFT");
+    fx.archive_task(&draft, true).await;
+    assert_eq!(
+        code(fx.add(&p, &draft).await),
+        "TASK_IS_DRAFT",
+        "archiving a conversation does not start its task"
+    );
+    fx.archive_task(&draft, false).await;
+    assert_eq!(code(fx.add(&p, &draft).await), "TASK_IS_DRAFT");
+    assert!(fx.get(&p).await.members.is_empty(), "nothing recorded");
+    // A task that did end and was then archived is no draft and joins.
+    let ended = fx.cancelled_task(0, 0x30).await;
+    fx.archive_task(&ended, true).await;
+    fx.add(&p, &ended).await.unwrap();
+    assert_eq!(ids(&fx.get(&p).await), sorted(&[&ended]));
+    fx.core.kill();
+}
+
+/// The limit of live projects holds however a project becomes live: made, or
+/// brought back from the archive. It is counted per workspace.
+#[tokio::test]
+async fn qual_px_063_the_live_project_limit_holds_for_a_create_and_for_a_return_from_the_archive() {
+    let mut fx = Fx::new(2, &[]).await;
+    let (ra, rb) = (fx.root(0), fx.root(1));
+    let live = |l: &ProjectList, root: &str| {
+        l.projects
+            .iter()
+            .filter(|p| !p.archived && p.workspace_root == root)
+            .count()
+    };
+    let mut made = Vec::new();
+    for i in 0..MAX_LIVE_PROJECTS_PER_WORKSPACE {
+        made.push(fx.create_project(&format!("P{i}"), &ra).await.unwrap());
+    }
+    assert_eq!(code(fx.create_project("Over", &ra).await), "PROJECT_LIMIT");
+    // Another workspace has its own count.
+    fx.create_project("Over", &rb).await.unwrap();
+    // One leaves, another takes its place, and the first cannot come back.
+    fx.archive(&made[0], true).await.unwrap();
+    let filler = fx.create_project("Filler", &ra).await.unwrap();
+    assert_eq!(
+        code(fx.archive(&made[0], false).await),
+        "PROJECT_LIMIT",
+        "a return from the archive is counted like a new project"
+    );
+    let l = fx.list(true).await;
+    assert_eq!(live(&l, &ra), MAX_LIVE_PROJECTS_PER_WORKSPACE);
+    assert!(fx.get(&made[0]).await.archived, "nothing recorded");
+    // With room again, it comes back.
+    fx.archive(&filler, true).await.unwrap();
+    assert!(
+        !fx.archive(&made[0], false)
+            .await
+            .unwrap()
+            .project
+            .unwrap()
+            .archived
+    );
+    assert_eq!(
+        live(&fx.list(true).await, &ra),
+        MAX_LIVE_PROJECTS_PER_WORKSPACE
+    );
+    fx.core.kill();
+}
+
+/// A full project refuses one more task, and adding a task it already holds
+/// is the same no-op it is in any other project.
+#[tokio::test]
+async fn qual_px_063_a_full_project_refuses_one_more_and_re_adding_a_member_is_still_a_no_op() {
+    let mut fx = Fx::new(1, &[]).await;
+    let root = fx.root(0);
+    let p = fx.create_project("Full", &root).await.unwrap();
+    let mut tasks = Vec::new();
+    for i in 0..=MAX_MEMBERS {
+        // `create_task` names a task by one byte; this many need random ids.
+        let msg = CreateTask {
+            session_id: Some(fx.session.clone()),
+            goal_text: format!("t{i}"),
+            execution_profile: "local_trusted".into(),
+            origin: "cli".into(),
+            workspace_root: root.clone(),
+            ..Default::default()
+        };
+        let (t, _): (TaskCreated, bool) = fx
+            .call(rand_id(), "CreateTask", msg.encode_to_vec(), true)
+            .await
+            .unwrap();
+        let t = t.task_id.unwrap();
+        let _: (modbit_protocol::v1::TaskCancelRequested, bool) = fx
+            .call(
+                rand_id(),
+                "CancelTask",
+                CancelTask {
+                    task_id: Some(t.clone()),
+                }
+                .encode_to_vec(),
+                true,
+            )
+            .await
+            .unwrap();
+        tasks.push(t);
+    }
+    for t in &tasks[..MAX_MEMBERS] {
+        fx.add(&p, t).await.unwrap();
+    }
+    assert_eq!(code(fx.add(&p, &tasks[MAX_MEMBERS]).await), "PROJECT_FULL");
+    let again = fx.add(&p, &tasks[0]).await.unwrap();
+    assert_eq!(again.offset, 0, "already a member: nothing recorded");
+    assert_eq!(
+        again.project.unwrap().rollup.unwrap().members as usize,
+        MAX_MEMBERS
+    );
+    // Room made is room used.
+    fx.remove(&p, &tasks[0]).await.unwrap();
+    fx.add(&p, &tasks[MAX_MEMBERS]).await.unwrap();
+    assert_eq!(code(fx.add(&p, &tasks[0]).await), "PROJECT_FULL");
+    fx.core.kill();
+}
+
+/// A task belongs to the checkout its worktree was made from, also after the
+/// worktree is cleaned up: the log still says where it came from.
+#[tokio::test]
+async fn qual_px_063_a_finished_task_whose_worktree_was_cleaned_up_joins_its_own_repositorys_project()
+ {
+    let mut fx = Fx::new(2, &[("MODBIT_WORKTREE_PROTECT_MS", "1")]).await;
+    let (ra, rb) = (fx.root(0), fx.root(1));
+    let task = fx.isolated_task(0, 0x20, true).await;
+    let w = fx.worktrees().await.worktrees[0].clone();
+    // Past the 1 ms protection window: the Core says when it is.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        match fx.remove_worktree(&w.worktree_id, false, true).await {
+            Ok(r) => {
+                assert!(r.removed, "{r:?}");
+                break;
+            }
+            Err((code, why)) => {
+                assert_eq!(code, "WORKTREE_PROTECTED", "{why}");
+                assert!(std::time::Instant::now() < deadline, "{why}");
+                tokio::task::yield_now().await;
+            }
+        }
+    }
+    assert!(!Path::new(&w.path).exists(), "the worktree is gone");
+    let mine = fx.create_project("Mine", &ra).await.unwrap();
+    let other = fx.create_project("Other", &rb).await.unwrap();
+    assert_eq!(
+        code(fx.add(&other, &task).await),
+        "WORKSPACE_MISMATCH",
+        "another repository's project still refuses it"
+    );
+    fx.add(&mine, &task).await.unwrap();
+    assert_eq!(ids(&fx.get(&mine).await), sorted(&[&task]));
+    // The answer is the log's, so a restart gives the same one.
+    fx.remove(&mine, &task).await.unwrap();
+    fx.restart(&[]).await;
+    fx.add(&mine, &task).await.unwrap();
+    fx.core.kill();
+}
+
+/// Rename one table of a running Core's database, as damage to the file
+/// would make it unreadable: the Core's next read of it fails.
+fn rename_table(db: &Path, from: &str, to: &str) {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.busy_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to};"))
+        .unwrap();
+}
+
+/// What the Core could not read it does not report as absent: every read that
+/// needs the membership map, or the headers a project is counted over, fails
+/// with the store's typed error, and answers as before once it can read.
+#[tokio::test]
+async fn qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_project() {
+    let mut fx = Fx::new(1, &[]).await;
+    let root = fx.root(0);
+    let t = fx.cancelled_task(0, 0x20).await;
+    let p = fx.create_project("Known", &root).await.unwrap();
+    fx.add(&p, &t).await.unwrap();
+    let reads = |fx: &Fx| {
+        [
+            (
+                "GetAgentHeaders",
+                GetAgentHeaders {
+                    session_id: Some(fx.session.clone()),
+                    include_archived: true,
+                }
+                .encode_to_vec(),
+            ),
+            ("ListProjects", ListProjects::default().encode_to_vec()),
+            (
+                "GetProject",
+                GetProject {
+                    project_id: p.project_id.clone(),
+                }
+                .encode_to_vec(),
+            ),
+        ]
+    };
+    let mut wrong = Vec::new();
+    // The map itself, then the tasks its members and their headers are read from.
+    for table in ["project_members", "tasks"] {
+        rename_table(&fx.db(), table, "unreadable");
+        for (kind, payload) in reads(&fx) {
+            // The bytes are enough here: what matters is that there is no answer.
+            match fx
+                .c
+                .command(envelope_fenced(rand_id(), kind, payload, None))
+                .await
+            {
+                Err(ClientError::Rejected { code, .. }) => {
+                    assert_eq!(code, "STORE_ERROR", "{kind} without {table}");
+                }
+                Ok(_) => wrong.push(format!("{kind} answered without {table}")),
+                Err(e) => panic!("{kind}: {e}"),
+            }
+        }
+        rename_table(&fx.db(), "unreadable", table);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let h = fx.headers().await;
+    assert_eq!(h.headers[0].project_id, p.project_id);
+    assert_eq!(ids(&fx.get(&p).await), sorted(&[&t]));
+    let l: ProjectList = fx
+        .read("ListProjects", ListProjects::default().encode_to_vec())
+        .await
+        .unwrap();
+    assert_eq!(ids(&l.projects[0]), sorted(&[&t]));
+    fx.core.kill();
+}
+
+/// Every command that changes a project presents the session's lease: without
+/// it, and with one that is not in force, each is refused and changes nothing.
+#[tokio::test]
+async fn qual_px_063_every_project_mutation_without_the_lease_is_refused_and_changes_nothing() {
+    let mut fx = Fx::new(1, &[]).await;
+    let root = fx.root(0);
+    let (t1, t2) = (
+        fx.cancelled_task(0, 0x20).await,
+        fx.cancelled_task(0, 0x30).await,
+    );
+    let p = fx.create_project("Fenced", &root).await.unwrap();
+    fx.add(&p, &t1).await.unwrap();
+    let before = fx.list(true).await;
+    let (session, project) = (Some(fx.session.clone()), p.project_id.clone());
+    let commands: Vec<(&str, Vec<u8>)> = vec![
+        (
+            "CreateProject",
+            CreateProject {
+                session_id: session.clone(),
+                name: "Second".into(),
+                workspace_root: root.clone(),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "RenameProject",
+            RenameProject {
+                session_id: session.clone(),
+                project_id: project.clone(),
+                name: "Renamed".into(),
+                ..Default::default()
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "ArchiveProject",
+            ArchiveProject {
+                session_id: session.clone(),
+                project_id: project.clone(),
+                archived: true,
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "AddProjectMember",
+            AddProjectMember {
+                session_id: session.clone(),
+                project_id: project.clone(),
+                task_id: Some(t2.clone()),
+            }
+            .encode_to_vec(),
+        ),
+        (
+            "RemoveProjectMember",
+            RemoveProjectMember {
+                session_id: session.clone(),
+                project_id: project.clone(),
+                task_id: Some(t1.clone()),
+            }
+            .encode_to_vec(),
+        ),
+    ];
+    let stale = fx.g.map(|g| g - 1);
+    for (kind, payload) in &commands {
+        for (generation, want) in [(None, "LEASE_REQUIRED"), (stale, "STALE_LEASE")] {
+            let r =
+                fx.c.command(envelope_fenced(
+                    rand_id(),
+                    kind,
+                    payload.clone(),
+                    generation,
+                ))
+                .await;
+            match r {
+                Err(ClientError::Rejected { code, .. }) => assert_eq!(code, want, "{kind}"),
+                other => panic!("{kind} with {generation:?}: {other:?}"),
+            }
+        }
+    }
+    assert_eq!(
+        fx.list(true).await.projects,
+        before.projects,
+        "nothing changed"
+    );
+    // The same payloads under the lease are good: the lease is what was missing.
+    for (kind, payload) in &commands {
+        if *kind == "ArchiveProject" {
+            continue; // last, since an archived project takes no other change
+        }
+        let _: (ProjectChanged, bool) = fx
+            .call(rand_id(), kind, payload.clone(), true)
+            .await
+            .unwrap();
+    }
+    fx.archive(&p, true).await.unwrap();
+    fx.core.kill();
+}
+
+/// Archiving a project leaves a member that is executing alone: it is still
+/// running after the archive, it goes on to its ordinary end, and the project
+/// shows that end.
+#[tokio::test]
+async fn qual_px_063_archiving_a_project_leaves_an_executing_member_running_to_its_normal_end() {
+    let gate = tempfile::tempdir().unwrap();
+    let open = gate.path().join("open");
+    let gate_path = open.to_string_lossy().into_owned();
+    // The second reply is held until the test opens the gate.
+    let (base, seen) = scripted_model(
+        vec![
+            json!({"calls": [{"name": "plan.update", "args": {"outcome": "read it", "expected_files": []}}]}),
+            json!({"wait_file": gate_path, "calls": [{"name": "fs.read", "args": {"path": "a.txt"}}]}),
+            json!({"calls": [{"name": "task.complete", "args": {"summary": "done", "self_review": {"findings": []}}}]}),
+        ],
+        vec![],
+    )
+    .await;
+    let mut fx = Fx::with_model(&base, 1, &[]).await;
+    let root = fx.root(0);
+    let t = create_task(
+        &mut fx.c,
+        &fx.session,
+        fx.g,
+        &root,
+        0x20,
+        "local_trusted",
+        "read it",
+    )
+    .await;
+    start_task(&mut fx.c, &t, fx.g, 0x21, "gpt-5-mini").await;
+    // Executing: the model was asked a second time and has not answered.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while seen.lock().unwrap().len() < 2 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the run never reached the gate"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let p = fx.create_project("Busy", &root).await.unwrap();
+    fx.add(&p, &t).await.unwrap();
+    let state = |h: &AgentHeaders| {
+        let h = h
+            .headers
+            .iter()
+            .find(|h| h.task_id.as_ref() == Some(&t))
+            .unwrap();
+        (h.task_state.clone(), h.archived, h.project_id.clone())
+    };
+    let before = state(&fx.headers().await);
+    assert_eq!(before.0, "Running");
+
+    let archived = fx.archive(&p, true).await.unwrap().project.unwrap();
+    assert!(archived.archived);
+    assert_eq!(archived.members[0].task_state, "Running");
+    assert_eq!(
+        state(&fx.headers().await),
+        before,
+        "the member is untouched"
+    );
+    assert!(!open.exists() && seen.lock().unwrap().len() == 2);
+
+    std::fs::write(&open, "").unwrap();
+    let st = wait_task(&mut fx.c, &t, 180).await;
+    assert!(!st.loop_alive, "{st:?}");
+    assert_eq!(st.state, "ReadyForReview", "its ordinary end: {st:?}");
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        3,
+        "the run went on from where it was: one more request, no restart"
+    );
+    let p = fx.get(&p).await;
+    assert!(p.archived);
+    assert_eq!(p.members[0].task_state, "ReadyForReview");
+    let events = px_common::replay(&fx.core, &fx.session).await;
+    for kind in ["TaskCancelled", "TaskFailed", "ConversationArchived"] {
+        assert!(
+            events.iter().all(|e| e["event_type"] != kind),
+            "{kind} was recorded"
+        );
+    }
+    fx.core.kill();
 }

@@ -406,6 +406,24 @@ pub(crate) fn origin_of(store: &EventStore, session: SessionId, root: &str) -> O
         .map(|r| r.origin_root)
 }
 
+/// The checkout a task's root came from, as the log records it: for a root
+/// that is, or was before its cleanup, one of this session's worktrees. It
+/// says where work belongs and grants nothing; trust is [`origin_of`]'s, which
+/// a removed worktree no longer has.
+pub(crate) fn recorded_origin_of(
+    store: &EventStore,
+    session: SessionId,
+    root: &str,
+) -> modbit_event_store::Result<Option<String>> {
+    let events = store.read_session_of_types(&session, REGISTRY_TYPES, 0)?;
+    Ok(fold(store, &events)
+        .into_values()
+        .filter(|r| same_path(&r.path, root))
+        // A path used twice names the worktree that is there, else the last one.
+        .max_by_key(|r| (!r.removed, r.created_at_ms))
+        .map(|r| r.origin_root))
+}
+
 // ---- provisioning ----
 
 /// A worktree just made, ready to be recorded.

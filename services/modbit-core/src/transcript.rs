@@ -1644,7 +1644,8 @@ pub(crate) fn headers(
         .filter(|a| a.state == ApprovalState::Requested)
         .map(|a| a.task_id)
         .collect();
-    let projects = crate::projects::memberships(store);
+    let projects =
+        crate::projects::memberships(store).map_err(|e| ("STORE_ERROR", e.to_string()))?;
     // A task that works in a worktree of its own names the checkout the
     // worktree was made from (`checkout_root`): the repository the person
     // knows. Its `workspace_root` stays the root it really works in.

@@ -89,22 +89,29 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn header(&mut self, session: SessionId, task: TaskId) -> Option<wire::AgentHeader> {
+    /// The header of one task. A session whose headers cannot be read is an
+    /// error: its tasks must not silently leave the project's count.
+    fn header(
+        &mut self,
+        session: SessionId,
+        task: TaskId,
+    ) -> Result<Option<wire::AgentHeader>, Failure> {
         if !self.headers.contains_key(&session) {
             let map = crate::transcript::headers(self.core, self.store, session, true)
-                .map(|h| {
-                    h.headers
-                        .into_iter()
-                        .filter_map(|h| {
-                            let id = h.task_id.as_ref().and_then(id16).map(TaskId::from_bytes)?;
-                            Some((id, h))
-                        })
-                        .collect()
+                .map_err(from_domain)?
+                .headers
+                .into_iter()
+                .filter_map(|h| {
+                    let id = h.task_id.as_ref().and_then(id16).map(TaskId::from_bytes)?;
+                    Some((id, h))
                 })
-                .unwrap_or_default();
+                .collect();
             self.headers.insert(session, map);
         }
-        self.headers.get(&session)?.get(&task).cloned()
+        Ok(self
+            .headers
+            .get(&session)
+            .and_then(|h| h.get(&task).cloned()))
     }
 
     fn view(&mut self, row: &ProjectRow) -> Result<wire::ProjectView, Failure> {
@@ -114,7 +121,7 @@ impl<'a> Reader<'a> {
             .map_err(|e| store_err(&e))?;
         let mut views = Vec::with_capacity(members.len());
         for m in &members {
-            if let Some(v) = self.member_view(m) {
+            if let Some(v) = self.member_view(m)? {
                 views.push(v);
             }
         }
@@ -134,14 +141,21 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn member_view(&mut self, m: &ProjectMemberRow) -> Option<wire::ProjectMemberView> {
-        let task = self.store.task(&m.task_id).ok().flatten()?;
-        let h = self.header(task.session_id, m.task_id)?;
+    fn member_view(
+        &mut self,
+        m: &ProjectMemberRow,
+    ) -> Result<Option<wire::ProjectMemberView>, Failure> {
+        let Some(task) = self.store.task(&m.task_id).map_err(|e| store_err(&e))? else {
+            return Ok(None);
+        };
+        let Some(h) = self.header(task.session_id, m.task_id)? else {
+            return Ok(None);
+        };
         let ts = h
             .updated_at
             .as_ref()
             .map_or(0, |t| t.seconds * 1000 + i64::from(t.nanos) / 1_000_000);
-        Some(wire::ProjectMemberView {
+        Ok(Some(wire::ProjectMemberView {
             task_id: h.task_id.clone(),
             session_id: h.session_id.clone(),
             title: h.title.clone(),
@@ -154,13 +168,16 @@ impl<'a> Reader<'a> {
             archived: h.archived,
             added_at_ms: m.added_at_ms,
             updated_at_ms: ts,
-            pull_request: pull_request_of(self.store, m.task_id),
-        })
+            pull_request: pull_request_of(self.store, m.task_id)?,
+        }))
     }
 }
 
 /// The pull request the log holds for a task, with the CI the log recorded.
-fn pull_request_of(store: &EventStore, task: TaskId) -> Option<wire::ProjectPullRequestView> {
+fn pull_request_of(
+    store: &EventStore,
+    task: TaskId,
+) -> Result<Option<wire::ProjectPullRequestView>, Failure> {
     let events = store
         .read_aggregate_of_types(
             task.as_bytes(),
@@ -171,7 +188,7 @@ fn pull_request_of(store: &EventStore, task: TaskId) -> Option<wire::ProjectPull
             ],
             0,
         )
-        .unwrap_or_default();
+        .map_err(|e| store_err(&e))?;
     let mut pr: Option<wire::ProjectPullRequestView> = None;
     let mut ci: Option<(u32, u32, u32)> = None;
     for e in &events {
@@ -211,14 +228,13 @@ fn pull_request_of(store: &EventStore, task: TaskId) -> Option<wire::ProjectPull
             _ => {}
         }
     }
-    let mut pr = pr?;
-    if let Some((ok, bad, wait)) = ci {
+    if let (Some(pr), Some((ok, bad, wait))) = (pr.as_mut(), ci) {
         pr.has_ci = true;
         pr.checks_passed = ok;
         pr.checks_failed = bad;
         pr.checks_pending = wait;
     }
-    Some(pr)
+    Ok(pr)
 }
 
 fn rollup_of(members: &[wire::ProjectMemberView]) -> wire::ProjectRollup {
@@ -355,8 +371,7 @@ async fn run(
             let store = core.store.lock().await;
             let offset = store
                 .project(&id)
-                .ok()
-                .flatten()
+                .map_err(|e| store_err(&e))?
                 .map_or(0, |r| r.last_offset);
             Ok((false, changed(core, &store, id, offset)?))
         }
@@ -539,15 +554,7 @@ async fn create(
     }
     let root = canonical_root(&p.workspace_root);
     check_unique(&store, &root, &name, None)?;
-    if live_in(&store, &root, None)?.len() >= project::MAX_LIVE_PROJECTS_PER_WORKSPACE {
-        return Err(fail(
-            "PROJECT_LIMIT",
-            format!(
-                "a workspace holds at most {} live projects; archive one first",
-                project::MAX_LIVE_PROJECTS_PER_WORKSPACE
-            ),
-        ));
-    }
+    project::check_room(live_in(&store, &root, None)?.len()).map_err(from_domain)?;
     let event = ProjectEvent::ProjectCreated {
         project_id: id,
         name,
@@ -623,21 +630,26 @@ async fn archive(
     let event = if want {
         ProjectEvent::ProjectArchived { project_id: id }
     } else {
-        // Coming back must not collide with a project made in its absence.
+        // Coming back must not collide with a project made in its absence,
+        // nor be one more than the workspace holds.
         check_unique(&store, &row.workspace_root, &row.name, Some(id))?;
+        project::check_room(live_in(&store, &row.workspace_root, Some(id))?.len())
+            .map_err(from_domain)?;
         ProjectEvent::ProjectUnarchived { project_id: id }
     };
     append(core, &mut store, record, actor, session, id, &event)
 }
 
 /// The workspace a task belongs to as a project sees it: the checkout a
-/// worktree task was made from, else the root it works in.
-fn workspace_of(store: &EventStore, task: &Task) -> Option<String> {
-    let root = task.workspace_root.as_deref()?;
-    Some(
-        crate::worktrees::origin_of(store, task.session_id, root)
-            .unwrap_or_else(|| root.to_owned()),
-    )
+/// worktree task was made from (also after the worktree was cleaned up), else
+/// the root it works in.
+fn workspace_of(store: &EventStore, task: &Task) -> Result<Option<String>, Failure> {
+    let Some(root) = task.workspace_root.as_deref() else {
+        return Ok(None);
+    };
+    let origin = crate::worktrees::recorded_origin_of(store, task.session_id, root)
+        .map_err(|e| store_err(&e))?;
+    Ok(Some(origin.unwrap_or_else(|| root.to_owned())))
 }
 
 async fn membership(
@@ -687,13 +699,7 @@ async fn membership(
         .task(&task_id)
         .map_err(|e| store_err(&e))?
         .ok_or_else(|| fail("UNKNOWN_TASK", task_id.to_string()))?;
-    let archived = store
-        .task_digests(&task.session_id)
-        .map_err(|e| store_err(&e))?
-        .into_iter()
-        .find(|d| d.task_id == task_id)
-        .is_some_and(|d| d.archived);
-    let root = workspace_of(&store, &task);
+    let root = workspace_of(&store, &task)?;
     // The workspace guard compares the way the rest of the Core does.
     let same = root
         .as_deref()
@@ -702,7 +708,6 @@ async fn membership(
         task_id,
         origin: task.origin,
         state: task.state,
-        archived,
         workspace_root: if same {
             Some(row.workspace_root.as_str())
         } else {
@@ -742,14 +747,16 @@ async fn membership(
     append(core, &mut store, record, actor, session, id, &event)
 }
 
-/// The project holding each task, for the agent headers.
-pub(crate) fn memberships(store: &EventStore) -> HashMap<TaskId, ProjectId> {
-    store
-        .project_memberships()
-        .unwrap_or_default()
+/// The project holding each task, for the agent headers. A map that cannot be
+/// read is an error, never "no project".
+pub(crate) fn memberships(
+    store: &EventStore,
+) -> modbit_event_store::Result<HashMap<TaskId, ProjectId>> {
+    Ok(store
+        .project_memberships()?
         .into_iter()
         .map(|m| (m.task_id, m.project_id))
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]
@@ -861,7 +868,7 @@ mod tests {
             })
             .unwrap();
         assert!(
-            pull_request_of(&store, task).is_none(),
+            pull_request_of(&store, task).unwrap().is_none(),
             "no task, no pull request"
         );
         put(
@@ -879,7 +886,7 @@ mod tests {
             Some(0),
         );
         assert!(
-            pull_request_of(&store, task).is_none(),
+            pull_request_of(&store, task).unwrap().is_none(),
             "a task with no pull request has none"
         );
         put(
@@ -897,7 +904,7 @@ mod tests {
             },
             None,
         );
-        let v = pull_request_of(&store, task).unwrap();
+        let v = pull_request_of(&store, task).unwrap().unwrap();
         assert_eq!(
             (v.number, v.has_ci),
             (42, false),
@@ -932,11 +939,17 @@ mod tests {
             },
             None,
         );
-        let v = pull_request_of(&store, task).unwrap();
+        let v = pull_request_of(&store, task).unwrap().unwrap();
         assert!(v.has_ci);
         assert_eq!(
             (v.checks_passed, v.checks_failed, v.checks_pending),
             (1, 1, 1)
         );
+        // A log that cannot be read is an error, not "no pull request".
+        rusqlite::Connection::open(dir.path().join("core.db"))
+            .unwrap()
+            .execute_batch("ALTER TABLE events RENAME TO unreadable;")
+            .unwrap();
+        assert_eq!(pull_request_of(&store, task).unwrap_err().0, "STORE_ERROR");
     }
 }
