@@ -245,8 +245,10 @@ pub struct Position {
     pub prefix: String,
     /// The commit HEAD names; `None` before the first commit.
     pub head: Option<String>,
-    /// The repository holds only part of its history.
-    pub shallow: bool,
+    /// The repository holds only part of its history: the sha256 of its
+    /// `shallow` file, which lists the commits the history is cut at. Fetching
+    /// older commits changes it and leaves HEAD alone. `None` for a whole one.
+    pub shallow: Option<String>,
 }
 
 /// A typed diff.
@@ -972,6 +974,8 @@ impl Repo {
                 "rev-parse",
                 "--show-toplevel",
                 "--is-shallow-repository",
+                "--git-path",
+                "shallow",
                 "--show-prefix",
                 "--revs-only",
                 "HEAD",
@@ -984,15 +988,25 @@ impl Repo {
             e => e,
         })?;
         let mut lines = out.lines();
-        let (Some(top), Some(shallow), Some(prefix)) = (lines.next(), lines.next(), lines.next())
+        let (Some(top), Some(shallow), Some(cut_at), Some(prefix)) =
+            (lines.next(), lines.next(), lines.next(), lines.next())
         else {
             return Err(Error::Parse(format!("position `{}`", out.trim())));
+        };
+        let shallow = if shallow == "true" {
+            use sha2::Digest as _;
+            // Git names the file from the directory it ran in.
+            let bytes = std::fs::read(dir.join(cut_at))
+                .map_err(|e| Error::Parse(format!("the shallow file `{cut_at}`: {e}")))?;
+            Some(hex::encode(sha2::Sha256::digest(bytes)))
+        } else {
+            None
         };
         Ok(Position {
             repo: Self {
                 dir: PathBuf::from(top),
             },
-            shallow: shallow == "true",
+            shallow,
             prefix: prefix.to_owned(),
             head: lines.next().map(str::to_owned),
         })

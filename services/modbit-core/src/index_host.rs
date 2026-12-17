@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use modbit_observability::health::HealthState;
+use modbit_retrieval::graph::ChangedLines;
 use modbit_retrieval::indexset::{
     Derived, ExactPhase, IndexSet, IndexStatus, RestSet, assemble_records, refresh_derived,
 };
@@ -174,10 +175,25 @@ const GRAPH_WAIT: Duration = Duration::from_secs(2);
 /// Bring a graph's history to the HEAD of the moment: nothing when it did not
 /// move; else the commits are read again, the changed lines with them, and
 /// the history goes into the store, so a restart at this HEAD reads no log.
-/// The graph is not locked while Git runs. A store that is busy is tried
-/// again by the next question.
+/// The graph is not locked while Git runs, so a write may refresh it in the
+/// meantime and know of lines this read does not. The lines are then read once
+/// more with the graph locked, as a refresh reads them. A store that is busy
+/// is tried again by the next question.
 pub(crate) fn bring_history_to_head(graph: &Mutex<EvidenceGraph>, root: &Path, state: &IndexState) {
-    let Some(have) = lock_bounded(graph, GRAPH_WAIT).map(|g| g.history().key()) else {
+    history_to_head(graph, root, state, &worktree_changed_lines);
+}
+
+/// [`bring_history_to_head`] with the reader of the changed lines given, so a
+/// test can put a write between the read and the graph.
+fn history_to_head(
+    graph: &Mutex<EvidenceGraph>,
+    root: &Path,
+    state: &IndexState,
+    read_lines: &dyn Fn(&Path) -> ChangedLines,
+) {
+    let Some((have, lines_set)) =
+        lock_bounded(graph, GRAPH_WAIT).map(|g| (g.history().key(), g.lines_set()))
+    else {
         return;
     };
     if let Some(now) = history_now(root, have.as_ref()) {
@@ -196,14 +212,21 @@ pub(crate) fn bring_history_to_head(graph: &Mutex<EvidenceGraph>, root: &Path, s
                 ("unavailable".to_owned(), is.reason)
             };
         }
-        let lines = worktree_changed_lines(root);
+        let mut lines = read_lines(root);
         let Some(mut g) = lock_bounded(graph, GRAPH_WAIT) else {
             return;
         };
-        state
-            .history_unsaved
-            .store(now.storable(), Ordering::Relaxed);
-        g.set_history(now, lines);
+        // Another question may have brought the graph here first. Its lines are
+        // as new as any refresh since, so there is nothing to set.
+        if now.key().is_none() || g.history().key() != now.key() {
+            if g.lines_set() != lines_set {
+                lines = read_lines(root);
+            }
+            state
+                .history_unsaved
+                .store(now.storable(), Ordering::Relaxed);
+            g.set_history(now, lines);
+        }
     }
     if state.history_unsaved.load(Ordering::Relaxed)
         && let Ok(_one_writer) = state.writing.try_lock()
@@ -594,4 +617,67 @@ pub(crate) fn warm_indexes(core: Arc<crate::server::Core>, roots: Vec<String>) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// PX-224: while the changed lines are read for a moved HEAD, a write
+    /// lands and its refresh sets newer ones. The write's lines stay: no later
+    /// question would read them again while HEAD stands.
+    #[test]
+    fn px_224_a_write_during_the_read_of_a_moved_head_keeps_its_changed_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = modbit_git::Repo::init(&dir.path().join("repo"), "main").unwrap();
+        let root = repo.dir().to_path_buf();
+        let file = root.join("f.rs");
+        std::fs::write(&file, "one\n").unwrap();
+        repo.commit("one", &["."]).unwrap();
+        let graph = Mutex::new(EvidenceGraph::default());
+        let store = IndexStore::open(&dir.path().join("indexes"), &root);
+        let state = IndexState::new(store, IndexStatus::default());
+        bring_history_to_head(&graph, &root, &state);
+        assert!(graph.try_lock().unwrap().changed_paths().is_empty());
+        std::fs::write(&file, "two\n").unwrap();
+        let head = repo.commit("two", &["."]).unwrap();
+
+        let reads = AtomicU64::new(0);
+        history_to_head(&graph, &root, &state, &|root| {
+            let lines = worktree_changed_lines(root);
+            if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                std::fs::write(&file, "three\n").unwrap();
+                // The revision is the one the graph has: what tells the two
+                // reads apart is that lines were set, not a number a caller
+                // passes.
+                let mut g = graph.try_lock().expect("the graph is free while Git runs");
+                let revision = g.revision();
+                g.refresh_with_specs(vec![], worktree_changed_lines(root), revision);
+                assert_eq!(g.changed_paths(), ["f.rs"]);
+            }
+            lines
+        });
+        {
+            let g = graph.try_lock().unwrap();
+            assert_eq!(g.history().head, head, "the history moved all the same");
+            assert_eq!(g.changed_paths(), ["f.rs"], "the write's line was lost");
+        }
+        bring_history_to_head(&graph, &root, &state);
+        assert_eq!(graph.try_lock().unwrap().changed_paths(), ["f.rs"]);
+
+        // The questions of one turn all find the same moved HEAD. The second
+        // to arrive reads nothing with the graph locked: the first has set it.
+        let head = repo.commit("three", &["."]).unwrap();
+        let reads = AtomicU64::new(0);
+        history_to_head(&graph, &root, &state, &|root| {
+            if reads.fetch_add(1, Ordering::Relaxed) == 0 {
+                bring_history_to_head(&graph, root, &state);
+            }
+            worktree_changed_lines(root)
+        });
+        assert_eq!(reads.load(Ordering::Relaxed), 1);
+        let g = graph.try_lock().unwrap();
+        assert_eq!(g.history().head, head);
+        assert!(g.changed_paths().is_empty());
+    }
 }

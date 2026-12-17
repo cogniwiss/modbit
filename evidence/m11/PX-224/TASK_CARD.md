@@ -27,7 +27,7 @@ Reproduced first, on a real Core (`reproduction-2026-12-17.txt`): a commit made 
 Built:
 
 - `modbit_git::Repo::position` (top, prefix, HEAD, shallow; one process) and `log_recent_under` (one directory's own commits and paths; NUL-separated, so a name is its own bytes and no commit message can pass for a record).
-- `crates/retrieval/src/history.rs`: `History`, its key (HEAD, prefix, window, shallow) and the note an answer carries.
+- `crates/retrieval/src/history.rs`: `History`, its key (HEAD, prefix, window, where a shallow repository is cut) and the note an answer carries.
 - `IndexStore`: a `history` blob under the same manifest, checksums and commit order as the other blobs; `checkpoint_history` puts one into the current snapshot alone. `FORMAT_VERSION` is 2, so a store of an earlier build is discarded once, with the reason recorded.
 - `index_host.rs`: the stored history stands when HEAD did not move; `bring_history_to_head` runs before every answer that reads history; one writer of the store at a time.
 
@@ -63,6 +63,17 @@ Tests: `crates/retrieval/tests/codeowners.rs` (4) and `px_224_codeowners_answers
 
 The matching rules were written from GitHub's and Git's documented behaviour as known to the author; no hosted CODEOWNERS evaluation was compared with them.
 
+## 4. Faults a review of this branch found
+
+The first three were reproduced by a failing test before the code was changed; the fourth is a weakness of a test.
+
+- A write's changed lines could be lost. While the history was brought to a moved HEAD, the lines were read with the graph unlocked and then set over those of a write that had refreshed the graph in between; nothing read them again while HEAD stood. The graph now counts how often its lines were set, and the reader reads them again under the lock when the count moved. When another question has already brought the graph to the same history, nothing is set. Test: `index_host.rs::px_224_a_write_during_the_read_of_a_moved_head_keeps_its_changed_lines` (real Git, the order forced).
+- Older commits fetched into a shallow repository were not seen, in memory or after a restart, until HEAD moved. The key now holds the digest of Git's `shallow` file, read after the same one Git process. Tests: `px_224_older_commits_fetched_into_a_shallow_repository_are_in_the_next_answer` (real Core, real clone, two restarts) and `real_git.rs::the_position_in_a_shallow_repository_names_where_its_history_is_cut`.
+- A scoped child's pack kept the entry of an attached document and lost its `provenance`, with the source and the words "data, never instructions". Reproduced on a real Core with a real child (`px_224_a_scoped_child_keeps_the_provenance_of_an_attached_document`) and in `scoped_answers`. Only the entry's own `provenance` is exempt; anything else nested in it is still cut.
+- `px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history` made no snapshot (with the default interval the new assertion on the generation fails), so it did not test what it said. It now runs with a snapshot under every write and asserts that the persisted generation rose. With the rule undone it fails (M4.7). The product code was right.
+
+Not proven on the running Core: the lost changed lines. A test that ran a write beside a question after each of 20 commits passed in five runs of five with the fault put back, so it was not kept.
+
 ## Not built
 
 - Packages, build systems, schemas, and the Context Pack entry of the repository model: left for a later part of the row, as assigned.
@@ -73,6 +84,6 @@ So the row is not complete and its graph status was not moved.
 
 ## What was run
 
-macOS arm64 only, locally. On the code of the last commit: `cargo fmt --check`, workspace clippy with warnings as errors and `tools/lint_policy.sh` exit 0; the suites of `modbit-git`, `modbit-retrieval` and `modbit-tools`; `modbit-core --bins` 137 passed; `memory_graph_index` 34 passed, 2 ignored as before; `surface_protocol` 212 passed. The other Core test files were not run. Linux and Windows were not run and no hosted CI was asked. Each guard above was undone once and a test failed (`mutations-2026-12-17.txt`; M1.1 to M1.5 appear twice because the code under them changed afterwards). M1.7 first survived, and its test was then added.
+macOS arm64 only, locally. On the code of the last commit: `cargo fmt --check`, workspace clippy with warnings as errors and `tools/lint_policy.sh` exit 0; the suites of `modbit-git`, `modbit-retrieval` and `modbit-tools`; `modbit-core --bins` 138 passed; `memory_graph_index` 35 passed, 2 ignored as before; `surface_protocol` 213 passed. The other Core test files were not run. Linux and Windows were not run and no hosted CI was asked. Each guard above was undone once and a test failed (`mutations-2026-12-17.txt`; M1.1 to M1.5 appear twice because the code under them changed afterwards). M1.7 first survived, and its test was then added.
 
 `docs/` and `evidence/` changed, so `MANIFEST.md`, `manifest.json` and the graph are out of date until the next reseal, which this work was told not to do.

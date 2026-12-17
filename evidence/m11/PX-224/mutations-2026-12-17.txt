@@ -44,3 +44,10 @@ M3.9 the root file comes first: KILLED px_224_codeowners_answers_from_the_file_a
 M3.10 a nested workspace reads its own file: KILLED px_224_codeowners_answers_from_the_file_as_it_is_and_touches_no_other_fact
 M3.11 the facts name no digest of the file: KILLED px_224_codeowners_answers_from_the_file_as_it_is_and_touches_no_other_fact
 M3.12 owners of a file outside the scope are told: KILLED px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_nested_answer
+M4.1 lines read before a refresh replace the refresh's: KILLED index_host::tests::px_224_a_write_during_the_read_of_a_moved_head_keeps_its_changed_lines
+M4.2 a history already brought to this HEAD is set again: KILLED index_host::tests::px_224_a_write_during_the_read_of_a_moved_head_keeps_its_changed_lines
+M4.3 where the repository is cut is not in the key: KILLED px_224_older_commits_fetched_into_a_shallow_repository_are_in_the_next_answer
+M4.4 the position tells only that the repository is shallow: KILLED px_224_older_commits_fetched_into_a_shallow_repository_are_in_the_next_answer the_position_in_a_shallow_repository_names_where_its_history_is_cut
+M4.5 an attached document's provenance is cut like a workspace path: KILLED px_224_a_scoped_child_keeps_the_provenance_of_an_attached_document tools::scoped_answers::px_224_check_ids_are_cut_by_the_file_they_name_and_attached_documents_stay
+M4.6 the exemption covers whatever an attached entry holds: KILLED tools::scoped_answers::px_224_check_ids_are_cut_by_the_file_they_name_and_attached_documents_stay
+M4.7 an unstorable history drops the stored one (M1.11 again): KILLED px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history the_history_is_stored_under_its_head_and_only_when_git_gave_it

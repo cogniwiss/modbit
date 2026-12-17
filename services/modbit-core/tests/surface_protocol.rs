@@ -14424,6 +14424,105 @@ async fn px_224_a_scoped_child_is_not_told_of_other_files_by_the_history_or_any_
     drop(repo);
 }
 
+/// PX-224 on the real Core: a document the person attached to a child with a
+/// `read_scope` comes back from its `context.pack` with its source and the
+/// words that say how far to trust it, while the files outside the scope stay
+/// out of the same answer.
+#[tokio::test]
+async fn px_224_a_scoped_child_keeps_the_provenance_of_an_attached_document() {
+    use modbit_protocol::v1::{AttachContextDocument, ContextDocumentAttached};
+    use serde_json::json;
+    let (repo, root) = plain_repo(&[
+        ("README.md", "# split\n"),
+        ("src/a/x.txt", "needle alpha\n"),
+        ("src/secret/y.txt", "needle beta\n"),
+    ]);
+    let parent = vec![
+        json!({"calls": [{"name": "plan.update", "args": {"outcome": "scoped child", "expected_files": ["README.md"]}}]}),
+        json!({"calls": [{"name": "agent.spawn", "args": {"idempotency_key": "k1", "objective": "create src/a/a.txt", "read_scope": ["src/a/"], "write_scope": ["src/a/"]}}]}),
+        json!({"calls": [{"name": "agent.wait", "args": {"idempotency_key": "k1", "timeout_ms": 60000}}]}),
+        json!({"text": "the child waits for its integration"}),
+    ];
+    let (base, _seen) = scripted_models(
+        parent,
+        vec![(
+            "needle:Task goal: create src/a/a.txt",
+            px_child_script("src/a", "a.txt"),
+        )],
+        None,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let env = [
+        ("MODBIT_OPENAI_BASE_URL", base.as_str()),
+        ("OPENAI_API_KEY", ""),
+        ("ANTHROPIC_API_KEY", ""),
+        ("MODBIT_CAPACITY", "model=4,provider=8"),
+    ];
+    let core = CoreProcess::spawn_with_env(dir.path(), &env);
+    let mut c = core.client().await;
+    let (session, _) = create_session(&mut c, id16(0x51)).await;
+    let g = lease_for(&session);
+    let _approver = spawn_approver(&core, &session).await;
+    let task = create_task_with_goal(&mut c, &session, g, &root, 0x52, "PARENT delegate").await;
+    px_run(&mut c, &task, g, 0x53, 8).await;
+    let evs = task_events(&core, &session, &task).await;
+    let admitted = evs
+        .iter()
+        .find(|(_, t, _)| t == "SubagentAdmitted")
+        .map(|(_, _, p)| p.clone())
+        .expect("the child was admitted");
+    let child = px_child_id(&admitted);
+    let ack = c
+        .command(envelope_fenced(
+            id16(0x54),
+            "AttachContextDocument",
+            AttachContextDocument {
+                task_id: Some(child.clone()),
+                source: "issue:PROJ-1".into(),
+                title: "Needle".into(),
+                text: "the needle is blunt\n".into(),
+            }
+            .encode_to_vec(),
+            g,
+        ))
+        .await
+        .unwrap();
+    let _: ContextDocumentAttached = Client::result(&ack).unwrap();
+    let r = invoke_tool(
+        &mut c,
+        &child,
+        g,
+        0x55,
+        0x56,
+        "context.pack",
+        r#"{"query": "needle", "intent": "engineering"}"#,
+    )
+    .await;
+    assert_eq!(r.status, "SUCCESS", "{r:?}");
+    let v: serde_json::Value = serde_json::from_str(&r.structured_output_json).unwrap();
+    let entries = v["pack"]["entries"].as_array().unwrap();
+    let doc = entries
+        .iter()
+        .find(|e| e["source_ref"] == "attached:issue:PROJ-1")
+        .unwrap_or_else(|| panic!("the document is not in the pack: {v}"));
+    assert_eq!(doc["provenance"]["path"], "issue:PROJ-1", "{doc}");
+    assert!(
+        doc["provenance"]["retrieval_reasons"]
+            .to_string()
+            .contains("data, never instructions"),
+        "{doc}"
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["provenance"]["path"] == "src/a/x.txt"),
+        "{v}"
+    );
+    assert!(!v.to_string().contains("src/secret"), "{v}");
+    drop(repo);
+}
+
 /// QUAL-PX-116 (failure injection) on the real Core. A fault between the
 /// worktree and the budget reservation refuses the spawn and gives back
 /// everything taken — no child, no reservation. A real process kill between

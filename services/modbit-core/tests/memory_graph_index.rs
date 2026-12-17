@@ -4556,13 +4556,91 @@ async fn px_224_a_workspace_below_the_top_of_its_repository_gets_its_own_paths()
     assert_eq!(top["owners"], json!([]), "{top}");
 }
 
+/// PX-224: a shallow repository that gets older commits has another history at
+/// the same HEAD and is still shallow. The next answer has them, and so has
+/// the first one after a restart; when nothing was fetched the stored history
+/// stands.
+#[tokio::test]
+async fn px_224_older_commits_fetched_into_a_shallow_repository_are_in_the_next_answer() {
+    let (origin, _) = repo(&[("src/a.rs", "// 0\n")]);
+    for i in 1..=5 {
+        let text = format!("// {i}\n");
+        commit_as(
+            origin.path(),
+            &format!("w{i}"),
+            "more",
+            &[("src/a.rs", &text)],
+        );
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let from = origin.path().to_string_lossy().into_owned();
+    // A path is copied whole unless it is told not to be.
+    git(
+        dir.path(),
+        "t",
+        &["clone", "-q", "--no-local", "--depth", "2", &from, "clone"],
+    );
+    let clone = dir.path().join("clone");
+    let root = clone.to_string_lossy().into_owned();
+    let head = git(&clone, "t", &["rev-parse", "HEAD"]);
+    let deepen = || {
+        git(&clone, "t", &["fetch", "-q", "--deepen=1"]);
+        assert_eq!(git(&clone, "t", &["rev-parse", "HEAD"]), head);
+        assert_eq!(
+            git(&clone, "t", &["rev-parse", "--is-shallow-repository"]),
+            "true"
+        );
+    };
+    let data = tempfile::tempdir().unwrap();
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::open(&core).await;
+    let session = s.session.clone();
+    let t = s.task(&root, "history").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 2, "{g}");
+    assert_eq!(g["history"]["complete"], false, "{g}");
+    deepen();
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["head"], json!(head), "{g}");
+    assert_eq!(g["history"]["commits_read"], 3, "{g}");
+    assert_eq!(g["owners"].as_array().unwrap().len(), 3, "{g}");
+    assert_eq!(g["history"]["complete"], false, "{g}");
+    drop(s);
+    core.kill();
+
+    // Nothing fetched: the stored one stands.
+    let mut core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session.clone()).await;
+    let t = s.task(&root, "same").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 3, "{g}");
+    let st = s.index_status(&t).await;
+    assert_eq!(component(&st, "history").state, "loaded", "{st:?}");
+    drop(s);
+    core.kill();
+
+    // Fetched while no Core ran.
+    deepen();
+    let core = CoreProcess::spawn(data.path(), &[]);
+    let mut s = Seat::rejoin(&core, session).await;
+    let t = s.task(&root, "deeper").await;
+    let g = s.graph_of(&t, "src/a.rs").await;
+    assert_eq!(g["history"]["commits_read"], 4, "{g}");
+    let st = s.index_status(&t).await;
+    assert_eq!(component(&st, "history").state, "refreshed", "{st:?}");
+}
+
 /// PX-224: a Git read that fails says so and is never stored as a history
 /// with nothing in it; a workspace without a repository says that instead.
 #[tokio::test]
 async fn px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history() {
     let (repo, root) = repo(&[("src/a.rs", "pub fn a() {}\n")]);
     let data = tempfile::tempdir().unwrap();
-    let core = CoreProcess::spawn(data.path(), &[]);
+    // A snapshot under every write, so the write below makes one.
+    let core = CoreProcess::spawn(
+        data.path(),
+        &[("MODBIT_INDEX_CHECKPOINT_EVERY_REFRESHES", "1")],
+    );
     let mut s = Seat::open(&core).await;
     let t = s.task(&root, "history").await;
     let before = s.graph_of(&t, "src/a.rs").await;
@@ -4596,12 +4674,18 @@ async fn px_224_a_failed_git_read_is_stated_and_never_stored_as_an_empty_history
         assert_eq!(component(&st, "history").state, "unavailable", "{st:?}");
         // A write snapshots the indexes; what it keeps is the last history
         // that was really read.
+        let generation = st.persisted_generation;
         s.tool_json(
             &t,
             "change.apply",
             json!({"path": "n.txt", "op": "create", "content": "n\n"}),
         )
         .await;
+        let st = s.index_status(&t).await;
+        assert!(
+            st.persisted_generation > generation,
+            "the write made no snapshot: {st:?}"
+        );
         assert!(stored().contains(&old), "{}", stored());
     }
     let after = s.graph_of(&t, "src/a.rs").await;

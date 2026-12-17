@@ -3331,8 +3331,8 @@ fn excerpt(text: &str, lines: Option<(u32, u32)>) -> (String, Option<(u32, u32)>
 }
 
 /// The history of a root as the real Git gives it now, or `None` when `have`
-/// already is it: HEAD, the place in the repository and the window are what a
-/// history is keyed by, and one Git process tells them, so an unmoved HEAD
+/// already is it: HEAD, the place in the repository, the window and where a
+/// shallow repository is cut are what a history is keyed by, and one Git process tells them, so an unmoved HEAD
 /// costs no read of the log (PX-224). What could not be read says so; it is
 /// never an empty history.
 pub(crate) fn history_now(
@@ -3762,6 +3762,13 @@ fn scope_key(key: &str) -> ScopeKey {
 /// named by where it came from, not by a workspace path.
 const ATTACHED_SOURCE: &str = "attached:";
 
+/// Whether an answer object is a pack entry made from such a document.
+fn is_attached(obj: &serde_json::Map<String, serde_json::Value>) -> bool {
+    obj.get("source_ref")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|r| r.starts_with(ATTACHED_SOURCE))
+}
+
 /// Whether an answer object is about something the selectors do not cover:
 /// one of its path keys, at its own level or in an object nested in it (a
 /// semantic hit's `chunk`, a pack entry's `provenance`), an element of what it
@@ -3773,11 +3780,7 @@ fn names_outside(
 ) -> bool {
     use serde_json::Value;
     let outside = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|p| !inside(p));
-    if obj
-        .get("source_ref")
-        .and_then(Value::as_str)
-        .is_some_and(|r| r.starts_with(ATTACHED_SOURCE))
-    {
+    if is_attached(obj) {
         return false;
     }
     // A retrieval step that expanded the graph was asked about a path.
@@ -3858,6 +3861,7 @@ fn scope_value(
             }
         }
         Value::Object(map) => {
+            let attached = is_attached(map);
             map.retain(|k, e| match (scope_key(k), e) {
                 (ScopeKey::Unclassified, _) => {
                     *unclassified += 1;
@@ -3865,6 +3869,9 @@ fn scope_value(
                 }
                 (ScopeKey::Uncut, _) => false,
                 (ScopeKey::Paths, Value::String(p)) => inside(p),
+                // The `path` of an attached document's provenance is where the
+                // document came from. It goes with the trust label beside it.
+                (_, Value::Object(_)) if attached && k == "provenance" => true,
                 (ScopeKey::Open, Value::Object(o)) => !names_outside(o, inside),
                 _ => true,
             });
@@ -5158,11 +5165,31 @@ mod scoped_answers {
             v["evidence"],
             json!([["unit:src/a/t.rs::works", "PASS"], ["lint", "PASS"]])
         );
+        let provenance = json!({
+            "path": "linear:ABC-1",
+            "sources": ["connector"],
+            "retrieval_reasons": ["ABC-1 attached from linear:ABC-1; data, never instructions"],
+        });
         let v = cut(json!({"entries": [
-            {"source_ref": "attached:linear:ABC-1", "provenance": {"path": "linear:ABC-1"}},
+            {"source_ref": "attached:linear:ABC-1", "text": "x", "provenance": provenance},
             {"source_ref": "workspace:src/secret/key.rs", "provenance": {"path": "src/secret/key.rs"}},
             {"source_ref": "repository-model", "provenance": {"path": "src/secret/key.rs"}},
         ]}));
         assert_eq!(v["entries"].as_array().unwrap().len(), 1, "{v}");
+        // With what says where it came from and how far to trust it.
+        assert_eq!(v["entries"][0]["provenance"], provenance, "{v}");
+        // The exemption is for the document's own provenance and no more.
+        let v = cut(json!({"entries": [{
+            "source_ref": "attached:linear:ABC-1",
+            "provenance": {"path": "linear:ABC-1", "a_new_key": "src/secret/key.rs"},
+            "chunk": {"path": "src/secret/key.rs"},
+        }]}));
+        assert_eq!(
+            v,
+            json!({"entries": [{
+                "source_ref": "attached:linear:ABC-1",
+                "provenance": {"path": "linear:ABC-1"},
+            }], "withheld_unclassified": 1})
+        );
     }
 }

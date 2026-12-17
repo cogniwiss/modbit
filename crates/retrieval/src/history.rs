@@ -42,16 +42,19 @@ pub struct History {
     pub prefix: String,
     /// The commits asked for.
     pub window: u32,
-    /// The repository itself holds only part of its history.
-    pub shallow: bool,
+    /// The repository itself holds only part of its history: what identifies
+    /// the commits it is cut at. `None` for a whole one.
+    pub shallow: Option<String>,
     /// Newest first.
     pub commits: Vec<CommitRecord>,
     /// Why there is none.
     pub reason: String,
 }
 
-/// What a history is kept under. Two reads with one key give one history, so
-/// Git need not be asked for the log again.
+/// What a history is kept under: a commit's ancestors never change, so two
+/// reads with one key give one history and Git need not be asked for the log
+/// again. In a shallow repository the ancestors that are there do change,
+/// under one HEAD, so where it is cut is part of the key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryKey {
     /// The commit HEAD names.
@@ -60,8 +63,8 @@ pub struct HistoryKey {
     pub prefix: String,
     /// The commits asked for.
     pub window: u32,
-    /// The repository holds only part of its history.
-    pub shallow: bool,
+    /// What identifies the commits a shallow repository is cut at.
+    pub shallow: Option<String>,
 }
 
 /// What a history-derived answer says about the history it came from.
@@ -119,7 +122,7 @@ impl History {
             head: self.head.clone(),
             prefix: self.prefix.clone(),
             window: self.window,
-            shallow: self.shallow,
+            shallow: self.shallow.clone(),
         })
     }
 
@@ -127,12 +130,13 @@ impl History {
     #[must_use]
     pub fn note(&self) -> HistoryNote {
         let read = u32::try_from(self.commits.len()).unwrap_or(u32::MAX);
-        let complete = self.state == HistoryState::Read && read < self.window && !self.shallow;
+        let complete =
+            self.state == HistoryState::Read && read < self.window && self.shallow.is_none();
         let reason = if self.state != HistoryState::Read {
             self.reason.clone()
         } else if complete {
             String::new()
-        } else if self.shallow {
+        } else if self.shallow.is_some() {
             "the repository is shallow: older commits are not in it".to_owned()
         } else {
             format!(

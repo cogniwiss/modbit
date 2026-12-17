@@ -92,6 +92,8 @@ pub struct EvidenceGraph {
     test_files: BTreeSet<String>,
     history: History,
     changed_lines: ChangedLines,
+    /// How many times the changed lines were set.
+    lines_set: u64,
     evidence: BTreeMap<String, Vec<(String, String)>>,
     paths: BTreeSet<String>,
     /// Raw import specifiers per file with its language: what a file says,
@@ -386,7 +388,20 @@ impl EvidenceGraph {
     /// is now, with the worktree's changed lines against that HEAD.
     pub fn set_history(&mut self, history: History, changed_lines: ChangedLines) {
         self.history = history;
-        self.changed_lines = changed_lines;
+        self.set_changed_lines(changed_lines);
+    }
+
+    /// How many times the changed lines were set. They are read outside the
+    /// graph; a reader that finds another number than when it began has older
+    /// lines than the graph may have.
+    #[must_use]
+    pub fn lines_set(&self) -> u64 {
+        self.lines_set
+    }
+
+    fn set_changed_lines(&mut self, lines: ChangedLines) {
+        self.changed_lines = lines;
+        self.lines_set += 1;
     }
 
     /// The raw import specifiers of a file (for persistence).
@@ -482,7 +497,7 @@ impl EvidenceGraph {
         if set_changed {
             self.resolve_all();
         }
-        self.changed_lines = changed_lines;
+        self.set_changed_lines(changed_lines);
         self.revision = revision;
     }
 
@@ -562,7 +577,7 @@ impl EvidenceGraph {
                 }
             }
         }
-        self.changed_lines = changed_lines;
+        self.set_changed_lines(changed_lines);
         if let Some(c) = commits {
             self.history = History::of_commits(c);
         }

@@ -286,7 +286,7 @@ fn the_log_under_a_directory_is_relative_to_it_and_no_subject_can_forge_a_record
     let pos = modbit_git::Repo::position(&repo.dir().join("sub")).unwrap();
     assert_eq!(pos.prefix, "sub/");
     assert_eq!(pos.head.as_deref(), Some(all[0].sha.as_str()));
-    assert!(!pos.shallow);
+    assert_eq!(pos.shallow, None);
     let under = pos.repo.log_recent_under(&pos.prefix, 1).unwrap();
     assert_eq!(under.len(), 1, "{under:?}");
     assert_eq!(
@@ -305,6 +305,56 @@ fn the_log_under_a_directory_is_relative_to_it_and_no_subject_can_forge_a_record
     modbit_git::Repo::init(unborn.path(), "main").unwrap();
     let p = modbit_git::Repo::position(unborn.path()).unwrap();
     assert_eq!(p.head, None);
+}
+
+/// PX-224: where a shallow repository's history is cut is part of its
+/// position: the same from any directory and linked worktree of it, another
+/// one once older commits were fetched under the same HEAD, none when all of
+/// them were.
+#[test]
+fn the_position_in_a_shallow_repository_names_where_its_history_is_cut() {
+    let (dir, origin) = seed();
+    for i in 0..4 {
+        write(&origin.dir().join("sub/n.txt"), &format!("{i}\n"));
+        origin.commit("more", &["."]).unwrap();
+    }
+    let git = |at: &Path, args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(at)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let from = origin.dir().to_string_lossy().into_owned();
+    git(
+        dir.path(),
+        &["clone", "-q", "--no-local", "--depth", "2", &from, "clone"],
+    );
+    let clone = dir.path().join("clone");
+    let two = Repo::position(&clone).unwrap();
+    assert!(two.shallow.is_some());
+    assert_eq!(
+        Repo::position(&clone.join("sub")).unwrap().shallow,
+        two.shallow
+    );
+    git(
+        &clone,
+        &["worktree", "add", "-q", "--detach", "../linked", "HEAD"],
+    );
+    let linked = Repo::position(&dir.path().join("linked/sub")).unwrap();
+    assert_eq!(linked.shallow, two.shallow);
+    git(&clone, &["fetch", "-q", "--deepen=1"]);
+    let three = Repo::position(&clone).unwrap();
+    assert_eq!(three.head, two.head);
+    assert!(three.shallow.is_some());
+    assert_ne!(three.shallow, two.shallow);
+    git(&clone, &["fetch", "-q", "--unshallow"]);
+    let whole = Repo::position(&clone).unwrap();
+    assert_eq!((whole.head, whole.shallow), (two.head, None));
 }
 
 /// What the real index holds, byte for byte, and what git says about it. The
