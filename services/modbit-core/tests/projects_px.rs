@@ -2098,8 +2098,9 @@ async fn qual_px_063_a_membership_the_core_cannot_read_is_an_error_and_never_no_
         ]
     };
     let mut wrong = Vec::new();
-    // The map itself, then the tasks its members and their headers are read from.
-    for table in ["project_members", "tasks"] {
+    // The map itself, the tasks its members are, and the log their headers are
+    // folded from.
+    for table in ["project_members", "tasks", "events"] {
         rename_table(&fx.db(), table, "unreadable");
         for (kind, payload) in reads(&fx) {
             // The bytes are enough here: what matters is that there is no answer.

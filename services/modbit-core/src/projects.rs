@@ -371,7 +371,8 @@ async fn run(
             let store = core.store.lock().await;
             let offset = store
                 .project(&id)
-                .map_err(|e| store_err(&e))?
+                .ok()
+                .flatten()
                 .map_or(0, |r| r.last_offset);
             Ok((false, changed(core, &store, id, offset)?))
         }
